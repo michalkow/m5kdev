@@ -572,6 +572,15 @@ Mounted under `/stripe` by `BillingModule`.
 | `GET /stripe/cancel` | Validated Checkout cancellation navigation |
 | `POST /stripe/webhook` | Stripe Subscription webhook (raw body, verified with `STRIPE_WEBHOOK_SECRET`). This is Billing, not [Inbound callback](/modules/webhook). |
 
+Stripe delivers events for the entire Stripe account. After signature verification,
+Billing acknowledges an event with HTTP 200 when its Customer is not linked to an
+Organization in the current Stripe environment. It does not synchronize a
+Subscription or send a Trial warning for that Customer. This also applies to a
+Customer linked only in the other environment. Database lookup failures and sync
+failures for linked Customers still return HTTP 500 so Stripe can retry. Explicit
+`syncStripeData` calls continue to require a linked Organization and return
+`NOT_FOUND` when there is none.
+
 ### tRPC procedures
 
 Organization-scoped.
