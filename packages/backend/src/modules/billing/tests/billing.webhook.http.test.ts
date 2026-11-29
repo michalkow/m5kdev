@@ -25,10 +25,22 @@ describe("Stripe webhook delivery", () => {
     else process.env.STRIPE_WEBHOOK_SECRET = originalSecret;
   });
 
-  it.each(["mismatched", "malformed", "expired"])(
+  it.each(["mismatched", "malformed", "expired", "separate SDK module"])(
     "rejects a %s signature with HTTP 400 without reporting an internal error",
     async (kind) => {
-      const f = await billingFixture({ shared: true });
+      let stripe: Stripe | undefined;
+      if (kind === "separate SDK module") {
+        let StripeCopy = Stripe;
+        jest.isolateModules(() => {
+          StripeCopy = jest.requireActual<typeof Stripe>("stripe");
+        });
+        stripe = new StripeCopy("sk_test_local", {
+          httpClient: StripeCopy.createFetchHttpClient(async () => {
+            throw new Error("Unexpected external Stripe request");
+          }),
+        });
+      }
+      const f = await billingFixture({ shared: true, libs: stripe ? { stripe } : undefined });
       const previousReporter = getErrorReporter();
       const captureException = jest.fn(() => "local-error-id");
       setErrorReporter({ captureException });
@@ -37,6 +49,7 @@ describe("Stripe webhook delivery", () => {
         const signatures: Record<string, string> = {
           mismatched: f.signWebhook({ ...body, id: "evt_other" }),
           malformed: "not-a-stripe-signature",
+          "separate SDK module": f.signWebhook({ ...body, id: "evt_other" }),
           expired: Stripe.webhooks.generateTestHeaderString({
             payload: JSON.stringify(body),
             secret: BILLING_WEBHOOK_SECRET,
