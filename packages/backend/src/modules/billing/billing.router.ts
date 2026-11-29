@@ -93,11 +93,11 @@ export function createBillingRouter(
     if (!signature) return res.status(400).json({ message: "No signature" });
 
     if (typeof signature !== "string")
-      return res.status(500).json({ message: "Signature is not a string" });
+      return res.status(400).json({ message: "Signature is not a string" });
 
     const event = service.constructEvent(req.body, signature);
     if (event.isErr()) {
-      return res.status(500).json({ message: event.error.message });
+      return res.status(event.error.getHTTPStatusCode()).json({ message: event.error.message });
     }
 
     const result = await service.processEvent(event.value);

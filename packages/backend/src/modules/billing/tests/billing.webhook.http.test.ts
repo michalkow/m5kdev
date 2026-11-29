@@ -1,6 +1,6 @@
 import { eq } from "drizzle-orm";
 import { err } from "neverthrow";
-import type Stripe from "stripe";
+import Stripe from "stripe";
 import { BILLING_WEBHOOK_SECRET, billingFixture } from "../../../test/billing.fixtures";
 import { getErrorReporter, ServerError, setErrorReporter } from "../../../utils/errors";
 import { subscriptions } from "../billing.db";
@@ -25,28 +25,77 @@ describe("Stripe webhook delivery", () => {
     else process.env.STRIPE_WEBHOOK_SECRET = originalSecret;
   });
 
-  it("rejects a mismatched signature with HTTP 400 without reporting an internal error", async () => {
-    const f = await billingFixture({ shared: true });
-    const previousReporter = getErrorReporter();
-    const captureException = jest.fn(() => "local-error-id");
-    setErrorReporter({ captureException });
-    try {
-      const body = webhookEvent({ object: f.recordSubscription("cus_one") });
-      const response = await f.visit("api.example.test", "/stripe/webhook", {
-        method: "POST",
-        body,
-        headers: { "stripe-signature": f.signWebhook({ ...body, id: "evt_other" }) },
-      });
-      expect(response.status).toBe(400);
-      expect(await response.json()).toEqual({ message: "Invalid Stripe webhook signature" });
-      expect(captureException).not.toHaveBeenCalled();
-      expect(f.synced).toEqual([]);
-      expect(await f.orm.select().from(subscriptions)).toEqual([]);
-    } finally {
-      setErrorReporter(previousReporter);
-      await f.close();
+  it.each(["mismatched", "malformed", "expired"])(
+    "rejects a %s signature with HTTP 400 without reporting an internal error",
+    async (kind) => {
+      const f = await billingFixture({ shared: true });
+      const previousReporter = getErrorReporter();
+      const captureException = jest.fn(() => "local-error-id");
+      setErrorReporter({ captureException });
+      try {
+        const body = webhookEvent({ object: f.recordSubscription("cus_one") });
+        const signatures: Record<string, string> = {
+          mismatched: f.signWebhook({ ...body, id: "evt_other" }),
+          malformed: "not-a-stripe-signature",
+          expired: Stripe.webhooks.generateTestHeaderString({
+            payload: JSON.stringify(body),
+            secret: BILLING_WEBHOOK_SECRET,
+            timestamp: Math.floor(Date.now() / 1000) - 600,
+          }),
+        };
+        const response = await f.visit("api.example.test", "/stripe/webhook", {
+          method: "POST",
+          body,
+          headers: { "stripe-signature": signatures[kind] },
+        });
+        expect(response.status).toBe(400);
+        expect(await response.json()).toEqual({ message: "Invalid Stripe webhook signature" });
+        expect(captureException).not.toHaveBeenCalled();
+        expect(f.synced).toEqual([]);
+        expect(await f.orm.select().from(subscriptions)).toEqual([]);
+      } finally {
+        setErrorReporter(previousReporter);
+        await f.close();
+      }
     }
-  });
+  );
+
+  it.each(["missing secret", "unexpected verifier failure"])(
+    "keeps a %s retryable and reports it once",
+    async (kind) => {
+      const stripe = new Stripe("sk_test_local", {
+        httpClient: Stripe.createFetchHttpClient(async () => {
+          throw new Error("Unexpected external Stripe request");
+        }),
+      });
+      const f = await billingFixture({ shared: true, libs: { stripe } });
+      const previousReporter = getErrorReporter();
+      const captureException = jest.fn(() => "local-error-id");
+      setErrorReporter({ captureException });
+      try {
+        if (kind === "missing secret") delete process.env.STRIPE_WEBHOOK_SECRET;
+        else {
+          jest.spyOn(stripe.webhooks, "constructEvent").mockImplementationOnce(() => {
+            throw new Error("Webhook verifier failed");
+          });
+        }
+        const body = webhookEvent({ object: f.recordSubscription("cus_one") });
+        const response = await f.visit("api.example.test", "/stripe/webhook", {
+          method: "POST",
+          body,
+          headers: { "stripe-signature": f.signWebhook(body) },
+        });
+        expect(response.status).toBe(500);
+        expect(captureException).toHaveBeenCalledTimes(1);
+        expect(f.synced).toEqual([]);
+        expect(await f.orm.select().from(subscriptions)).toEqual([]);
+      } finally {
+        process.env.STRIPE_WEBHOOK_SECRET = BILLING_WEBHOOK_SECRET;
+        setErrorReporter(previousReporter);
+        await f.close();
+      }
+    }
+  );
 
   it.each<Stripe.Event.Type>([
     "customer.subscription.updated",
