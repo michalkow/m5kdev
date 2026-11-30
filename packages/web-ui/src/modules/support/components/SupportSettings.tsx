@@ -1,5 +1,7 @@
 import { Button, Checkbox, Form, Input, Label, Skeleton, TextField } from "@heroui/react";
+import { supportBudgetSchema } from "@m5kdev/commons/modules/support/support.schema";
 import type { useSupport } from "@m5kdev/frontend/modules/support/hooks/useSupport";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { SupportCalendarSettings } from "./SupportCalendarSettings";
 
@@ -85,9 +87,9 @@ export function SupportSettings({ state }: { state: State }) {
             ))}
           </select>
         </label>
-        <TextField name="replyExpectation">
+        <TextField name="replyExpectation" defaultValue={settings.replyExpectation} maxLength={500}>
           <Label>{t("support.settings.expectation")}</Label>
-          <Input defaultValue={settings.replyExpectation} maxLength={500} />
+          <Input />
         </TextField>
         <Checkbox name="csatEnabled" value="true" defaultSelected={settings.csatEnabled}>
           <Checkbox.Content>
@@ -98,34 +100,7 @@ export function SupportSettings({ state }: { state: State }) {
           </Checkbox.Content>
         </Checkbox>
         {(["translation", "ai"] as const).map((kind) => (
-          <fieldset key={kind} className="grid gap-2 rounded-lg border border-border p-3">
-            <legend>{t(`support.settings.${kind}`)}</legend>
-            <Checkbox
-              name={`${kind}.enabled`}
-              value="true"
-              defaultSelected={settings[kind].enabled}
-            >
-              <Checkbox.Content>
-                <Checkbox.Control>
-                  <Checkbox.Indicator />
-                </Checkbox.Control>
-                {t("support.settings.enable")}
-              </Checkbox.Content>
-            </Checkbox>
-            <details open={settings[kind].enabled || undefined}>
-              <summary className="cursor-pointer text-xs font-medium">
-                {t("support.chat.usage")}
-              </summary>
-              <div className="mt-2 grid gap-2 sm:grid-cols-2">
-                {limits.map((key) => (
-                  <TextField key={key} name={`${kind}.${key}`}>
-                    <Label>{t(`support.settings.${key}`)}</Label>
-                    <Input type="number" min={1} defaultValue={settings[kind].budget?.[key]} />
-                  </TextField>
-                ))}
-              </div>
-            </details>
-          </fieldset>
+          <SupportFeatureSettings key={kind} kind={kind} settings={settings[kind]} />
         ))}
         <Button type="submit" size="sm">
           {t("support.save")}
@@ -190,5 +165,51 @@ export function SupportSettings({ state }: { state: State }) {
         ))}
       </section>
     </section>
+  );
+}
+
+function SupportFeatureSettings({
+  kind,
+  settings,
+}: {
+  kind: "translation" | "ai";
+  settings: NonNullable<State["settings"]>["translation"];
+}) {
+  const { t } = useTranslation("web-ui");
+  const [enabled, setEnabled] = useState(settings.enabled);
+  return (
+    <fieldset className="grid gap-2 rounded-lg border border-border p-3">
+      <legend>{t(`support.settings.${kind}`)}</legend>
+      <Checkbox name={`${kind}.enabled`} value="true" isSelected={enabled} onChange={setEnabled}>
+        <Checkbox.Content>
+          <Checkbox.Control>
+            <Checkbox.Indicator />
+          </Checkbox.Control>
+          {t("support.settings.enable")}
+        </Checkbox.Content>
+      </Checkbox>
+      <details open={enabled || undefined}>
+        <summary className="cursor-pointer text-xs font-medium">{t("support.chat.usage")}</summary>
+        <div className="mt-2 grid gap-2 sm:grid-cols-2">
+          {limits.map((key) => (
+            <TextField
+              key={key}
+              name={`${kind}.${key}`}
+              defaultValue={settings.budget ? String(settings.budget[key]) : ""}
+              isRequired={enabled}
+              isDisabled={!enabled}
+              type="number"
+            >
+              <Label>{t(`support.settings.${key}`)}</Label>
+              <Input
+                min={supportBudgetSchema.shape[key].minValue ?? undefined}
+                max={supportBudgetSchema.shape[key].maxValue ?? undefined}
+                step={1}
+              />
+            </TextField>
+          ))}
+        </div>
+      </details>
+    </fieldset>
   );
 }

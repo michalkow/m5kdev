@@ -96,6 +96,7 @@
     "@storybook/react": "catalog:",
     "@storybook/react-vite": "catalog:",
     "@tailwindcss/vite": "catalog:",
+    "@total-typescript/shoehorn": "catalog:",
     "@trpc/server": "catalog:",
     "@types/jest": "catalog:",
     "@types/luxon": "catalog:",
