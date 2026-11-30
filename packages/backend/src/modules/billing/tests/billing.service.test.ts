@@ -20,7 +20,8 @@ import type Stripe from "stripe";
 import { createBackendApp } from "../../../app";
 import { createServiceActor } from "../../../base/base.actor";
 import type { ResourceGrant } from "../../../base/base.grants";
-import { createTestPool, prepareTestSchema } from "../../../test/postgresql";
+import { prepareExperienceTables } from "../../../test/experience.fixtures";
+import { createTestPool } from "../../../test/postgresql";
 import * as authTables from "../../auth/auth.db";
 import { EmailModule } from "../../email/email.module";
 import type { EmailTemplates } from "../../email/email.service";
@@ -424,28 +425,7 @@ function trialConvertedEvent(): Stripe.Event {
 }
 
 async function createTables(client: Pool): Promise<void> {
-  const namespace = await prepareTestSchema(client);
-  await client.query(`
-    CREATE TABLE "${namespace}".users (
-      id TEXT PRIMARY KEY NOT NULL,
-      name TEXT NOT NULL,
-      email TEXT NOT NULL UNIQUE,
-      email_verified BOOLEAN NOT NULL,
-      image TEXT,
-      created_at TIMESTAMPTZ NOT NULL,
-      updated_at TIMESTAMPTZ NOT NULL,
-      role TEXT,
-      banned BOOLEAN,
-      ban_reason TEXT,
-      ban_expires TIMESTAMPTZ,
-      preferences JSONB DEFAULT '{}',
-      metadata JSONB DEFAULT '{}',
-      onboarding INTEGER,
-      flags TEXT[] DEFAULT '{}',
-      locale TEXT,
-      closed_at TIMESTAMPTZ
-    );
-  `);
+  const namespace = await prepareExperienceTables(client, { users: authTables.users });
   await client.query(`
     CREATE TABLE "${namespace}".organizations (
       id TEXT PRIMARY KEY NOT NULL,

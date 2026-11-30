@@ -1,0 +1,141 @@
+---
+sidebar_position: 17
+---
+
+# Support module
+
+`SupportModule` is an omittable Core Module for private User-owned Support Cases. It supplies a platform-admin Support desk, reusable web widget, complete versioned JSON/OpenAPI and tRPC operations, optional translation/documentation AI, publication-based reporting and three-face CSAT. It does not use Conversation/Mastra Memory for support history.
+
+## Composition
+
+Register Auth, File, Tag and Workflow before Support in the app's explicit module array. Workflow requires Redis. Omit Support to exclude the feature; AI is optional and human support still uses the required Workflow infrastructure. Re-export every table from `support.db` in the app schema, include Tag tables, and generate/apply the app's additive migration before booting the module.
+
+```ts
+import { SupportModule } from "@m5kdev/backend/modules/support/support.module";
+import * as supportTables from "@m5kdev/backend/modules/support/support.db";
+
+// Add to createBackendApp(config, [...]) with Auth/File/Tag/Workflow composed:
+new SupportModule({ maxAttachments: 5, maxFileBytes: 10 * 1024 * 1024 });
+// schema.ts: export * from "@m5kdev/backend/modules/support/support.db";
+```
+
+Support grants default to ordinary Users reading/writing their own Cases and platform admins reading/writing/publishing/redacting all Cases. Organization roles and assignment do not confer access. Pass app-specific `grants` explicitly. Shared Support Tags use `scope: "support"`; ordinary owner-filtered Tag operations do not expose them.
+
+## React integration
+
+Mount the widget in the existing signed-in layout, under the app's Auth, tRPC/query, i18n, Router/nuqs and ServerEvent providers. Keep that shell mounted across navigation; do not create a second router or query provider just for Support.
+
+```tsx
+import { Outlet } from "react-router";
+import { SupportWidget } from "@m5kdev/web-ui/modules/support/components/SupportWidget";
+
+export function SignedInLayout() {
+  return (
+    <>
+      <Outlet />
+      <SupportWidget source="customer-web" />
+    </>
+  );
+}
+```
+
+In the app's existing protected route tree, extend its existing admin router call:
+
+```tsx
+import { Route, Routes } from "react-router";
+import { useTranslation } from "react-i18next";
+import { AuthUtilityProtectedRoutes as ProtectedRoutes } from "@m5kdev/web-ui/modules/auth/components/AuthUtilityProtectedRoutes";
+import { AuthAdminRouter } from "@m5kdev/web-ui/modules/auth/components/AuthAdminRouter";
+import { SupportAdminRouter } from "@m5kdev/web-ui/modules/support/components/SupportAdminRouter";
+
+export function AppRouter() {
+  const { t } = useTranslation("web-ui");
+  return (
+    <Routes>
+      <Route element={<ProtectedRoutes><SignedInLayout /></ProtectedRoutes>}>
+        {/* Keep the app's existing protected routes here. */}
+        {AuthAdminRouter({
+          extraLinks: [{ to: "/admin/support", label: t("support.desk") }],
+          extraRoutes: SupportAdminRouter({ source: "admin-web" }),
+        })}
+      </Route>
+    </Routes>
+  );
+}
+```
+
+The factory returns Route elements; include its result in the route tree with `{AuthAdminRouter(...)}` rather than rendering it as an unrelated provider. The desk checks the platform role; services enforce grants independently. `source` defaults to `web` on `SupportWidget`, `SupportPanel` and `SupportAdminRouter`, so existing composition continues to work.
+
+For a custom framework React screen, use `useSupport(false, true, { source: "embedded-web" })` from `@m5kdev/frontend/modules/support/hooks/useSupport`. Its third argument configures the client source for new Cases and later messages; the second controls whether active transcript/list queries run. The hook retains request IDs and exact failed payloads for retry. The query provider isolates caches by User/session/role and clears an injected client when that scope changes; custom identity flows must supply an appropriate `cacheScope`.
+
+Kernel SSE supplies minimal change hints; HTTP remains authoritative after missed hints or reconnect. No additional global provider or WebSocket transport is installed.
+
+## Apps outside the framework, including React Native
+
+An independent React Native, native, web or other app can use this same backend without installing the framework's frontend, React hooks, UI or tRPC client. It needs a backend User session and HTTPS/JSON. A separate app's unrelated login token is not automatically a backend User session, and an Organization membership is not required for Support.
+
+The API root is `/api/v1/support`. Fetch its authenticated `/openapi.json` for the complete current contract. All operations used by the widget/desk are available: Cases, messages, history/change sync, receipts, Files, human handoff, language, feedback and the admin-only operations. `createSupportTRPC` shares the same service/schema implementation with these HTTP routes.
+
+Use the [standalone client walkthrough](./standalone-clients.md) for a complete plain-fetch sign-in, send, receive and reconnect flow, with no framework frontend imports. Starter also publishes a consumer-facing Support API guide. The repository's `scripts/support-native-reference.mjs` is a runnable plain-JavaScript client; a third factory argument such as `{ source: "react-native" }` supplies a default source for `createCase`/`sendMessage`, which individual messages may override. Its token is in memory for demonstration; a mobile app should restore/store signed sessions through its own secure-storage adapter.
+
+The backend uses signed Better Auth bearer User sessions. Native clients sign in with ordinary User credentials, store `set-auth-token`, and send `Authorization: Bearer …`. Session expiry/logout/revocation remain Better Auth concerns. No React Native widget or Expo-specific login UI is required or supplied. Independent browser clients may use session cookies with `credentials: "include"`; their actual origin must be configured in the backend's trusted origins and CORS. Browser code cannot set its own Origin header. Native clients may send the configured API origin as shown in the reference client. Browser JavaScript that reads `set-auth-token` additionally needs that response header exposed by the backend's CORS configuration; the normal cookie flow does not.
+
+For manifests larger than the Kernel JSON default, configure `json: defaults => ({ ...defaults, limit: "5mb" })` at the app root. Starter includes this when Support is selected.
+
+## Message source
+
+`createCase` and `sendMessage` accept optional `source`, for example `web`, `react-native`, `ios`, `android` or `partner-app`. On creation it applies to the opening Support Message. Each later message supplies its own source, so one Case can continue across devices. History and change-sync messages expose the stored `source`, and the Support desk shows it alongside each message.
+
+Use a stable client label: 1–64 characters, starting with an ASCII letter/digit and containing only ASCII letters, digits, `.`, `_`, `:` or `-`. Omitted sources and historical messages use `unknown`; new AI-generated messages use `ai`. The label is self-reported metadata, not verified platform identity, authorization, or authenticated authorship. Do not put tokens, personal data or device/user identifiers in it. `authorKind` and `authorUserId` remain server-controlled. This is still the in-app communication channel; source labels do not enable email or another transport.
+
+Source is immutable with the accepted message and is part of idempotency: retain it together with the request ID/body across retries; changing it under the same ID conflicts. Omitting the optional argument preserves the previous request shape. Redaction clears the source, and staff Purge clears it from retained staff-authored messages along with identity links.
+
+## Optional automation
+
+Automation defaults off. Configure either typed `translation`/`assistant` provider ports, or `models` backed by the optional registered AI module:
+
+```ts
+new SupportModule({
+  models: {
+    assistant: { model: "your-configured-model" },
+    translation: { model: "your-configured-model", languages: ["en", "en-GB", "pl"] },
+  },
+  documentation: {
+    applicationVersion: "1.0.0",
+    allowedOrigins: ["https://help.example.com"],
+    manifestPath: "./documentation/support-manifest.json",
+  },
+});
+```
+
+Model names are app-owned; this example chooses no provider or allowance. Before enabling a feature in Support settings, configure explicit monthly calls, daily calls per User, input/output character limits, concurrency, attempts (1–3) and timeout. Reservations persist before each provider attempt, including failures and abandoned worker leases. The built-in AI adapters disable hidden SDK/service retries and honour abort signals. Custom providers must perform one attempt and honour the supplied signal. Human messaging remains available after exhaustion. Counts/characters are operating caps, not a promised currency ceiling; set provider-side billing controls separately where needed.
+
+Workflow processes persisted work intents and recovers them periodically. Publication rechecks source hash, handling epoch, User lifecycle generation, current staff authorization and active corpus. Human requests and public staff replies take over immediately. Reopening preserves human control. AI never closes a Case; Users/admins resolve explicitly.
+
+Incoming originals publish immediately. Translation preserves authored originals, exact published text and provider/source provenance. Outbound failures hold publication; retries, explicit send-original and optional previews are separate operations. Notes and their derivatives stay internal.
+
+## Documentation releases
+
+`writeSupportDocumentationPart` runs after a public Docusaurus locale build. `combineSupportDocumentationParts` runs after all locales, producing one versioned `support-manifest.json` with application compatibility, locale/Experience, canonical URLs, plain rendered article text and SHA-256 hashes. The Starter integrates both. The exporter consumes built public help, not framework engineering docs or arbitrary websites. Its lifecycle follows the [Docusaurus postBuild API](https://docusaurus.io/docs/api/plugin-methods/lifecycle-apis).
+
+Configure a local release manifest path, or stage the exported manifest through the admin API after deploying documentation. Server-hosted Starter help is copied beside the backend. Landing/standalone help does not imply that the backend has that file: supply `SUPPORT_DOCUMENTATION_MANIFEST` via the app's deployment artifact, or upload the complete manifest through Support. Keep application compatibility and canonical origins aligned with the release.
+
+Workflow validates and indexes a complete release before activation. A bad refresh exposes a failed status and preserves the previous still-authorized compatible corpus. Withdrawal removes retrieval eligibility. Retrieval selects Experience and locale/fallback, then supplies only authorized public sources and public history. Complete AI replies must cite supplied canonical URLs; absent evidence hands off. Provider judgments are not a proof of factual correctness, so retain synthetic groundedness/isolation evaluations when changing prompts/models.
+
+## Files and privacy
+
+Support reserves personal File uploads, verifies bounded actual bytes/type, then rotates them to an immutable sealed key. Initial types are JPEG/PNG/WebP, PDF and text/logs, with defaults of five Files per message and 10 MiB each. A Case-authorized trusted File seam issues short-lived downloads without proxying response bytes; generic File endpoints cannot bypass it. Note Files remain staff-only.
+
+Redaction scrubs originals/renditions/citations, records an audit reason and publishes a tombstone. It revokes new access and physically deletes issued-download targets. Cleanup stays pending while an issued upload authorization could recreate its source; the durable sweep retries after expiry. Immediate Purge can return a retryable conflict rather than falsely finish that cleanup.
+
+Support explicitly registers an Auth User lifecycle participant. Close/Restore cancel work and advance handling epochs; Auth's monotonic lifecycle generation also fences work created before a temporary module omission. Staff retain grace-period access. Requester Purge removes owned Cases and derivatives. Staff Purge preserves another requester's published business replies/Files and non-identifying resolution facts, while erasing private/unsent content, audit reasons, source labels and staff identity links. Keep Support composed while retained Support data needs lifecycle cleanup; removing a module from an already populated installation requires an app data migration.
+
+Resolved history has no default expiry. Optional `retentionDays` removes old resolved Cases through the same cleanup path. Retained-data reports change after Purge; permanent anonymized analytics and legal-hold tooling are not supplied.
+
+## Reporting limits
+
+Calendar-time clocks start from customer-visible publication. First-human response includes earlier AI time; handoff wait is separate; consecutive User messages preserve outstanding demand. Notes, previews and failed/pending translations do not count as replies. Resolution cycles, elapsed lifetime and accumulated unresolved time remain distinct.
+
+The initial overview has live queue counts/oldest unanswered and a bounded cohort of Cases created in the selected 30-day default/90-day maximum window. A 500-Case cap is explicitly reported; narrow the cohort when partial. It shows median/p95/sample/unanswered counts and happy/all CSAT separated by human/AI. It does not infer active handle time, occupancy, business-hours performance or an SLA that was never configured.
+
+The native reference includes the API Origin header so fetch implementations that send browser metadata also satisfy the Better Auth origin check. Keep the returned signed bearer session in platform secure storage.

@@ -1,0 +1,1 @@
+ALTER TABLE "app"."support_messages" ADD COLUMN "source" text DEFAULT 'unknown' NOT NULL;

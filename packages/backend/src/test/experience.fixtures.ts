@@ -49,4 +49,5 @@ export async function prepareExperienceTables(client: Pool, schema: Record<strin
     });
     await client.query(`CREATE TABLE "${namespace}"."${config.name}" (${columns.join(",")})`);
   }
+  return namespace;
 }
