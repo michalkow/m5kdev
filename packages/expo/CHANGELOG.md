@@ -1,5 +1,14 @@
 # @m5kdev/expo
 
+## 0.46.0
+
+### Patch Changes
+
+- Updated dependencies [caba6f7]
+- Updated dependencies [caba6f7]
+  - @m5kdev/commons@0.46.0
+  - @m5kdev/frontend@0.46.0
+
 ## 0.45.6
 
 ### Patch Changes

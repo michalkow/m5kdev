@@ -1,5 +1,34 @@
 # @m5kdev/backend
 
+## 0.46.0
+
+### Minor Changes
+
+- caba6f7: Add the omittable Support Core Module with private Cases, complete JSON/OpenAPI and tRPC contracts, secure attachments, staff workflow, publication-based metrics and one-click smiley CSAT. Provide independently enabled, capped translation and answers grounded in released product documentation through Workflow/Redis.
+
+  Support signed native bearer sessions and cancel stale support work across account lifecycle changes. Keep shared File downloads behind Case authorization and add platform-scoped Support Tags.
+
+  Provide reusable localized support hooks, widget and admin desk, and isolate query caches by authenticated identity. Generate Support composition and localized help/API guides through the optional CLI feature.
+
+  Preserve current-period automation allowances across cleanup, retain customer records when staff identities are erased, revalidate documentation origins and recover prerequisite-blocked work without starving the queue. Translate admin-initiated contact using the recipient’s locale and provide active/all snooze views.
+
+  Recheck resolved retention eligibility under the Case lock, fence pending replies and AI answers with current configured Support permissions, and erase staff-authored redaction reasons during Purge.
+
+  Keep newer customer demand unanswered in metrics when an older translated reply publishes, exclude delayed admin openings from first-response clocks for later questions, and apply configured read scope to unread totals.
+
+### Patch Changes
+
+- 0319cac: Acknowledge verified Stripe webhook events for Customers not linked to an Organization in the current environment, avoiding retries and billing side effects for account-wide events owned elsewhere while preserving failures for linked Customers and manual synchronization.
+- caba6f7: Record an optional client source on Support Case openings and later messages, expose it through history and synchronization, and bind it to idempotent retries while preserving authenticated authorship and clearing labels during redaction or staff identity erasure.
+
+  Allow React widgets, panels and admin routes to configure the source and display it in the Support desk. Document framework React composition and independent HTTP clients, including native bearer sessions, sending, receiving, reconnect recovery and read receipts.
+
+- 5bc87f5: Reject invalid Stripe webhook signatures with HTTP 400 without reporting internal exceptions, while preserving HTTP 500 responses and error reporting for server configuration and unexpected verification failures.
+- Updated dependencies [caba6f7]
+- Updated dependencies [caba6f7]
+  - @m5kdev/commons@0.46.0
+  - @m5kdev/config@0.46.0
+
 ## 0.45.6
 
 ### Patch Changes
@@ -12,8 +41,9 @@
 ### Patch Changes
 
 - 452ab4b: Enforce Organization Capability requirements declared in tRPC metadata before handlers run, while retaining existing service checks and optional Billing behavior.
-  
+
   Filter MCP tool discovery to Capabilities available in at least one allowlisted Organization with a live Membership, and enforce the target Organization's Entitlements on every invocation, including cached tools.
+
 - @m5kdev/commons@0.45.5
   - @m5kdev/config@0.45.5
 
@@ -29,14 +59,15 @@
 ### Patch Changes
 
 - 72ccbab: Support domain-selected Experiences with reusable Brand Profiles, validated origins, public bootstrap configuration and permanent single-Experience shorthand.
-  
+
   Preserve the selected Experience through authentication, invitations, account claims, Connections and Checkout/Portal returns, with contextual billing customization and explicit email communication policies. Support approved Experience references for delayed Notification mail and recheck current recipients before delivery.
-  
+
   Keep app-owned product shells independent of Organization Entitlements and Grants, isolate Organization-scoped query state, and handle access-query errors explicitly. Allow claims to finish after password creation across retries and reloads, and keep generated invitation links visible for a separate Copy action.
-  
+
   Keep password-policy errors on recovery forms instead of reporting valid links as expired.
-  
+
   Update web and Expo Starter wiring, localized help, generated templates and adoption guidance.
+
 - Updated dependencies [72ccbab]
   - @m5kdev/commons@0.45.3
   - @m5kdev/config@0.45.3
@@ -53,8 +84,9 @@
 ### Patch Changes
 
 - d475b42: Serve explicitly configured public product documentation at `/documentation` before the Webapp fallback, with static guide routes and documentation 404s.
-  
+
   Generate product help for every configured app locale and offer Landing, server, or standalone hosting during installation, defaulting new apps to Landing while preserving existing apps' hosting and translated guides during updates.
+
 - @m5kdev/commons@0.45.1
   - @m5kdev/config@0.45.1
 
@@ -92,10 +124,11 @@
 ### Patch Changes
 
 - 7d09d8a: Pass a hash of public `VITE_*` values as `VITE_CONFIG_HASH` on Fly deploy so frontend image rebuilds follow configuration changes without invalidating dependency layers.
-  
+
   Ship layered Dockerfiles that install from workspace manifests with a persistent pnpm store cache, copy only the apps each image needs, and ignore nested secrets, build artifacts, and unused apps.
-  
+
   Serve landing as compiled static files with Caddy, and keep pnpm overrides in `pnpm-workspace.yaml` so root development tooling stays out of the image.
+
 - 2acfcc9: Pin the Kernel's Better Auth OAuth provider to the same version as Better Auth and its MCP companions so fresh consumer installs cannot resolve a newer provider that crashes against the pinned core.
 - @m5kdev/commons@0.43.1
   - @m5kdev/config@0.43.1
@@ -105,11 +138,11 @@
 ### Minor Changes
 
 - Replace Turso/libSQL persistence with PostgreSQL and pgvector, requiring existing applications to migrate their framework and custom tables, retained data, and database configuration.
-  
+
   Use native JSONB, scalar arrays, booleans, and timezone-aware timestamps with native Drizzle collection operators instead of serialized-text matching.
-  
+
   Separate pooled runtime connections from mandatory direct migration and initialization connections, with explicit app, Mastra, and vector schema ownership and guarded disposable app-data resets.
-  
+
   Generate PostgreSQL-ready applications with migration tooling, local PostgreSQL/pgvector and PgBouncer configuration, and durable app-owned Mastra Conversation memory with personal-resource isolation.
 
 ### Patch Changes
@@ -122,11 +155,11 @@
 ### Minor Changes
 
 - f279268: Replace Turso/libSQL persistence with PostgreSQL and pgvector, requiring consumers to migrate existing schemas and data and update database configuration.
-  
+
   Use native JSONB, scalar arrays, booleans, and timezone-aware timestamps, with native Drizzle collection operators instead of serialized-text matching.
-  
+
   Separate pooled runtime connections from mandatory direct migration and initialization connections, with explicit app, Mastra, and vector schema ownership and disposable-app-schema reset safeguards.
-  
+
   Generate PostgreSQL-ready apps with migration tooling, local PostgreSQL/pgvector and PgBouncer configuration, and durable app-owned Mastra Conversation memory with personal-resource isolation.
 
 ### Patch Changes

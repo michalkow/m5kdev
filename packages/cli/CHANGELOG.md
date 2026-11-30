@@ -1,5 +1,27 @@
 # create-m5kdev
 
+## 0.46.0
+
+### Minor Changes
+
+- caba6f7: Add the omittable Support Core Module with private Cases, complete JSON/OpenAPI and tRPC contracts, secure attachments, staff workflow, publication-based metrics and one-click smiley CSAT. Provide independently enabled, capped translation and answers grounded in released product documentation through Workflow/Redis.
+
+  Support signed native bearer sessions and cancel stale support work across account lifecycle changes. Keep shared File downloads behind Case authorization and add platform-scoped Support Tags.
+
+  Provide reusable localized support hooks, widget and admin desk, and isolate query caches by authenticated identity. Generate Support composition and localized help/API guides through the optional CLI feature.
+
+  Preserve current-period automation allowances across cleanup, retain customer records when staff identities are erased, revalidate documentation origins and recover prerequisite-blocked work without starving the queue. Translate admin-initiated contact using the recipient’s locale and provide active/all snooze views.
+
+  Recheck resolved retention eligibility under the Case lock, fence pending replies and AI answers with current configured Support permissions, and erase staff-authored redaction reasons during Purge.
+
+  Keep newer customer demand unanswered in metrics when an older translated reply publishes, exclude delayed admin openings from first-response clocks for later questions, and apply configured read scope to unread totals.
+
+### Patch Changes
+
+- 87c9831: Generate CI workflows that check each branch push once while preserving frozen migration history validation.
+- 5b11fde: Include service-tier and quota-aware testing guidance in generated AGENTS.md instructions.
+- 2a2ab5a: Require a Changeset on every pull request in generated AGENTS.md.
+
 ## 0.45.6
 
 No changes in this release.
@@ -17,19 +39,21 @@ No changes in this release.
 ### Patch Changes
 
 - 72ccbab: Support domain-selected Experiences with reusable Brand Profiles, validated origins, public bootstrap configuration and permanent single-Experience shorthand.
-  
+
   Preserve the selected Experience through authentication, invitations, account claims, Connections and Checkout/Portal returns, with contextual billing customization and explicit email communication policies. Support approved Experience references for delayed Notification mail and recheck current recipients before delivery.
-  
+
   Keep app-owned product shells independent of Organization Entitlements and Grants, isolate Organization-scoped query state, and handle access-query errors explicitly. Allow claims to finish after password creation across retries and reloads, and keep generated invitation links visible for a separate Copy action.
-  
+
   Keep password-policy errors on recovery forms instead of reporting valid links as expired.
-  
+
   Update web and Expo Starter wiring, localized help, generated templates and adoption guidance.
+
 - 8e7cb61: Generate AGENTS-only instructions that retain m5kdev conventions and reference globally installed michalkow/skills instead of bundling Claude files and Cursor rules. Treat optional PROJECT.md as the App's functional North Star and flag conflicting changes before editing. Point agents to local or GitHub upstream source for the installed release and upstream PRs when a fix is needed. Require explicit user instruction for Production deployment and database migration while allowing Development migration generation and application within the existing integrity rules; Landing-only guidance omits database operations.
-  
+
   Structure product documentation guidance around frontend screens and user journeys, with separate consumer usage sections for exposed backend API and MCP interfaces.
-  
+
   Extend doctor with installed dependency/executable/configuration checks and scoped Verified, Configured but untested, and Blocked evidence, including explicit full documentation validation. Run update preflight automatically, repair missing/stale installation when possible, and distinguish applied templates from outstanding guide/runtime verification in text and JSON reports. Apply PROJECT.md goals through simpler justified interactions, complete-journey checks, and measurements of user-visible waiting when responsiveness matters.
+
 - a6cd4f5: Include Changesets as a root development dependency in generated apps, with private-package versioning configuration, local add/version commands, and developer instructions for every platform.
 
 ## 0.45.2
@@ -41,7 +65,7 @@ No changes in this release.
 ### Patch Changes
 
 - d475b42: Serve explicitly configured public product documentation at `/documentation` before the Webapp fallback, with static guide routes and documentation 404s.
-  
+
   Generate product help for every configured app locale and offer Landing, server, or standalone hosting during installation, defaulting new apps to Landing while preserving existing apps' hosting and translated guides during updates.
 
 ## 0.45.0
@@ -79,12 +103,13 @@ No changes in this release.
 ### Patch Changes
 
 - 7d09d8a: Pass a hash of public `VITE_*` values as `VITE_CONFIG_HASH` on Fly deploy so frontend image rebuilds follow configuration changes without invalidating dependency layers.
-  
+
   Ship layered Dockerfiles that install from workspace manifests with a persistent pnpm store cache, copy only the apps each image needs, and ignore nested secrets, build artifacts, and unused apps.
-  
+
   Serve landing as compiled static files with Caddy, and keep pnpm overrides in `pnpm-workspace.yaml` so root development tooling stays out of the image.
+
 - Scaffold independent path-filtered GitHub Actions workflows so pushes to `main` deploy only the affected Fly app or landing site.
-  
+
   Give generated apps an app-specific default workflow queue (`{name}-main`) instead of the generic `fast` name.
 
 ## 0.43.0
@@ -92,11 +117,11 @@ No changes in this release.
 ### Minor Changes
 
 - Replace Turso/libSQL persistence with PostgreSQL and pgvector, requiring existing applications to migrate their framework and custom tables, retained data, and database configuration.
-  
+
   Use native JSONB, scalar arrays, booleans, and timezone-aware timestamps with native Drizzle collection operators instead of serialized-text matching.
-  
+
   Separate pooled runtime connections from mandatory direct migration and initialization connections, with explicit app, Mastra, and vector schema ownership and guarded disposable app-data resets.
-  
+
   Generate PostgreSQL-ready applications with migration tooling, local PostgreSQL/pgvector and PgBouncer configuration, and durable app-owned Mastra Conversation memory with personal-resource isolation.
 
 ## 0.42.0
@@ -104,11 +129,11 @@ No changes in this release.
 ### Minor Changes
 
 - f279268: Replace Turso/libSQL persistence with PostgreSQL and pgvector, requiring consumers to migrate existing schemas and data and update database configuration.
-  
+
   Use native JSONB, scalar arrays, booleans, and timezone-aware timestamps, with native Drizzle collection operators instead of serialized-text matching.
-  
+
   Separate pooled runtime connections from mandatory direct migration and initialization connections, with explicit app, Mastra, and vector schema ownership and disposable-app-schema reset safeguards.
-  
+
   Generate PostgreSQL-ready apps with migration tooling, local PostgreSQL/pgvector and PgBouncer configuration, and durable app-owned Mastra Conversation memory with personal-resource isolation.
 
 ## 0.41.1

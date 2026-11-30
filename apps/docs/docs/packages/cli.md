@@ -352,6 +352,14 @@ Cursor-rule files.
 There is no registry `id` for this upgrade. Catalog merge is `m5kdev update`;
 app-owned Checkbox / Radio / Switch JSX stays Manual.
 
+## 0.46.0 upgrades
+
+1. [Auth lifecycle, File seal columns, and Tag scope](/guides/v0.46.0-lifecycle-columns-migration)
+
+There is no registry `id` for this upgrade. Schema generation is Manual.
+`m5kdev update` reconciles an unchanged managed `.github/workflows/check.yml`
+and root `AGENTS.md`. Support registration stays Conditional.
+
 ## Package rule
 
 Keep scaffolding and managed updates in this package. Product modules, grants,

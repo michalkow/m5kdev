@@ -124,7 +124,10 @@ The `auth` router covers, by area:
 
 Better Auth's own HTTP endpoints stay under `/api/auth/*`. Better Auth
 `deleteUser` is disabled; there is no `/api/auth/delete-user` product path and
-Close does not send an account-deletion email.
+Close does not send an account-deletion email. Browser sign-in keeps the
+session cookie. The bearer plugin is enabled with `requireSignature: true`, so
+a native client can send a signed session token in `Authorization: Bearer`.
+Unsigned bearer tokens are rejected.
 
 ### Close, Restore, and Purge
 
@@ -132,7 +135,10 @@ Decision record: ADR-0031 (`docs/adr/0031-close-restore-purge.md`).
 
 **Closed** is a restorable lockout, not Membership soft-delete and not Better
 Auth Ban. A Closed User cannot sign in. A Closed Organization cannot be used
-and is hidden from product UI. Slug and email stay taken until Purge.
+and is hidden from product UI. Slug and email stay taken until Purge. Changing
+`closedAt` increments `users.lifecycle_version` (`integer NOT NULL DEFAULT 0`)
+so later work can see that the account lifecycle moved. Generate that column
+before running 0.46.0.
 
 Who may act:
 
@@ -301,6 +307,7 @@ team on the session.
 ## Migration guides
 
 - [Auth and Workflow boot cycle in 0.40.2](/guides/v0.40.2-auth-workflow-cycle-migration)
+- [Auth lifecycle, File seal columns, and Tag scope in 0.46.0](/guides/v0.46.0-lifecycle-columns-migration)
 - [Close, Restore, and Purge in 0.40.1](/guides/v0.40.1-close-restore-purge-migration)
 - [Organizations and members](/guides/organizations-and-members) (intended usage)
 - [Better Auth 1.7.2 in 0.37.0](/guides/v0.37.0-better-auth-1.7.2-migration)

@@ -1,5 +1,27 @@
 # @m5kdev/commons
 
+## 0.46.0
+
+### Minor Changes
+
+- caba6f7: Add the omittable Support Core Module with private Cases, complete JSON/OpenAPI and tRPC contracts, secure attachments, staff workflow, publication-based metrics and one-click smiley CSAT. Provide independently enabled, capped translation and answers grounded in released product documentation through Workflow/Redis.
+
+  Support signed native bearer sessions and cancel stale support work across account lifecycle changes. Keep shared File downloads behind Case authorization and add platform-scoped Support Tags.
+
+  Provide reusable localized support hooks, widget and admin desk, and isolate query caches by authenticated identity. Generate Support composition and localized help/API guides through the optional CLI feature.
+
+  Preserve current-period automation allowances across cleanup, retain customer records when staff identities are erased, revalidate documentation origins and recover prerequisite-blocked work without starving the queue. Translate admin-initiated contact using the recipient’s locale and provide active/all snooze views.
+
+  Recheck resolved retention eligibility under the Case lock, fence pending replies and AI answers with current configured Support permissions, and erase staff-authored redaction reasons during Purge.
+
+  Keep newer customer demand unanswered in metrics when an older translated reply publishes, exclude delayed admin openings from first-response clocks for later questions, and apply configured read scope to unread totals.
+
+### Patch Changes
+
+- caba6f7: Record an optional client source on Support Case openings and later messages, expose it through history and synchronization, and bind it to idempotent retries while preserving authenticated authorship and clearing labels during redaction or staff identity erasure.
+
+  Allow React widgets, panels and admin routes to configure the source and display it in the Support desk. Document framework React composition and independent HTTP clients, including native bearer sessions, sending, receiving, reconnect recovery and read receipts.
+
 ## 0.45.6
 
 No changes in this release.
@@ -17,13 +39,13 @@ No changes in this release.
 ### Patch Changes
 
 - 72ccbab: Support domain-selected Experiences with reusable Brand Profiles, validated origins, public bootstrap configuration and permanent single-Experience shorthand.
-  
+
   Preserve the selected Experience through authentication, invitations, account claims, Connections and Checkout/Portal returns, with contextual billing customization and explicit email communication policies. Support approved Experience references for delayed Notification mail and recheck current recipients before delivery.
-  
+
   Keep app-owned product shells independent of Organization Entitlements and Grants, isolate Organization-scoped query state, and handle access-query errors explicitly. Allow claims to finish after password creation across retries and reloads, and keep generated invitation links visible for a separate Copy action.
-  
+
   Keep password-policy errors on recovery forms instead of reporting valid links as expired.
-  
+
   Update web and Expo Starter wiring, localized help, generated templates and adoption guidance.
 
 ## 0.45.2

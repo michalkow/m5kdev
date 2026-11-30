@@ -270,6 +270,15 @@ installation alone does not rewrite app-owned toggle JSX.
 
 - [HeroUI 3.2.7 toggle composition](/guides/v0.45.6-heroui-toggle-content-migration)
 
+## Upgrading to 0.46.0 {#upgrade-0-46-0}
+
+Complete 0.45.6 first. Every Auth app generates `users.lifecycle_version`.
+File apps generate three nullable seal columns, and Tag apps generate
+`tags.scope`. Support stays omitted until the app registers it. Package
+installation alone does not write those columns.
+
+- [Auth lifecycle, File seal columns, and Tag scope](/guides/v0.46.0-lifecycle-columns-migration)
+
 New apps: [CLI package](/packages/cli). Deploy: [Fly.io](/guides/fly-deploy).
 
 ## Read by module

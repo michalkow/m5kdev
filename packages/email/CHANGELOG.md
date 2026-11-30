@@ -1,5 +1,7 @@
 # @m5kdev/email
 
+## 0.46.0
+
 ## 0.45.6
 
 No changes in this release.

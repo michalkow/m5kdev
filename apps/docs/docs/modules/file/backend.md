@@ -69,6 +69,14 @@ including the `Content-Type` header, from the web origin.
 | --- | --- | --- |
 | `GET` | `/files/:id` | Cookie session. Grant `read`, then 302 to a short-lived presigned GET. |
 
+Ordinary inventory rows leave `upload_expires_at`, `sealed_at`, and `source_key`
+null, and list, get, download, and delete behave as before. Support seals a
+shared attachment by setting `sealedAt` and `sourceKey`. Those rows stay out of
+ordinary File lists, and File delete returns forbidden so Support redaction owns
+them. Generate the three nullable columns before running 0.46.0 when the app
+has a `files` table. See
+[Auth lifecycle, File seal columns, and Tag scope in 0.46.0](/guides/v0.46.0-lifecycle-columns-migration).
+
 tRPC is the JSON API: `file.*` (organization Actor) and `file.user.*` (personal).
 Procedures: `list`, `get`, `initiate`, `finalize`, `getDownloadUrl`, `update`,
 `delete`. `get` returns the inventory row, not a download URL.

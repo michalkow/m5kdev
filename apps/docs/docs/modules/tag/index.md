@@ -49,5 +49,7 @@ Tags default to `scope: "personal"` for existing User/Member/Organization consum
 Support creates `scope: "support"` Tags without a personal or Organization owner,
 then validates that scope when assigning them to `support.case`. Only platform
 admins manage this shared taxonomy through the Support service/API. Ordinary
-owner-filtered Tag lists and links do not expose it. Include the additive Tag
-scope column in app migrations when upgrading an existing consumer.
+owner-filtered Tag lists and links do not expose it. Include the additive
+`tags.scope` column (`text NOT NULL DEFAULT 'personal'`) when upgrading an
+existing consumer. See
+[Auth lifecycle, File seal columns, and Tag scope in 0.46.0](/guides/v0.46.0-lifecycle-columns-migration).
