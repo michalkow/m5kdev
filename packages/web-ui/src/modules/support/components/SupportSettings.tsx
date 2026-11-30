@@ -55,7 +55,7 @@ export function SupportSettings({ state }: { state: State }) {
       <p className="my-2 text-xs text-muted">
         {t("support.settings.appLocales", { locales: settings.locales.join(", ") })}
       </p>
-      <Form key={settings.version} onSubmit={submit} className="grid gap-3">
+      <Form key={`settings-${settings.version}`} onSubmit={submit} className="grid gap-3">
         <fieldset>
           <legend className="mb-2 text-sm font-medium">{t("support.settings.native")}</legend>
           <div className="flex flex-wrap gap-2">
@@ -131,7 +131,7 @@ export function SupportSettings({ state }: { state: State }) {
           {t("support.save")}
         </Button>
       </Form>
-      <SupportCalendarSettings key={settings.version} state={state} />
+      <SupportCalendarSettings key={`calendar-${settings.version}`} state={state} />
       <section className="mt-3 grid gap-2" aria-label={t("support.documentation.title")}>
         <TextField name="manifest">
           <Label>{t("support.documentation.upload")}</Label>
