@@ -501,7 +501,9 @@
       "priority": "Priority: low / normal / high / urgent",
       "waitingOn": "Waiting: support / user / external",
       "assignee": "Administrator User ID / unassigned",
-      "apply": "Apply filters"
+      "apply": "Apply filters",
+      "active": "Active work",
+      "all": "All requests (including snoozed)"
     },
     "status": {
       "open": "Open",

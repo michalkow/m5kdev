@@ -215,6 +215,7 @@ export class SupportRepository extends BaseRepository<Orm, Schema, Record<string
           await this.orm
             .select({
               role: users.role,
+              locale: users.locale,
               closedAt: users.closedAt,
               banned: users.banned,
               lifecycleVersion: users.lifecycleVersion,
@@ -668,7 +669,7 @@ export class SupportRepository extends BaseRepository<Orm, Schema, Record<string
             and(eq(supportWork.state, "running"), lte(supportWork.leaseUntil, now))
           )
         )
-        .orderBy(asc(supportWork.createdAt))
+        .orderBy(asc(supportWork.nextAt), asc(supportWork.createdAt))
         .limit(20)
     );
   }
@@ -724,7 +725,20 @@ export class SupportRepository extends BaseRepository<Orm, Schema, Record<string
     return { monthly: monthly.total, daily: daily.total, running: running.total };
   }
   async reserveUsage(row: typeof supportUsage.$inferInsert, tx: SupportTransaction) {
+    await this.cleanupAllowanceHistory(tx);
     return (await tx.insert(supportUsage).values(row).returning())[0];
+  }
+  async cleanupAllowanceHistory(tx: SupportTransaction) {
+    const now = new Date();
+    const month = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
+    const day = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+    await tx
+      .delete(supportUsage)
+      .where(and(isNull(supportUsage.workId), lt(supportUsage.createdAt, month)));
+    await tx
+      .update(supportUsage)
+      .set({ userId: null })
+      .where(and(isNull(supportUsage.workId), lt(supportUsage.createdAt, day)));
   }
   async completeUsage(id: string, outputCharacters: number, tx: SupportTransaction) {
     await tx.update(supportUsage).set({ outputCharacters }).where(eq(supportUsage.id, id));
@@ -734,6 +748,7 @@ export class SupportRepository extends BaseRepository<Orm, Schema, Record<string
       await tx
         .select({
           id: users.id,
+          locale: users.locale,
           role: users.role,
           closedAt: users.closedAt,
           banned: users.banned,
@@ -776,6 +791,26 @@ export class SupportRepository extends BaseRepository<Orm, Schema, Record<string
         })
         .returning()
     )[0];
+  }
+  activeCorpora(applicationVersion: string) {
+    return this.throwableQuery(() =>
+      this.orm
+        .select()
+        .from(supportCorpora)
+        .where(
+          and(
+            eq(supportCorpora.state, "active"),
+            eq(supportCorpora.applicationVersion, applicationVersion)
+          )
+        )
+    );
+  }
+  async invalidateCorpus(id: string, tx: SupportTransaction) {
+    await tx
+      .update(supportCorpora)
+      .set({ state: "inactive", error: "source-policy-changed" })
+      .where(and(eq(supportCorpora.id, id), eq(supportCorpora.state, "active")));
+    await tx.delete(supportDocuments).where(eq(supportDocuments.corpusId, id));
   }
   pendingCorpora() {
     return this.throwableQuery(() =>
@@ -873,7 +908,7 @@ export class SupportRepository extends BaseRepository<Orm, Schema, Record<string
   async corpusActive(id: string, applicationVersion: string, tx: SupportTransaction) {
     return (
       await tx
-        .select({ id: supportCorpora.id })
+        .select()
         .from(supportCorpora)
         .where(
           and(
@@ -1060,6 +1095,31 @@ export class SupportRepository extends BaseRepository<Orm, Schema, Record<string
       this.orm.select().from(supportCases).where(eq(supportCases.userId, userId))
     );
   }
+  actorCases(userId: string) {
+    return this.throwableQuery(() =>
+      this.orm
+        .select()
+        .from(supportCases)
+        .where(
+          or(
+            eq(supportCases.initiatorUserId, userId),
+            eq(supportCases.assignedUserId, userId),
+            exists(
+              this.orm
+                .select({ id: supportMessages.id })
+                .from(supportMessages)
+                .where(
+                  and(
+                    eq(supportMessages.caseId, supportCases.id),
+                    eq(supportMessages.authorUserId, userId)
+                  )
+                )
+            )
+          )
+        )
+        .orderBy(asc(supportCases.id))
+    );
+  }
   authoredMessages(userId: string) {
     return this.throwableQuery(() =>
       this.orm.select().from(supportMessages).where(eq(supportMessages.authorUserId, userId))
@@ -1099,7 +1159,10 @@ export class SupportRepository extends BaseRepository<Orm, Schema, Record<string
       .select({ id: supportWork.id })
       .from(supportWork)
       .where(eq(supportWork.caseId, id));
-    await tx.delete(supportUsage).where(inArray(supportUsage.workId, workIds));
+    await tx
+      .update(supportUsage)
+      .set({ workId: null })
+      .where(inArray(supportUsage.workId, workIds));
     await tx.delete(supportWork).where(eq(supportWork.caseId, id));
     await tx.delete(supportFeedback).where(eq(supportFeedback.caseId, id));
     await tx.delete(supportAttachments).where(eq(supportAttachments.caseId, id));
@@ -1127,21 +1190,31 @@ export class SupportRepository extends BaseRepository<Orm, Schema, Record<string
     );
   }
   async eraseActor(userId: string, tx: SupportTransaction) {
-    await tx.delete(supportEvents).where(eq(supportEvents.actorUserId, userId));
+    await tx
+      .update(supportEvents)
+      .set({
+        actorUserId: null,
+        data: sql`${supportEvents.data} - 'reason' - 'assignedUserId'`,
+      })
+      .where(eq(supportEvents.actorUserId, userId));
+    await tx
+      .update(supportEvents)
+      .set({ data: sql`${supportEvents.data} - 'assignedUserId'` })
+      .where(sql`${supportEvents.data}->>'assignedUserId' = ${userId}`);
     await tx
       .update(supportMessages)
       .set({ authorUserId: null, requestHash: "", clientId: "" })
       .where(eq(supportMessages.authorUserId, userId));
     await tx
       .update(supportCases)
-      .set({ initiatorUserId: null, subject: "" })
+      .set({ initiatorUserId: null, requestHash: "", clientId: "" })
       .where(eq(supportCases.initiatorUserId, userId));
     await tx
       .update(supportCases)
       .set({ assignedUserId: null })
       .where(eq(supportCases.assignedUserId, userId));
     await tx.delete(supportStaffPreferences).where(eq(supportStaffPreferences.id, userId));
-    await tx.delete(supportUsage).where(eq(supportUsage.userId, userId));
+    await tx.update(supportUsage).set({ userId: null }).where(eq(supportUsage.userId, userId));
     await tx.delete(supportFeedback).where(eq(supportFeedback.userId, userId));
   }
 
@@ -1161,6 +1234,29 @@ export class SupportRepository extends BaseRepository<Orm, Schema, Record<string
     await tx
       .update(supportAttachments)
       .set({ revokedAt: new Date() })
+      .where(
+        and(
+          eq(supportAttachments.userId, userId),
+          or(
+            isNull(supportAttachments.messageId),
+            inArray(
+              supportAttachments.messageId,
+              tx
+                .select({ id: supportMessages.id })
+                .from(supportMessages)
+                .where(
+                  or(
+                    isNull(supportMessages.publishedAt),
+                    eq(supportMessages.visibility, "internal")
+                  )
+                )
+            )
+          )
+        )
+      );
+    await tx
+      .update(supportAttachments)
+      .set({ userId: null })
       .where(eq(supportAttachments.userId, userId));
   }
   unreadTotal(userId: string, admin: boolean) {

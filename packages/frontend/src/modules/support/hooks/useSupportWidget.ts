@@ -18,7 +18,9 @@ export function useSupportWidget(options?: { isOpen: boolean; onClose: () => voi
   }, [isOpen, onClose]);
   const trpc = useAppTRPC<SupportAppRouter>();
   const cache = useQueryClient();
-  const unread = useQuery(trpc.support.getUnreadCount.queryOptions({}, { refetchInterval: 10000 }));
+  const unread = useQuery(
+    trpc.support.getUnreadCount.queryOptions({}, { refetchInterval: isOpen ? 10000 : false })
+  );
   useServerEventHandler({
     resource: "support.case",
     handler: () => {

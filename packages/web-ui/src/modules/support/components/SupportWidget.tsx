@@ -10,7 +10,7 @@ import {
 } from "./SupportPanel";
 export function SupportWidget() {
   const [open, setOpen] = useState(false);
-  const state = useSupport();
+  const state = useSupport(false, open);
   const composerRef = useRef<HTMLFormElement | null>(null);
   const draftRef = useRef<SupportComposerDraft | null>(null);
   const changeOpen = (next: boolean) => {

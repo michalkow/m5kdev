@@ -17,6 +17,7 @@ Write a public reply in **Message**, optionally add Files, and select **Send mes
 
 - **Take Case** assigns the request to you and takes human control. Use the administrator ID field to assign another current platform admin; leave it blank to unassign.
 - Choose **Low**, **Normal**, **High** or **Urgent**. Choose whether the request is **Waiting on support**, **Waiting on User** or **Waiting externally**.
+- The desk opens in **Active work**. Choose **All requests (including snoozed)** to find or clear a snoozed request.
 - **Snooze until** hides work until a chosen local date/time; an empty value clears snooze. A User reply wakes snooze immediately. Expiry never reopens a request resolved meanwhile.
 - Shared Tag buttons add or remove Tags. **Clear Tags** clears the selection. Add shared Tags and saved text replies through the shared-name fields. Selecting a saved reply inserts it into the composer for review.
 - **Resolve** finishes the current cycle. A User reply always reopens the same request into a new cycle. There is no inactivity auto-close.
@@ -45,6 +46,6 @@ Feedback is an optional one-click unhappy/neutral/happy rating after a genuine r
 
 ## Redaction and account lifecycle
 
-For sensitive content, enter a **Redaction reason (audit)** and choose **Redact**. Original text, translations and attachment access are removed; a tombstone remains. Unfinished AI answers that used public message history are invalidated. Storage cleanup may remain pending while recent upload authorisations expire. A Purge may ask you to retry after five minutes rather than report unfinished cleanup as complete.
+For sensitive content, enter a **Redaction reason (audit)** and choose **Redact**. Original text, translations and attachment access are removed; a tombstone remains. Unfinished AI answers that used the removed text are cancelled and the request is handed to a person. Storage cleanup may remain pending while recent upload authorisations expire. A Purge may ask you to retry after five minutes rather than report unfinished cleanup as complete.
 
-Closing a User blocks their Support access and autonomous replies while staff retain grace-period access. Restoring a User does not resume old automation. Purge removes related identifiable history and Files. App-configured retention may also remove resolved requests; there is no default resolved-request expiry.
+Closing a User blocks their Support access and autonomous replies while staff retain grace-period access. Restoring a User does not resume old automation. Purging a requester removes their requests and Files. Purging a staff account removes its identity links, private notes and unsent replies; published replies and their Files remain in the customer’s retained requests. Use Redact to remove sensitive content from those requests. App-configured retention may also remove resolved requests; there is no default resolved-request expiry.

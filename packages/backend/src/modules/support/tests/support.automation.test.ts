@@ -120,6 +120,7 @@ it("holds failed translation and publishes the exact successful rendition on exp
     await translating;
     const published = await support.getCase({ id: created.value.id }, ctx("user"));
     if (published.isErr()) throw published.error;
+    expect(published.value.case.waitingOn).toBe("support");
     expect(published.value.messages[1].publishedBody).toBe("PL: Answer");
     expect(published.value.messages[1].body).toBe("Answer");
     expect(published.value.messages[1].publishedAt).not.toBeNull();

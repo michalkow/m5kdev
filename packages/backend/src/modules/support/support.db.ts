@@ -235,12 +235,9 @@ export const supportUsage = appDatabaseSchema.table(
   "support_usage",
   {
     id: text("id").primaryKey().$default(uuidv4),
-    workId: text("work_id")
-      .notNull()
-      .references(() => supportWork.id, { onDelete: "cascade" }),
-    userId: text("user_id")
-      .notNull()
-      .references(() => users.id, { onDelete: "cascade" }),
+    // Current-period allowance reservations survive Case/User cleanup without identity links.
+    workId: text("work_id").references(() => supportWork.id, { onDelete: "set null" }),
+    userId: text("user_id").references(() => users.id, { onDelete: "set null" }),
     kind: text("kind").$type<"translation" | "ai">().notNull(),
     provider: text("provider").notNull(),
     inputCharacters: integer("input_characters").notNull(),

@@ -2,6 +2,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/node-postgres";
 import express from "express";
 import { createServiceActor } from "../../../base/base.actor";
@@ -322,6 +323,15 @@ it("shares sealed staff Files only with the Case participant and removes issued 
     const shared = await support.downloadAttachment(attachment, ctx("user"));
     if (shared.isErr()) throw shared.error;
     expect(await fetch(shared.value.url).then((response) => response.text())).toBe("Hello");
+    // No pending upload authorizations remain: verify erasing staff identity keeps
+    // the published customer File while removing an unpublished upload.
+    await orm.update(files).set({ uploadExpiresAt: new Date(0) });
+    const purgedStaff = await support.purgeUserData("staff");
+    if (purgedStaff.isErr()) throw purgedStaff.error;
+    await orm.delete(users).where(eq(users.id, "staff"));
+    const retained = await support.downloadAttachment(attachment, ctx("user"));
+    if (retained.isErr()) throw retained.error;
+    expect(await fetch(retained.value.url).then((response) => response.text())).toBe("Hello");
   } finally {
     releaseTranslation();
     await new Promise<void>((resolve, reject) =>

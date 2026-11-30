@@ -120,6 +120,8 @@ export class SupportService extends BasePermissionService<
       }
       const settings = await this.readSettings();
       if (settings.isErr()) return err(settings.error);
+      const working = await this.repository.support.workingLocale(ctx.actor.userId);
+      if (working.isErr()) return err(working.error);
       const requestHash = hash({ ...input, userId });
       const result = await this.repository.support.transaction(async (tx) => {
         await this.repository.support.lockRequest(
@@ -139,19 +141,34 @@ export class SupportService extends BasePermissionService<
         }
         const now = new Date();
         const authorKind = ctx.actor.userRole === "admin" ? "admin" : "user";
+        const recipient = await this.repository.support.lockUser(userId, tx);
+        if (!recipient || recipient.closedAt || recipient.banned)
+          throw this.error("BAD_REQUEST", "Support recipient is unavailable").error;
+        const uiLocale = (
+          authorKind === "admin"
+            ? (recipient.locale ?? this.locales[0])
+            : (input.uiLocale ?? this.locales[0])
+        ).replaceAll("_", "-");
+        const sourceLocale = (
+          authorKind === "admin"
+            ? (working.value ?? input.uiLocale ?? settings.value.fallbackLocale)
+            : uiLocale
+        ).replaceAll("_", "-");
+        const translating =
+          authorKind === "admin" && settings.value.translation.enabled && sourceLocale !== uiLocale;
         const created = await this.repository.support.insertCase(
           {
             userId,
             initiatorUserId: ctx.actor.userId,
             subject: input.subject,
-            uiLocale: (input.uiLocale ?? this.locales[0]).replaceAll("_", "-"),
+            uiLocale,
             experienceId:
               typeof ctx.experience === "object" && ctx.experience && "id" in ctx.experience
                 ? String(ctx.experience.id)
                 : (input.experienceId ?? "default"),
             organizationId: ctx.actor.userId === userId ? ctx.actor.organizationId : null,
             origin: authorKind,
-            waitingOn: authorKind === "admin" ? "user" : "support",
+            waitingOn: authorKind === "admin" && !translating ? "user" : "support",
             handling: authorKind === "user" && settings.value.ai.enabled ? "ai" : "human",
             clientId: input.clientId,
             requestHash,
@@ -167,13 +184,15 @@ export class SupportService extends BasePermissionService<
             authorUserId: ctx.actor.userId,
             authorKind,
             body: input.body,
-            publishedBody: input.body,
-            authoredLocale: input.uiLocale ?? this.locales[0],
+            publishedBody: translating ? null : input.body,
+            authoredLocale: sourceLocale,
+            targetLocale: uiLocale,
+            translationState: translating ? "pending" : "none",
             visibility: "public",
             clientId: input.clientId,
             requestHash: hash(input.body),
             acceptedAt: now,
-            publishedAt: now,
+            publishedAt: translating ? null : now,
           },
           {
             caseId: created.id,
@@ -186,6 +205,19 @@ export class SupportService extends BasePermissionService<
           },
           tx
         );
+        if (translating)
+          await this.repository.support.queueWork(
+            {
+              caseId: created.id,
+              messageId: first.id,
+              userId,
+              purpose: "outbound",
+              locale: uiLocale,
+              sourceHash: workSourceHash("outbound", first),
+              epoch: created.handlingEpoch,
+            },
+            tx
+          );
         if (
           authorKind === "user" &&
           settings.value.translation.enabled &&
@@ -1176,9 +1208,10 @@ export class SupportService extends BasePermissionService<
       },
       tx
     );
+    const latestQuestion = await this.repository.support.latestUserMessage(current.id, tx);
     await this.repository.support.record(
       current,
-      { waitingOn: "user" },
+      latestQuestion && latestQuestion.sequence > message.sequence ? {} : { waitingOn: "user" },
       "message.published",
       actor,
       { messageSequence: message.sequence, visibility: "public", cycle: current.cycle },
@@ -1417,8 +1450,14 @@ export class SupportService extends BasePermissionService<
         }
         if (work.purpose === "outbound") {
           const latest = await this.repository.support.latestUserMessage(current.id, tx);
-          if (latest && (await this.repository.support.hasPendingDetection(latest.id, tx)))
+          if (latest && (await this.repository.support.hasPendingDetection(latest.id, tx))) {
+            await this.repository.support.updateWork(
+              work.id,
+              { state: "queued", leaseUntil: null, nextAt: new Date(Date.now() + 1000) },
+              tx
+            );
             return null;
+          }
         }
         if (work.purpose === "outbound" && message.authoredLocale === work.locale) {
           await this.readyOutbound(current, message, message.body, tx);
@@ -1749,8 +1788,40 @@ export class SupportService extends BasePermissionService<
       if (withdrawn.isErr()) return err(withdrawn.error);
       return this.repository.support.corpusList();
     });
+  private documentationAuthorized(manifest: z.infer<typeof supportManifestSchema>) {
+    const docs = this.config.documentation;
+    if (!docs || manifest.applicationVersion !== docs.applicationVersion) return false;
+    const keys = new Set<string>();
+    return manifest.entries.every((entry) => {
+      const url = new URL(entry.url);
+      const key = `${entry.locale}:${entry.experience}:${entry.id}`;
+      const valid =
+        docs.allowedOrigins.includes(url.origin) &&
+        (url.protocol === "https:" ||
+          url.hostname === "localhost" ||
+          url.hostname === "127.0.0.1") &&
+        !url.username &&
+        !url.password &&
+        !keys.has(key) &&
+        createHash("sha256").update(entry.text).digest("hex") === entry.sha256;
+      keys.add(key);
+      return valid;
+    });
+  }
   async processDocumentation(): ServerResultAsync<number> {
     const sourceConfig = this.config.documentation;
+    if (sourceConfig) {
+      const active = await this.repository.support.activeCorpora(sourceConfig.applicationVersion);
+      if (active.isErr()) return err(active.error);
+      for (const corpus of active.value) {
+        if (this.documentationAuthorized(corpus.manifest)) continue;
+        const invalidated = await this.repository.support.transaction(async (tx) => {
+          await this.repository.support.lockRequest("support:documentation", tx);
+          await this.repository.support.invalidateCorpus(corpus.id, tx);
+        });
+        if (invalidated.isErr()) return err(invalidated.error);
+      }
+    }
     if (sourceConfig?.manifestPath) {
       let manifest: z.infer<typeof supportManifestSchema> | null = null;
       try {
@@ -1790,28 +1861,9 @@ export class SupportService extends BasePermissionService<
     if (pending.isErr()) return err(pending.error);
     let count = 0;
     for (const corpus of pending.value) {
-      const docs = this.config.documentation;
-      let failure: string | null = null;
-      if (!docs || corpus.applicationVersion !== docs.applicationVersion)
-        failure = "incompatible-application-version";
-      const keys = new Set<string>();
-      for (const entry of corpus.manifest.entries) {
-        const url = new URL(entry.url);
-        const key = `${entry.locale}:${entry.experience}:${entry.id}`;
-        if (
-          !docs ||
-          !docs.allowedOrigins.includes(url.origin) ||
-          (url.protocol !== "https:" &&
-            url.hostname !== "localhost" &&
-            url.hostname !== "127.0.0.1") ||
-          url.username ||
-          url.password ||
-          createHash("sha256").update(entry.text).digest("hex") !== entry.sha256 ||
-          keys.has(key)
-        )
-          failure = "invalid-or-unauthorized-documentation";
-        keys.add(key);
-      }
+      const failure = this.documentationAuthorized(corpus.manifest)
+        ? null
+        : "invalid-or-unauthorized-documentation";
       const indexed = await this.repository.support.transaction(async (tx) => {
         await this.repository.support.lockRequest("support:documentation", tx);
         if (failure) await this.repository.support.failCorpus(corpus.id, failure, tx);
@@ -1900,7 +1952,10 @@ export class SupportService extends BasePermissionService<
           )
         : ok(null);
     if (retrieved.isErr()) return err(retrieved.error);
-    const corpus = retrieved.value;
+    const corpus =
+      retrieved.value && this.documentationAuthorized(retrieved.value.corpus.manifest)
+        ? retrieved.value
+        : null;
     const history = await this.repository.support.messages(currentCase.id, false, {
       throughSequence: currentCase.lastSequence,
       limit: 12,
@@ -1970,10 +2025,29 @@ export class SupportService extends BasePermissionService<
           { state: "cancelled", error: "source-or-authorization-changed" },
           tx
         );
+        if (
+          current?.handling === "ai" &&
+          current.status === "open" &&
+          current.handlingEpoch === work.epoch &&
+          recipient &&
+          !recipient.closedAt &&
+          !recipient.banned &&
+          recipient.lifecycleVersion === work.ownerEpoch &&
+          (!contextCurrent || !latest || Boolean(source?.redactedAt))
+        ) {
+          await this.handoff(current, "source-context-changed", tx);
+          return { state: "changed" as const };
+        }
         return { state: "idle" as const };
       }
-      if (await this.repository.support.hasPendingDetection(latest.id, tx))
+      if (await this.repository.support.hasPendingDetection(latest.id, tx)) {
+        await this.repository.support.updateWork(
+          work.id,
+          { state: "queued", leaseUntil: null, nextAt: new Date(Date.now() + 1000) },
+          tx
+        );
         return { state: "idle" as const };
+      }
       const active =
         corpus && docs
           ? await this.repository.support.corpusActive(
@@ -1988,6 +2062,7 @@ export class SupportService extends BasePermissionService<
         !docs ||
         !budget ||
         !active ||
+        !this.documentationAuthorized(active.manifest) ||
         !payload.sources.length ||
         inputCharacters > budget.maxInputCharacters ||
         work.attempts >= budget.attempts
@@ -2111,6 +2186,7 @@ export class SupportService extends BasePermissionService<
         recipient.closedAt ||
         recipient.banned ||
         !active ||
+        !this.documentationAuthorized(active.manifest) ||
         !freshSettings.value?.config.ai.enabled
       ) {
         await this.repository.support.updateWork(
@@ -2118,6 +2194,22 @@ export class SupportService extends BasePermissionService<
           { state: "cancelled", error: "source-or-authorization-changed" },
           tx
         );
+        if (
+          current?.handling === "ai" &&
+          current.status === "open" &&
+          current.handlingEpoch === work.epoch &&
+          recipient &&
+          !recipient.closedAt &&
+          !recipient.banned &&
+          recipient.lifecycleVersion === work.ownerEpoch &&
+          (!contextCurrent ||
+            !latest ||
+            !active ||
+            !this.documentationAuthorized(active.manifest) ||
+            !freshSettings.value?.config.ai.enabled)
+        ) {
+          await this.handoff(current, "source-context-changed", tx);
+        }
         return;
       }
       if (!answer) {
@@ -2447,6 +2539,8 @@ export class SupportService extends BasePermissionService<
     const authored = await this.repository.support.authoredMessages(userId);
     if (authored.isErr()) return err(authored.error);
     for (const message of authored.value) {
+      if (message.visibility === "public" && message.publishedAt && message.authorKind === "admin")
+        continue;
       const redacted = await this.repository.support.transaction(async (tx) => {
         const current = await this.repository.support.lockCase(message.caseId, tx);
         if (!current) return;
@@ -2470,11 +2564,46 @@ export class SupportService extends BasePermissionService<
         "CONFLICT",
         "File cleanup is pending until recent upload authorizations expire; retry Purge in five minutes"
       );
-    return this.repository.support.transaction((tx) =>
-      this.repository.support.eraseActor(userId, tx)
-    );
+    const affected = await this.repository.support.actorCases(userId);
+    if (affected.isErr()) return err(affected.error);
+    const erased = await this.repository.support.transaction(async (tx) => {
+      const locked: SupportCaseRow[] = [];
+      for (const row of affected.value) {
+        const current = await this.repository.support.lockCase(row.id, tx);
+        if (current) locked.push(current);
+      }
+      await this.repository.support.eraseActor(userId, tx);
+      for (const row of locked) {
+        let current = row;
+        for (const message of authored.value.filter((message) => message.caseId === row.id)) {
+          current = await this.repository.support.record(
+            current,
+            {},
+            "message.identity-erased",
+            { kind: "system" },
+            { messageSequence: message.sequence, visibility: message.visibility },
+            tx
+          );
+        }
+        await this.repository.support.record(
+          current,
+          {},
+          "case.identity-erased",
+          { kind: "system" },
+          {},
+          tx
+        );
+      }
+    });
+    if (erased.isErr()) return err(erased.error);
+    for (const row of affected.value) await this.notify(row.id, row.userId, "");
+    return ok(undefined);
   }
   async cleanupRetention(): ServerResultAsync<number> {
+    const allowances = await this.repository.support.transaction((tx) =>
+      this.repository.support.cleanupAllowanceHistory(tx)
+    );
+    if (allowances.isErr()) return err(allowances.error);
     const pending = await this.repository.support.purgingCases();
     if (pending.isErr()) return err(pending.error);
     const expired = this.config.retentionDays

@@ -8,9 +8,10 @@ import { useAppTRPC } from "../../app/hooks/useAppTrpc";
 import { useServerEventHandler } from "../../app/hooks/useServerEventHandler";
 import { useSession } from "../../auth/hooks/useSession";
 
-export function useSupport(admin = false) {
+export function useSupport(admin = false, active = true) {
   const [filters, setFilters] = useQueryStates({
     supportSince: parseAsString.withDefault(""),
+    supportView: parseAsString.withDefault("active"),
     q: parseAsString.withDefault(""),
     status: parseAsString.withDefault(""),
     priority: parseAsString.withDefault(""),
@@ -41,6 +42,7 @@ export function useSupport(admin = false) {
         ...(admin
           ? {
               search: filters.q || undefined,
+              active: filters.supportView !== "all",
               status:
                 filters.status === "open" || filters.status === "resolved"
                   ? filters.status
@@ -56,13 +58,17 @@ export function useSupport(admin = false) {
             }
           : {}),
       },
-      { refetchInterval: 5000, getNextPageParam: (last) => last.cursor ?? undefined }
+      {
+        enabled: active,
+        refetchInterval: active ? 5000 : false,
+        getNextPageParam: (last) => last.cursor ?? undefined,
+      }
     )
   );
   const transcript = useQuery(
     trpc.support.getCase.queryOptions(
       { id: selectedId ?? "", beforeSequence, limit: 50 },
-      { enabled: selectedId !== null, refetchInterval: 5000 }
+      { enabled: active && selectedId !== null, refetchInterval: active ? 5000 : false }
     )
   );
   const refresh = async () => {

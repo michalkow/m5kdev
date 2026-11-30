@@ -501,7 +501,9 @@
       "priority": "Priorytet: low / normal / high / urgent",
       "waitingOn": "Oczekuje: support / user / external",
       "assignee": "ID administratora / unassigned",
-      "apply": "Filtruj"
+      "apply": "Filtruj",
+      "active": "Aktywne zgłoszenia",
+      "all": "Wszystkie zgłoszenia (także odłożone)"
     },
     "status": {
       "open": "Otwarte",

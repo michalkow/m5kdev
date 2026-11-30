@@ -25,6 +25,19 @@ export function SupportDeskTools({
   };
   return (
     <div className="grid gap-3 border-b border-border pb-3">
+      <div className="flex gap-2">
+        {(["active", "all"] as const).map((view) => (
+          <Button
+            key={view}
+            size="sm"
+            aria-pressed={state.filters.supportView === view}
+            variant={state.filters.supportView === view ? "secondary" : "tertiary"}
+            onPress={() => void state.setFilters({ supportView: view })}
+          >
+            {t(`support.filter.${view}`)}
+          </Button>
+        ))}
+      </div>
       <Form onSubmit={filter} className="grid gap-2 sm:grid-cols-2">
         {(["q", "status", "priority", "waitingOn", "assignee"] as const).map((key) => (
           <TextField key={key} name={key}>

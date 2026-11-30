@@ -97,12 +97,12 @@ export class SupportModule extends BaseModule<
       .cron({ name: "support.snooze", pattern: "* * * * *" })
       .handle(async () => {
         const docs = await services.support.processDocumentation();
-        if (docs.isErr()) throw docs.error;
         const work = await services.support.processWork();
-        if (work.isErr()) throw work.error;
         const result = await services.support.wakeSnoozed();
         const cleanup = await services.support.cleanupRevokedFiles();
         const retention = await services.support.cleanupRetention();
+        if (docs.isErr()) throw docs.error;
+        if (work.isErr()) throw work.error;
         if (result.isErr()) throw result.error;
         if (cleanup.isErr()) throw cleanup.error;
         if (retention.isErr()) throw retention.error;

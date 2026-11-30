@@ -170,21 +170,22 @@ it("answers from applicable released docs and suppresses an answer after a human
     expect(redactedView.value.messages.map((message) => message.body)).not.toContain(
       "Repeats redacted context"
     );
+    expect(redactedView.value.case.handling).toBe("human");
+    const takeoverCase = await support.createCase(
+      { clientId: "takeover-race", subject: "Password", body: "Reset password" },
+      ctx("user")
+    );
+    if (takeoverCase.isErr()) throw takeoverCase.error;
     const started = new Promise<void>((resolve) => {
       entered = resolve;
     });
-    const followup = await support.sendMessage(
-      { id: created.value.id, clientId: "follow-up", body: "Reset password again" },
-      ctx("user")
-    );
-    if (followup.isErr()) throw followup.error;
     const running = support.processWork();
     await started;
-    const handoff = await support.requestHuman({ id: created.value.id }, ctx("user"));
+    const handoff = await support.requestHuman({ id: takeoverCase.value.id }, ctx("user"));
     if (handoff.isErr()) throw handoff.error;
     release({ supported: true, text: "Stale answer", citations: ["https://help.local/password/"] });
     await running;
-    const final = await support.getCase({ id: created.value.id }, ctx("user"));
+    const final = await support.getCase({ id: takeoverCase.value.id }, ctx("user"));
     if (final.isErr()) throw final.error;
     expect(final.value.case.handling).toBe("human");
     expect(final.value.messages.map((message) => message.body)).not.toContain("Stale answer");

@@ -19,6 +19,8 @@ let unreadTotal = 1;
 let badge = 0;
 let widgetOpen = false;
 let widgetClosed = 0;
+let listInput: unknown;
+let supportView = "active";
 const operation = (name: string) => ({
   queryOptions: (input: unknown, options = {}) => ({
     ...options,
@@ -49,7 +51,10 @@ const operation = (name: string) => ({
     ...options,
     queryKey: [name, input],
     initialPageParam: undefined,
-    queryFn: async () => ({ items: [], cursor: null }),
+    queryFn: async () => {
+      listInput = input;
+      return { items: [], cursor: null };
+    },
   }),
   queryFilter: () => ({ queryKey: [name] }),
   infiniteQueryFilter: () => ({ queryKey: [name] }),
@@ -88,7 +93,7 @@ jest.mock("react-i18next", () => ({
 jest.mock("nuqs", () => ({
   parseAsString: { withDefault: () => ({}) },
   useQueryStates: () => [
-    { q: "", status: "", priority: "", waitingOn: "", assignee: "", supportSince: "" },
+    { q: "", status: "", priority: "", waitingOn: "", assignee: "", supportSince: "", supportView },
     () => {},
   ],
 }));
@@ -259,4 +264,15 @@ it("closes an open widget with Escape after focus leaves a pending control and r
   await dispose();
   document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
   expect(widgetClosed).toBe(1);
+});
+
+it.each(["active", "all"])("uses the %s snooze view in desk requests", async (view) => {
+  supportView = view;
+  const dispose = await mount();
+  try {
+    expect(listInput).toMatchObject({ active: view === "active" });
+  } finally {
+    await dispose();
+    supportView = "active";
+  }
 });
