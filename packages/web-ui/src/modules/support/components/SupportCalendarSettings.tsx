@@ -50,13 +50,14 @@ export function SupportCalendarSettings({ state }: { state: State }) {
           {t("support.hours.enable")}
         </Checkbox.Content>
       </Checkbox>
-      <TextField name="timeZone">
+      <TextField
+        name="timeZone"
+        defaultValue={
+          settings.calendar?.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone
+        }
+      >
         <Label>{t("support.hours.timeZone")}</Label>
-        <Input
-          defaultValue={
-            settings.calendar?.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone
-          }
-        />
+        <Input />
       </TextField>
       {windows.map((window, index) => (
         <div key={window.key} className="grid gap-2 sm:grid-cols-4">
@@ -69,13 +70,13 @@ export function SupportCalendarSettings({ state }: { state: State }) {
               label: t(`support.day.${day}`),
             }))}
           />
-          <TextField name={`opens.${index}`}>
+          <TextField name={`opens.${index}`} type="time" defaultValue={window.opens}>
             <Label>{t("support.hours.opens")}</Label>
-            <Input type="time" defaultValue={window.opens} />
+            <Input />
           </TextField>
-          <TextField name={`closes.${index}`}>
+          <TextField name={`closes.${index}`} type="time" defaultValue={window.closes}>
             <Label>{t("support.hours.closes")}</Label>
-            <Input type="time" defaultValue={window.closes} />
+            <Input />
           </TextField>
           <Button
             size="sm"
@@ -100,9 +101,9 @@ export function SupportCalendarSettings({ state }: { state: State }) {
       >
         {t("support.hours.add")}
       </Button>
-      <TextField name="holidays">
+      <TextField name="holidays" defaultValue={settings.calendar?.holidays.join("\n")}>
         <Label>{t("support.hours.holidays")}</Label>
-        <TextArea defaultValue={settings.calendar?.holidays.join("\n")} rows={2} />
+        <TextArea rows={2} />
       </TextField>
       <Button size="sm" type="submit">
         {t("support.save")}
