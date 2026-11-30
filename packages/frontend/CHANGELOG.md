@@ -1,5 +1,13 @@
 # @m5kdev/frontend
 
+## 0.46.1
+
+### Patch Changes
+
+- c2298de: Start a Support conversation with a message and continue it in the chat widget. The global admin inbox has Open and Resolved queues, searchable people, selectable filters, private notes and inline file attachments. Case subjects are optional and list results include requester names and public message previews.
+- Updated dependencies [c2298de]
+  - @m5kdev/commons@0.46.1
+
 ## 0.46.0
 
 ### Minor Changes
