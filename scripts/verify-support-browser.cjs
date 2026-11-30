@@ -34,8 +34,11 @@ async function main() {
   if (!current.messages.some((m) => m.authorKind === "ai"))
     throw new Error("Real Workflow did not publish AI reply");
   console.log("Real Redis worker published cited AI answer", current.messages.at(-1).citations);
+  await customer.call("sendMessage", { id: item.id, clientId: crypto.randomUUID(), body: "OK" });
+  if ((await customer.call("getCase", { id: item.id })).case.status !== "resolved")
+    throw new Error("Confirmation did not resolve the AI conversation");
   await customer.call("requestHuman", { id: item.id });
-  await customer.call("setLanguage", { id: item.id, locale: "pl" });
+  await staff.call("setLanguage", { id: item.id, locale: "pl" });
   await customer.call("sendMessage", {
     id: item.id,
     body: "I still need help.",
@@ -45,6 +48,7 @@ async function main() {
   activeBrowser = browser;
   const adminContext = await browser.newContext({ viewport: { width: 1440, height: 1100 } });
   const userContext = await browser.newContext({ viewport: { width: 420, height: 900 } });
+  await userContext.addInitScript(() => localStorage.setItem("m5kdev-theme", "dark"));
   for (const [context, who] of [
     [adminContext, "support-staff"],
     [userContext, "support-customer"],
@@ -80,6 +84,15 @@ async function main() {
   await expect(widgetMessage).toHaveValue("Widget draft across desk navigation");
   await staffWidget.getByRole("button", { name: "Close support" }).click();
   await admin.locator('a[href="/admin/support"]').click();
+  await admin.getByRole("button", { name: "Settings", exact: true }).click();
+  const days = admin.getByRole("spinbutton", { name: "Days of inactivity before resolution" });
+  await days.fill("9");
+  await days
+    .locator("xpath=ancestor::form")
+    .getByRole("button", { name: "Save", exact: true })
+    .click();
+  await expect.poll(async () => (await staff.call("getSettings")).inactivityDays).toBe(9);
+  await admin.getByRole("button", { name: "Inbox", exact: true }).click();
   await admin.getByRole("button", { name: new RegExp(title) }).click();
 
   await expect(admin.getByRole("button", { name: "Open", exact: true })).toHaveAttribute(
@@ -128,10 +141,34 @@ async function main() {
   if ((await dialog.innerText()).includes("PRIVATE STAFF NOTE"))
     throw new Error("Widget note leak");
   await expect.poll(() => receiptAttempts).toBeGreaterThan(1);
+  // The earlier AI answer can be above the fold after its confirmation and the human handoff.
+  await dialog
+    .getByText(/Open Settings to reset your password/)
+    .first()
+    .scrollIntoViewIfNeeded();
   await expect
     .poll(async () => (await customer.call("getCase", { id: item.id })).case.unreadCount)
     .toBe(0);
+  await dialog
+    .getByText("pl: A public staff answer", { exact: true })
+    .first()
+    .scrollIntoViewIfNeeded();
   const composer = dialog.getByRole("textbox", { name: /^Message/ });
+  await composer.focus();
+  await expect(composer).toHaveCSS("outline-style", "none");
+  const focus = await composer.evaluate((field) => {
+    const css = getComputedStyle(field);
+    return {
+      ring: css.getPropertyValue("--tw-ring-shadow"),
+      border: getComputedStyle(field.parentElement).borderColor,
+    };
+  });
+  await dialog.screenshot({ path: "/tmp/m5kdev-support-execution/focused-widget.png" });
+  await composer.blur();
+  await expect
+    .poll(() => composer.evaluate((field) => getComputedStyle(field.parentElement).borderColor))
+    .not.toBe(focus.border);
+  if (focus.ring.includes("2px")) throw new Error("Textarea painted a second focus ring");
   let releaseSend;
   let sendEntered;
   const enteredSend = new Promise((resolve) => {
@@ -192,7 +229,9 @@ async function main() {
   await expect
     .poll(async () => (await customer.call("getCase", { id: item.id })).case.unreadCount)
     .toBe(0);
-  await dialog.getByRole("button", { name: "Resolve", exact: true }).click();
+  if (await dialog.getByRole("button", { name: "Resolve", exact: true }).count())
+    throw new Error("Customer widget contains a Resolve action");
+  await admin.getByRole("button", { name: "Resolve", exact: true }).click();
   await dialog.getByRole("button", { name: "Happy", exact: true }).click();
   await expect(dialog.getByRole("button", { name: "Happy", exact: true })).toHaveAttribute(
     "aria-pressed",

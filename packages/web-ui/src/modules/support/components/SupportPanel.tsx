@@ -261,28 +261,36 @@ export function SupportPanelView({
               </div>
               {current && (
                 <>
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    onPress={() =>
-                      state.updateCase({
-                        status: current.status === "resolved" ? "open" : "resolved",
-                      })
-                    }
-                  >
-                    {current.status === "resolved" ? <RotateCcw size={14} /> : <Check size={14} />}{" "}
-                    {t(current.status === "resolved" ? "support.reopen" : "support.resolve")}
-                  </Button>
-                  <Button
-                    isIconOnly
-                    size="sm"
-                    variant={details ? "secondary" : "tertiary"}
-                    aria-expanded={details}
-                    aria-label={t("support.chat.details")}
-                    onPress={() => setDetails(!details)}
-                  >
-                    <SlidersHorizontal size={16} />
-                  </Button>
+                  {admin && (
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      onPress={() =>
+                        state.updateCase({
+                          status: current.status === "resolved" ? "open" : "resolved",
+                        })
+                      }
+                    >
+                      {current.status === "resolved" ? (
+                        <RotateCcw size={14} />
+                      ) : (
+                        <Check size={14} />
+                      )}{" "}
+                      {t(current.status === "resolved" ? "support.reopen" : "support.resolve")}
+                    </Button>
+                  )}
+                  {(admin || state.availability?.calendar) && (
+                    <Button
+                      isIconOnly
+                      size="sm"
+                      variant={details ? "secondary" : "tertiary"}
+                      aria-expanded={details}
+                      aria-label={t("support.chat.details")}
+                      onPress={() => setDetails(!details)}
+                    >
+                      <SlidersHorizontal size={16} />
+                    </Button>
+                  )}
                 </>
               )}
             </header>
@@ -345,8 +353,8 @@ export function SupportPanelView({
         aria-label={t("support.title")}
         className="flex h-[min(37rem,72dvh)] min-h-0 flex-col overflow-hidden bg-surface"
       >
-        <header className="flex shrink-0 items-center gap-3 bg-foreground px-4 py-4 text-background">
-          <span className="grid size-10 shrink-0 place-items-center rounded-2xl rounded-es-sm bg-background/15">
+        <header className="flex shrink-0 items-center gap-3 bg-foreground px-4 py-4 text-background dark:border-b dark:border-accent/30 dark:bg-accent/15 dark:text-foreground">
+          <span className="grid size-10 shrink-0 place-items-center rounded-2xl rounded-es-sm bg-background/15 dark:bg-accent/20">
             <MessagesSquare size={22} />
           </span>
           <div className="min-w-0 flex-1">
@@ -362,7 +370,7 @@ export function SupportPanelView({
               isIconOnly
               size="sm"
               variant="tertiary"
-              className="bg-transparent text-background hover:bg-background/15"
+              className="bg-transparent text-inherit hover:bg-background/15 dark:hover:bg-accent/20"
               aria-label={t("support.close")}
               onPress={onClose}
             >

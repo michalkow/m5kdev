@@ -1,5 +1,8 @@
 import { Button, Checkbox, Form, Input, Label, Skeleton, TextField } from "@heroui/react";
-import { supportBudgetSchema } from "@m5kdev/commons/modules/support/support.schema";
+import {
+  supportBudgetSchema,
+  supportInactivityDaysSchema,
+} from "@m5kdev/commons/modules/support/support.schema";
 import type { useSupport } from "@m5kdev/frontend/modules/support/hooks/useSupport";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -41,6 +44,7 @@ export function SupportSettings({ state }: { state: State }) {
         fallbackLocale: String(data.get("fallbackLocale") ?? ""),
         translation: feature("translation"),
         ai: feature("ai"),
+        inactivityDays: Number(data.get("inactivityDays")),
         csatEnabled: data.get("csatEnabled") === "true",
         calendar: settings.calendar,
         replyExpectation: String(data.get("replyExpectation") ?? ""),
@@ -87,6 +91,15 @@ export function SupportSettings({ state }: { state: State }) {
             ))}
           </select>
         </label>
+        <TextField name="inactivityDays" defaultValue={String(settings.inactivityDays)} isRequired>
+          <Label>{t("support.settings.inactivityDays")}</Label>
+          <Input
+            type="number"
+            min={supportInactivityDaysSchema.minValue ?? undefined}
+            max={supportInactivityDaysSchema.maxValue ?? undefined}
+            step={1}
+          />
+        </TextField>
         <TextField name="replyExpectation" defaultValue={settings.replyExpectation} maxLength={500}>
           <Label>{t("support.settings.expectation")}</Label>
           <Input />

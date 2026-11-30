@@ -99,7 +99,7 @@ export function SupportComposer({
         </div>
       )}
       <div
-        className={`rounded-2xl border transition-colors focus-within:border-accent ${dragging ? "border-accent bg-accent/10" : internal ? "border-warning/60 bg-warning/10" : "border-border bg-background/70"}`}
+        className={`rounded-2xl border transition-colors has-[textarea:focus]:border-accent ${dragging ? "border-accent bg-accent/10" : internal ? "border-warning/60 bg-warning/10" : "border-border bg-background/70"}`}
       >
         {admin && state.selectedId && (
           <div className="flex gap-1 px-2 pt-2">
@@ -145,7 +145,7 @@ export function SupportComposer({
               e.currentTarget.form?.requestSubmit();
             }
           }}
-          className="block min-h-16 w-full resize-none rounded-none border-0 bg-transparent px-3 py-2.5 text-sm shadow-none outline-none focus-visible:outline-none"
+          className="block min-h-16 w-full resize-none rounded-none border-0 bg-transparent px-3 py-2.5 text-sm shadow-none outline-none focus:ring-0 focus-visible:outline-none"
         />
         {files.length > 0 && (
           <ul className="flex flex-wrap gap-1 px-3 pb-2">

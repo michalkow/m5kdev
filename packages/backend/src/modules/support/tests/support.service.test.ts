@@ -258,9 +258,16 @@ it("keeps notes private and reopens a resolved cycle without losing human takeov
     ctx("alice")
   );
   if (created.isErr()) throw created.error;
-  const resolved = await support.updateCase(
+  const denied = await support.updateCase(
     { id: created.value.id, expectedVersion: created.value.version, status: "resolved" },
     ctx("alice")
+  );
+  expect(denied.isErr() && denied.error.code).toBe("FORBIDDEN");
+  const language = await support.setLanguage({ id: created.value.id, locale: "en" }, ctx("alice"));
+  expect(language.isErr() && language.error.code).toBe("FORBIDDEN");
+  const resolved = await support.updateCase(
+    { id: created.value.id, expectedVersion: created.value.version, status: "resolved" },
+    ctx("staff", "admin")
   );
   if (resolved.isErr()) throw resolved.error;
   const note = await support.sendMessage(
@@ -319,7 +326,7 @@ it("shares only the Support catalog and ignores a snooze after resolution", asyn
   if (snoozed.isErr()) throw snoozed.error;
   const resolved = await support.updateCase(
     { id: created.value.id, expectedVersion: snoozed.value.version, status: "resolved" },
-    ctx("alice")
+    ctx("staff", "admin")
   );
   if (resolved.isErr()) throw resolved.error;
   const wake = await support.wakeSnoozed(new Date(Date.now() + 120000));
@@ -349,7 +356,7 @@ it("offers editable one-click feedback only for a genuine resolved cycle", async
   if (created.isErr()) throw created.error;
   const resolved = await support.updateCase(
     { id: created.value.id, expectedVersion: 1, status: "resolved" },
-    ctx("alice")
+    ctx("staff", "admin")
   );
   if (resolved.isErr()) throw resolved.error;
   const unavailable = await support.rate(
@@ -369,7 +376,7 @@ it("offers editable one-click feedback only for a genuine resolved cycle", async
   if (view.isErr()) throw view.error;
   const done = await support.updateCase(
     { id: created.value.id, expectedVersion: view.value.case.version, status: "resolved" },
-    ctx("alice")
+    ctx("staff", "admin")
   );
   if (done.isErr()) throw done.error;
   const rated = await support.rate({ id: created.value.id, cycle: 2, score: 1 }, ctx("alice"));
@@ -462,4 +469,56 @@ it("lists the same public Cases allowed by a configured read-all grant", async (
   } finally {
     await orm.update(users).set({ role: "user" }).where(eq(users.id, "bob"));
   }
+});
+
+it("starts a customer case in their saved account locale", async () => {
+  await orm.update(users).set({ locale: "pl_PL" }).where(eq(users.id, "bob"));
+  const created = await support.createCase(
+    { clientId: "profile-locale", body: "Pomocy", uiLocale: "en" },
+    ctx("bob")
+  );
+  if (created.isErr()) throw created.error;
+  expect(created.value.uiLocale).toBe("pl-PL");
+});
+
+it("resolves inactive cases after the configured whole days and keeps recent replies open", async () => {
+  const staff = ctx("staff", "admin");
+  const previous = await support.getSettings({}, staff);
+  if (previous.isErr()) throw previous.error;
+  const settings = await support.saveSettings(
+    {
+      ...previous.value,
+      expectedVersion: previous.value.version,
+      inactivityDays: 2,
+    },
+    staff
+  );
+  if (settings.isErr()) throw settings.error;
+  expect(settings.value.inactivityDays).toBe(2);
+  const inactive = await support.createCase(
+    { clientId: "inactive", body: "Question" },
+    ctx("alice")
+  );
+  const active = await support.createCase({ clientId: "active", body: "Question" }, ctx("alice"));
+  if (inactive.isErr()) throw inactive.error;
+  if (active.isErr()) throw active.error;
+  const old = new Date(Date.now() - 2 * 86400000);
+  for (const id of [inactive.value.id, active.value.id])
+    await orm
+      .update(tables.supportCases)
+      .set({ updatedAt: old })
+      .where(eq(tables.supportCases.id, id));
+  const reply = await support.sendMessage(
+    { id: active.value.id, clientId: "fresh", body: "Still here" },
+    ctx("alice")
+  );
+  if (reply.isErr()) throw reply.error;
+  expect((await support.resolveInactive())._unsafeUnwrap()).toBe(1);
+  expect((await support.resolveInactive())._unsafeUnwrap()).toBe(0);
+  expect(
+    (await support.getCase({ id: inactive.value.id }, ctx("alice")))._unsafeUnwrap().case.status
+  ).toBe("resolved");
+  expect(
+    (await support.getCase({ id: active.value.id }, ctx("alice")))._unsafeUnwrap().case.status
+  ).toBe("open");
 });

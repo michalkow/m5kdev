@@ -549,6 +549,7 @@
       "native": "Języki obsługiwane bez tłumaczenia (po przecinku)",
       "fallback": "Domyślny język administratorów",
       "working": "Mój język pracy",
+      "inactivityDays": "Liczba dni bez aktywności przed zamknięciem zgłoszenia",
       "expectation": "Informacja o oczekiwanym czasie odpowiedzi",
       "translation": "Tłumaczenie",
       "ai": "Asystent AI dokumentacji",

@@ -13,6 +13,7 @@ import { type AuthenticatedActor, createServiceActor } from "../../base/base.act
 import type { ServerResultAsync } from "../../base/base.dto";
 import type { ResourceGrant } from "../../base/base.grants";
 import { BasePermissionService } from "../../base/base.service";
+import type { AppI18n } from "../../i18n/app-i18n";
 import type { AuthService } from "../auth/auth.service";
 import type { FileService } from "../file/file.service";
 import { supportOpenNow } from "./support.calendar";
@@ -64,7 +65,8 @@ export class SupportService extends BasePermissionService<
     repositories: { support: SupportRepository },
     services: { auth?: AuthService; file?: FileService },
     grants: ResourceGrant[] = defaultSupportGrants,
-    private readonly config: SupportConfig = {}
+    private readonly config: SupportConfig = {},
+    private readonly i18n?: AppI18n
   ) {
     super(repositories, services, grants);
     supportConfigSchema.parse(config);
@@ -84,8 +86,13 @@ export class SupportService extends BasePermissionService<
     this.dispatchWork = dispatch;
   }
 
-  private async notify(id: string, userId: string, actingUserId: string): Promise<void> {
-    if (this.dispatchWork)
+  private async notify(
+    id: string,
+    userId: string,
+    actingUserId: string,
+    options: { dispatchWork?: boolean } = {}
+  ): Promise<void> {
+    if (options.dispatchWork !== false && this.dispatchWork)
       void this.dispatchWork().catch(() =>
         this.logger.warn("Support work remains queued for the recovery sweep")
       );
@@ -140,14 +147,14 @@ export class SupportService extends BasePermissionService<
           return existing;
         }
         const now = new Date();
-        const authorKind = ctx.actor.userRole === "admin" ? "admin" : "user";
+        const authorKind = ctx.actor.userRole === "admin" && input.userId ? "admin" : "user";
         const recipient = await this.repository.support.lockUser(userId, tx);
         if (!recipient || recipient.closedAt || recipient.banned)
           throw this.error("BAD_REQUEST", "Support recipient is unavailable").error;
         const uiLocale = (
-          authorKind === "admin"
-            ? (recipient.locale ?? this.locales[0])
-            : (input.uiLocale ?? this.locales[0])
+          recipient.locale ??
+          (authorKind === "user" ? input.uiLocale : undefined) ??
+          this.locales[0]
         ).replaceAll("_", "-");
         const sourceLocale = (
           authorKind === "admin"
@@ -430,7 +437,11 @@ export class SupportService extends BasePermissionService<
           if (sealed.isErr()) throw sealed.error;
         }
         const now = new Date();
-        const authorKind = ctx.actor.userRole === "admin" ? "admin" : "user";
+        const authorKind =
+          ctx.actor.userRole === "admin" &&
+          (ctx.actor.userId !== current.userId || input.visibility === "internal")
+            ? "admin"
+            : "user";
         const sourceLocale =
           input.locale?.replaceAll("_", "-") ??
           (authorKind === "admin"
@@ -453,6 +464,16 @@ export class SupportService extends BasePermissionService<
             { handling: "human", handlingEpoch: epoch },
             tx
           );
+        const confirming =
+          current.status === "open" &&
+          current.handling === "ai" &&
+          authorKind === "user" &&
+          current.userId === ctx.actor.userId &&
+          input.attachmentIds.length === 0 &&
+          /^ok(?:ay)?[.!]?$/i.test(input.body.trim());
+        const offer = confirming
+          ? await this.repository.support.latestPublicMessage({ caseId: current.id, tx })
+          : undefined;
         const message = await this.repository.support.append(
           {
             caseId: input.id,
@@ -497,8 +518,8 @@ export class SupportService extends BasePermissionService<
           },
           tx
         );
-        if (input.visibility === "public" && !translating)
-          await this.repository.support.patchCase(
+        if (input.visibility === "public" && !translating) {
+          const updated = await this.repository.support.patchCase(
             input.id,
             authorKind === "user"
               ? {
@@ -511,6 +532,19 @@ export class SupportService extends BasePermissionService<
               : { waitingOn: "user" },
             tx
           );
+          if (
+            offer?.authorKind === "ai" &&
+            !offer.redactedAt &&
+            offer.aiProvenance?.resolutionOfferEpoch === current.handlingEpoch
+          ) {
+            const live = await this.readSettings(tx);
+            if (live.isErr()) throw live.error;
+            if (live.value.ai.enabled) {
+              await this.resolveAutomatically({ current: updated, reason: "user-confirmed", tx });
+              return message;
+            }
+          }
+        }
         await this.repository.support.linkAttachments(input.attachmentIds, message.id, tx);
         if (translating)
           await this.repository.support.queueWork(
@@ -692,8 +726,7 @@ export class SupportService extends BasePermissionService<
     .access({ action: "write", entityStep: "case" })
     .handle(async ({ input, ctx, state }) => {
       const { id, expectedVersion, ...patch } = input;
-      const admin = ctx.actor.userRole === "admin";
-      if (!admin && Object.keys(patch).some((key) => key !== "status"))
+      if (ctx.actor.userRole !== "admin")
         return this.error("FORBIDDEN", "Staff workflow requires platform administration");
       if (patch.handling === "ai") {
         const settings = await this.readSettings();
@@ -742,7 +775,7 @@ export class SupportService extends BasePermissionService<
                 : current.handlingEpoch,
           },
           "case.updated",
-          { userId: ctx.actor.userId, kind: admin ? "admin" : "user" },
+          { userId: ctx.actor.userId, kind: "admin" },
           {
             ...patch,
             cycle: current.cycle,
@@ -833,6 +866,48 @@ export class SupportService extends BasePermissionService<
       });
       return result.map((row) => supportSchemas.output.case.parse(row));
     });
+
+  private resolveAutomatically({
+    current,
+    reason,
+    tx,
+  }: {
+    current: SupportCaseRow;
+    reason: "inactivity" | "user-confirmed";
+    tx: SupportTransaction;
+  }): Promise<SupportCaseRow> {
+    return this.repository.support.record(
+      current,
+      { status: "resolved", resolvedAt: new Date(), handlingEpoch: current.handlingEpoch + 1 },
+      "case.updated",
+      { kind: reason === "inactivity" ? "system" : "ai" },
+      {
+        status: "resolved",
+        previousStatus: current.status,
+        previousHandling: current.handling,
+        cycle: current.cycle,
+        reason,
+      },
+      tx
+    );
+  }
+
+  async resolveInactive(): ServerResultAsync<number> {
+    const result = await this.repository.support.transaction(async (tx) => {
+      await this.repository.support.lockRequest("support:settings", tx);
+      const settings = await this.readSettings(tx);
+      if (settings.isErr()) throw settings.error;
+      const cutoff = new Date(Date.now() - settings.value.inactivityDays * 86400000);
+      const cases = await this.repository.support.lockInactiveCases({ cutoff, tx });
+      for (const current of cases)
+        await this.resolveAutomatically({ current, reason: "inactivity", tx });
+      return cases;
+    });
+    if (result.isErr()) return err(result.error);
+    for (const current of result.value)
+      await this.notify(current.id, current.userId, "", { dispatchWork: false });
+    return ok(result.value.length);
+  }
 
   async wakeSnoozed(now = new Date()): ServerResultAsync<number> {
     const due = await this.repository.support.dueCases(now);
@@ -984,8 +1059,8 @@ export class SupportService extends BasePermissionService<
   private get locales(): readonly string[] {
     return this.config.locales?.length ? this.config.locales : ["en"];
   }
-  private async readSettings() {
-    const result = await this.repository.support.settings();
+  private async readSettings(tx?: SupportTransaction) {
+    const result = await this.repository.support.settings(tx);
     return result.map((row) => ({
       ...supportSettingsSchema.parse(
         row?.config ?? {
@@ -1111,6 +1186,11 @@ export class SupportService extends BasePermissionService<
     .loadResource("case", ({ input }) => this.repository.support.findById(input.id))
     .access({ action: "write", entityStep: "case" })
     .handle(async ({ input, ctx }) => {
+      if (ctx.actor.userRole !== "admin")
+        return this.error(
+          "FORBIDDEN",
+          "Support language overrides require platform administration"
+        );
       if (
         input.locale &&
         !this.supportsLanguage(input.locale) &&
@@ -1129,7 +1209,7 @@ export class SupportService extends BasePermissionService<
             handlingEpoch: current.handlingEpoch + 1,
           },
           "language.changed",
-          { userId: ctx.actor.userId, kind: ctx.actor.userRole === "admin" ? "admin" : "user" },
+          { userId: ctx.actor.userId, kind: "admin" },
           { locale: input.locale },
           tx
         );
@@ -2293,6 +2373,14 @@ export class SupportService extends BasePermissionService<
         await this.handoff(current, "unsupported-answer", tx);
         return;
       }
+      const defaultInvitation =
+        locale.split("-")[0] === "pl"
+          ? "Jeśli problem został rozwiązany, odpowiedz OK, aby zamknąć zgłoszenie."
+          : "If this solved your issue, reply OK to close this request.";
+      const invitation =
+        this.i18n?.t(locale, "support.resolutionInvitation", { defaultValue: defaultInvitation }) ??
+        defaultInvitation;
+      const body = [answer.text, invitation].join("\n\n");
       const now = new Date();
       await this.repository.support.append(
         {
@@ -2301,8 +2389,8 @@ export class SupportService extends BasePermissionService<
           authorKind: "ai",
           authorUserId: null,
           source: "ai",
-          body: answer.text,
-          publishedBody: answer.text,
+          body,
+          publishedBody: body,
           authoredLocale: locale,
           targetLocale: locale,
           visibility: "public",
@@ -2314,6 +2402,7 @@ export class SupportService extends BasePermissionService<
           aiProvenance: {
             provider: provider.id,
             promptVersion: "support-answer-v1",
+            resolutionOfferEpoch: current.handlingEpoch,
             corpusVersion: corpus.corpus.version,
             sourceHashes: payload.sources
               .filter((source) => citations.includes(source.url))

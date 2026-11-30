@@ -49,7 +49,12 @@ export class SupportModule extends BaseModule<
   override repositories({ db }: ModuleRepositoriesContext<Deps, typeof tables>) {
     return { support: new SupportRepository({ orm: db.orm, schema: db.schema }) };
   }
-  override services({ repositories, deps, appConfig }: ModuleServicesContext<Deps, Repositories>) {
+  override services({
+    repositories,
+    deps,
+    appConfig,
+    i18n,
+  }: ModuleServicesContext<Deps, Repositories>) {
     if (this.config.models && !deps.ai)
       throw new Error("Support model configuration requires the AI module");
     const providers =
@@ -63,7 +68,8 @@ export class SupportModule extends BaseModule<
       repositories,
       { auth: deps.auth.services.auth as AuthService, file: deps.file.services.file },
       this.config.grants,
-      { ...this.config, ...providers, locales }
+      { ...this.config, ...providers, locales },
+      i18n
     );
     deps.auth.services.auth.registerUserLifecycleParticipant("support", {
       beforeClose: (id: string) => support.invalidateUserWork(id, "closed"),
@@ -99,11 +105,13 @@ export class SupportModule extends BaseModule<
         const docs = await services.support.processDocumentation();
         const work = await services.support.processWork();
         const result = await services.support.wakeSnoozed();
+        const inactive = await services.support.resolveInactive();
         const cleanup = await services.support.cleanupRevokedFiles();
         const retention = await services.support.cleanupRetention();
         if (docs.isErr()) throw docs.error;
         if (work.isErr()) throw work.error;
         if (result.isErr()) throw result.error;
+        if (inactive.isErr()) throw inactive.error;
         if (cleanup.isErr()) throw cleanup.error;
         if (retention.isErr()) throw retention.error;
       });

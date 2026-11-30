@@ -50,6 +50,13 @@
       "when": 1796034322187,
       "tag": "0006_magical_namor",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1796065404148,
+      "tag": "0007_wandering_mister_sinister",
+      "breakpoints": true
     }
   ]
 }
