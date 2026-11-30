@@ -377,9 +377,9 @@ export function SupportPanelView({
   return (
     <section
       aria-label={t("support.desk")}
-      className="flex min-h-0 w-full flex-1 flex-col overflow-hidden bg-surface"
+      className="flex h-dvh min-h-0 w-full flex-auto flex-col overflow-hidden bg-surface"
     >
-      <header className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-3 pe-18 md:pe-4">
+      <header className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-3">
         <div className="flex items-center gap-2.5">
           <span className="grid size-9 place-items-center rounded-xl rounded-es-sm bg-foreground text-background">
             <Inbox size={18} />

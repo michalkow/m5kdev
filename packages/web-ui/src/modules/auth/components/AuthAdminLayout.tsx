@@ -1,7 +1,8 @@
 import { useAppConfig } from "@m5kdev/frontend/modules/app/hooks/useAppConfig";
 import { useSession } from "@m5kdev/frontend/modules/auth/hooks/useSession";
 import { ArrowLeft, Blocks, Building2, ListChecks, Users } from "lucide-react";
-import { useContext, useLayoutEffect, useMemo } from "react";
+import { type ReactNode, useContext, useLayoutEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { NavLink, Outlet, useNavigate } from "react-router";
 import {
@@ -11,11 +12,7 @@ import {
   SidebarMenuItem,
   useSidebar,
 } from "../../../components/Sidebar";
-import {
-  AppShell,
-  type AppShellNavigation,
-  AppShellNavigationContext,
-} from "../../app/components/AppShell";
+import { AppShell, AppShellNavigationContext } from "../../app/components/AppShell";
 import { AppSidebarHeader } from "../../app/components/AppSidebarHeader";
 import { AppSidebarUser } from "../../app/components/AppSidebarUser";
 import type { AuthAdminExtraLink } from "../types";
@@ -27,7 +24,7 @@ function AdminLink({ to, icon, label }: AuthAdminExtraLink) {
       <SidebarMenuButton
         asChild
         tooltip={label}
-        className="aria-[current=page]:bg-default-200 aria-[current=page]:font-medium"
+        className="aria-[current=page]:bg-accent/10 aria-[current=page]:font-medium aria-[current=page]:text-accent"
       >
         <NavLink to={to} onClick={() => setOpenMobile(false)}>
           {icon ?? <Blocks />}
@@ -38,13 +35,22 @@ function AdminLink({ to, icon, label }: AuthAdminExtraLink) {
   );
 }
 
-function StandaloneAdminShell({ navigation }: { navigation: AppShellNavigation }) {
+function BackToApp() {
+  const { t } = useTranslation("web-ui");
+  return (
+    <SidebarMenu>
+      <AdminLink to="/" icon={<ArrowLeft />} label={t("auth.admin.backToApp")} />
+    </SidebarMenu>
+  );
+}
+
+function StandaloneAdminShell({ content }: { content: ReactNode }) {
   const { appName, experience } = useAppConfig();
   const { data: session, signOut } = useSession();
   const navigate = useNavigate();
   return (
     <AppShell
-      insetClassName={navigation.insetClassName}
+      fitViewport
       sidebar={{
         header: (
           <AppSidebarHeader
@@ -52,10 +58,10 @@ function StandaloneAdminShell({ navigation }: { navigation: AppShellNavigation }
             logo={{ src: experience?.brand.logo ?? "/logo.svg", alt: appName }}
           />
         ),
-        content: navigation.content,
+        content,
         footer: (
           <>
-            {navigation.beforeFooter}
+            <BackToApp />
             <AppSidebarUser
               user={session?.user}
               onSignOut={async () => {
@@ -79,47 +85,47 @@ export function AuthAdminLayout({
 }) {
   const { t } = useTranslation("web-ui");
   const setNavigation = useContext(AppShellNavigationContext);
-  const navigation = useMemo(
-    () => ({
-      insetClassName: "h-dvh min-h-0 min-w-0 overflow-auto",
-      content: (
-        <nav aria-label={t("auth.admin.tabs")}>
-          <SidebarGroup>
-            <SidebarMenu>
-              <AdminLink to="/admin/users" icon={<Users />} label={t("auth.admin.users")} />
-              <AdminLink
-                to="/admin/organizations"
-                icon={<Building2 />}
-                label={t("auth.admin.organizations")}
-              />
-              {enableWaitlist && (
-                <AdminLink
-                  to="/admin/waitlist"
-                  icon={<ListChecks />}
-                  label={t("auth.admin.waitlist")}
-                />
-              )}
-              {extraLinks?.map((link) => (
-                <AdminLink key={link.to} {...link} />
-              ))}
-            </SidebarMenu>
-          </SidebarGroup>
-        </nav>
-      ),
-      beforeFooter: (
-        <SidebarMenu>
-          <AdminLink to="/" icon={<ArrowLeft />} label={t("auth.admin.backToApp")} />
-        </SidebarMenu>
-      ),
-    }),
-    [enableWaitlist, extraLinks, t]
-  );
-
+  const [sidebarContent, setSidebarContent] = useState<HTMLDivElement | null>(null);
   useLayoutEffect(() => {
     if (!setNavigation) return;
-    setNavigation(navigation);
+    setNavigation({
+      content: <div className="contents" ref={setSidebarContent} />,
+      beforeFooter: <BackToApp />,
+    });
     return () => setNavigation(null);
-  }, [navigation, setNavigation]);
+  }, [setNavigation]);
 
-  return setNavigation ? <Outlet /> : <StandaloneAdminShell navigation={navigation} />;
+  const links = (
+    <nav aria-label={t("auth.admin.tabs")}>
+      <SidebarGroup>
+        <SidebarMenu>
+          <AdminLink to="/admin/users" icon={<Users />} label={t("auth.admin.users")} />
+          <AdminLink
+            to="/admin/organizations"
+            icon={<Building2 />}
+            label={t("auth.admin.organizations")}
+          />
+          {enableWaitlist && (
+            <AdminLink
+              to="/admin/waitlist"
+              icon={<ListChecks />}
+              label={t("auth.admin.waitlist")}
+            />
+          )}
+          {extraLinks?.map((link) => (
+            <AdminLink key={link.to} {...link} />
+          ))}
+        </SidebarMenu>
+      </SidebarGroup>
+    </nav>
+  );
+
+  if (!setNavigation) return <StandaloneAdminShell content={links} />;
+  // Keep relative module links in the declaring route's context.
+  return (
+    <>
+      {sidebarContent && createPortal(links, sidebarContent)}
+      <Outlet />
+    </>
+  );
 }

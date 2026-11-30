@@ -43,22 +43,24 @@ it("uses the app sidebar for admin links and restores app navigation on exit", a
               }
             >
               <Route index element={<h1>App home</h1>} />
-              <Route
-                element={
-                  <AuthAdminLayout
-                    enableWaitlist
-                    extraLinks={[
-                      {
-                        to: "/admin/reports",
-                        label: "Reports",
-                        icon: <svg aria-label="Report icon" />,
-                      },
-                    ]}
-                  />
-                }
-              >
-                <Route path="/admin/reports/*" element={<h1>Daily reports</h1>} />
-                <Route path="/admin/users" element={<h1>User management</h1>} />
+              <Route path="admin">
+                <Route
+                  element={
+                    <AuthAdminLayout
+                      enableWaitlist
+                      extraLinks={[
+                        {
+                          to: "reports",
+                          label: "Reports",
+                          icon: <svg aria-label="Report icon" />,
+                        },
+                      ]}
+                    />
+                  }
+                >
+                  <Route path="reports/*" element={<h1>Daily reports</h1>} />
+                  <Route path="/admin/users" element={<h1>User management</h1>} />
+                </Route>
               </Route>
             </Route>
           </Routes>
