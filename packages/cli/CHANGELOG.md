@@ -1,5 +1,7 @@
 # create-m5kdev
 
+## 0.47.0
+
 ## 0.46.2
 
 ### Patch Changes

@@ -1,5 +1,18 @@
 # @m5kdev/web-ui
 
+## 0.47.0
+
+### Minor Changes
+
+- a54c045: Support starts conversations in the requester’s saved language and reserves manual language overrides and case state changes for platform staff. AI can resolve a case after the requester accepts its invitation, and the desk can set the inactivity period in days. The customer widget uses an accent-tinted header and one focus indicator around the reply field.
+
+### Patch Changes
+
+- 6a3fe41: Prevent the Support settings section from duplicating after saving AI or translation settings.
+- Updated dependencies [a54c045]
+  - @m5kdev/commons@0.47.0
+  - @m5kdev/frontend@0.47.0
+
 ## 0.46.2
 
 ### Patch Changes
