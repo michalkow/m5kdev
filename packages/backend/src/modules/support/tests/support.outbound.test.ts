@@ -129,7 +129,7 @@ it("replaces an in-flight translation after an explicit language change and publ
     if (sent.isErr()) throw sent.error;
     const working = support.processWork();
     await started;
-    const changed = await support.setLanguage({ id: created.value.id, locale: "de" }, user);
+    const changed = await support.setLanguage({ id: created.value.id, locale: "de" }, staff);
     if (changed.isErr()) throw changed.error;
     release();
     const finished = await working;
@@ -190,7 +190,7 @@ it.each([false, true])(
       if (sent.isErr()) throw sent.error;
       const working = support.processWork();
       await started;
-      const changed = await support.setLanguage({ id: created.value.id, locale: "en" }, user);
+      const changed = await support.setLanguage({ id: created.value.id, locale: "en" }, staff);
       if (changed.isErr()) throw changed.error;
       release();
       const finished = await working;
@@ -398,7 +398,7 @@ it("keeps the new preview ready when the superseded provider call finishes last"
     if (sent.isErr()) throw sent.error;
     const working = support.processWork();
     await started;
-    const changed = await support.setLanguage({ id: created.value.id, locale: "de" }, user);
+    const changed = await support.setLanguage({ id: created.value.id, locale: "de" }, staff);
     if (changed.isErr()) throw changed.error;
     const replacement = await support.processWork();
     if (replacement.isErr()) throw replacement.error;
@@ -454,7 +454,7 @@ it("recovers every retargeted held reply from the admin cursor with distinct Cas
     }
     const before = await support.sync({ id: created.value.id }, staff);
     if (before.isErr()) throw before.error;
-    const changed = await support.setLanguage({ id: created.value.id, locale: "de" }, user);
+    const changed = await support.setLanguage({ id: created.value.id, locale: "de" }, staff);
     if (changed.isErr()) throw changed.error;
     const pending = await support.sync(
       { id: created.value.id, cursor: before.value.cursor },

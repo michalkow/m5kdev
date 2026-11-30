@@ -113,6 +113,27 @@ it("answers from applicable released docs and suppresses an answer after a human
     expect(view.value.messages[1].source).toBe("ai");
     expect(view.value.messages[1].citations).toEqual(["https://help.local/password/"]);
     expect(view.value.case.status).toBe("open");
+    expect(view.value.messages[1].body).toContain("reply OK to close");
+    (
+      await support.sendMessage(
+        {
+          id: created.value.id,
+          clientId: "follow-up",
+          body: "Okay, but how do I reset my password?",
+        },
+        ctx("user")
+      )
+    )._unsafeUnwrap();
+    expect(
+      (await support.getCase({ id: created.value.id }, ctx("user")))._unsafeUnwrap().case.status
+    ).toBe("open");
+    (await support.processWork())._unsafeUnwrap();
+    const consent = { id: created.value.id, clientId: "consent", body: "Okay!" };
+    for (let attempt = 0; attempt < 2; attempt++)
+      (await support.sendMessage(consent, ctx("user")))._unsafeUnwrap();
+    const resolved = (await support.getCase({ id: created.value.id }, ctx("user")))._unsafeUnwrap();
+    expect(resolved.case.status).toBe("resolved");
+    expect(resolved.messages).toHaveLength(5);
     const invalid = await support.stageDocumentation(
       {
         manifest: {

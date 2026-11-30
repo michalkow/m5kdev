@@ -1,3 +1,4 @@
+import { defaultSupportInactivityDays } from "@m5kdev/commons/modules/support/support.schema";
 import type { ExtractTablesWithRelations } from "drizzle-orm";
 import {
   and,
@@ -349,7 +350,7 @@ export class SupportRepository extends BaseRepository<Orm, Schema, Record<string
     current: SupportCaseRow,
     patch: Partial<SupportCaseRow>,
     type: string,
-    actor: { userId?: string; kind: "user" | "admin" | "system" },
+    actor: { userId?: string; kind: "user" | "admin" | "ai" | "system" },
     data: Record<string, unknown>,
     tx: SupportTransaction
   ) {
@@ -377,6 +378,22 @@ export class SupportRepository extends BaseRepository<Orm, Schema, Record<string
       .where(eq(supportCases.id, id))
       .returning();
     return row;
+  }
+  lockInactiveCases(cutoff: Date, tx: SupportTransaction) {
+    return tx
+      .select()
+      .from(supportCases)
+      .where(
+        and(
+          eq(supportCases.status, "open"),
+          isNull(supportCases.purgingAt),
+          isNull(supportCases.snoozedUntil),
+          lte(supportCases.updatedAt, cutoff)
+        )
+      )
+      .orderBy(asc(supportCases.updatedAt), asc(supportCases.id))
+      .limit(100)
+      .for("update", { skipLocked: true });
   }
   dueCases(now: Date) {
     return this.throwableQuery(() =>
@@ -551,7 +568,9 @@ export class SupportRepository extends BaseRepository<Orm, Schema, Record<string
     );
   }
   async saveSettings(
-    config: typeof supportSettings.$inferInsert.config,
+    input: Omit<typeof supportSettings.$inferInsert.config, "inactivityDays"> & {
+      inactivityDays?: number;
+    },
     expectedVersion: number,
     tx: SupportTransaction
   ) {
@@ -561,6 +580,11 @@ export class SupportRepository extends BaseRepository<Orm, Schema, Record<string
       .where(eq(supportSettings.id, "platform"))
       .for("update");
     if ((current?.version ?? 0) !== expectedVersion) return undefined;
+    const config = {
+      ...input,
+      inactivityDays:
+        input.inactivityDays ?? current?.config.inactivityDays ?? defaultSupportInactivityDays,
+    };
     const row = current
       ? (
           await tx
@@ -934,6 +958,22 @@ export class SupportRepository extends BaseRepository<Orm, Schema, Record<string
           )
         )
         .for("share")
+    )[0];
+  }
+  async latestPublicMessage(caseId: string, tx: SupportTransaction) {
+    return (
+      await tx
+        .select()
+        .from(supportMessages)
+        .where(
+          and(
+            eq(supportMessages.caseId, caseId),
+            eq(supportMessages.visibility, "public"),
+            isNotNull(supportMessages.publishedAt)
+          )
+        )
+        .orderBy(desc(supportMessages.sequence))
+        .limit(1)
     )[0];
   }
   async latestUserMessage(caseId: string, tx: SupportTransaction) {

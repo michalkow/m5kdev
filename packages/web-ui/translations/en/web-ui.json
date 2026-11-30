@@ -549,6 +549,7 @@
       "native": "Natively supported locales (comma separated)",
       "fallback": "Fallback admin locale",
       "working": "My working locale",
+      "inactivityDays": "Days of inactivity before resolution",
       "expectation": "Reply expectation shown to Users",
       "translation": "Translation",
       "ai": "Documentation AI",

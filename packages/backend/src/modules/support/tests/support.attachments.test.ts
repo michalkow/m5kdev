@@ -279,7 +279,10 @@ it("shares sealed staff Files only with the Case participant and removes issued 
       ctx("staff", "admin")
     );
     if (settings.isErr()) throw settings.error;
-    const language = await support.setLanguage({ id: created.value.id, locale: "pl" }, ctx("user"));
+    const language = await support.setLanguage(
+      { id: created.value.id, locale: "pl" },
+      ctx("staff", "admin")
+    );
     if (language.isErr()) throw language.error;
     const heldUpload = await support.initiateAttachment(
       { id: created.value.id, originalName: "held.txt", contentType: "text/plain", sizeBytes: 5 },
@@ -309,7 +312,10 @@ it("shares sealed staff Files only with the Case participant and removes issued 
     expect((await support.downloadAttachment(attachment, ctx("user"))).isErr()).toBe(true);
     const translating = support.processWork();
     await translationStarted;
-    const changed = await support.setLanguage({ id: created.value.id, locale: "de" }, ctx("user"));
+    const changed = await support.setLanguage(
+      { id: created.value.id, locale: "de" },
+      ctx("staff", "admin")
+    );
     if (changed.isErr()) throw changed.error;
     releaseTranslation();
     const stale = await translating;

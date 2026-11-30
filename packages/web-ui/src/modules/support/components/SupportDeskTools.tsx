@@ -20,23 +20,23 @@ export function SupportDeskTools({ state, admin }: { state: SupportState; admin:
   const names = new Intl.DisplayNames([i18n.language], { type: "language" });
   return (
     <div className="grid gap-4 rounded-xl border border-border bg-surface p-3 text-sm">
-      <label className="grid gap-1 text-xs font-medium">
-        {t("support.language")}
-        <select
-          className="rounded-lg border border-border bg-surface p-2 text-sm"
-          value={current.supportLocale ?? ""}
-          onChange={(e) => state.setLanguage(e.target.value || null)}
-        >
-          <option value="">{t("support.chat.automatic")}</option>
-          {(state.availability?.languages ?? []).map((locale) => (
-            <option value={locale} key={locale}>
-              {names.of(locale) ?? locale}
-            </option>
-          ))}
-        </select>
-      </label>
       {admin && (
         <>
+          <label className="grid gap-1 text-xs font-medium">
+            {t("support.language")}
+            <select
+              className="rounded-lg border border-border bg-surface p-2 text-sm"
+              value={current.supportLocale ?? ""}
+              onChange={(e) => state.setLanguage(e.target.value || null)}
+            >
+              <option value="">{t("support.chat.automatic")}</option>
+              {(state.availability?.languages ?? []).map((locale) => (
+                <option value={locale} key={locale}>
+                  {names.of(locale) ?? locale}
+                </option>
+              ))}
+            </select>
+          </label>
           <div className="grid gap-2">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span>

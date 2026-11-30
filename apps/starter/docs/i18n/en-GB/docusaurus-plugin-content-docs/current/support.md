@@ -20,7 +20,7 @@ If sending fails, keep the message and retry. Retrying the same message after a 
 
 After sending the first message, select the paperclip in the reply box, drop files onto it, or paste a screenshot. Review the filenames and remove any you don't want to share. If a file fails to upload, select **Retry** beside its name or **Dismiss** to leave it out. Files that already uploaded stay attached. Select **Send** when the files are ready. You can send files on their own or with a message. The default limit is five files per message and 10 MiB per file. JPEG, PNG, WebP, PDF and plain-text/log files are supported. Open an attachment in a message to download it. A redacted message or attachment is no longer available.
 
-Open **Conversation details** and choose a **Support language** from the list. Your choice applies immediately. Select **Automatic** to use language detection and your app language again. The team may support message languages beyond those available for the application menus.
+Support starts with your account language. When language detection is enabled, it can also recognise the language you use in your messages.
 
 When translation is enabled, a reply shows the exact translated text that was delivered. **Show original** reveals the authored text. Your original messages remain available even if translation fails. A reply awaiting translation is not yet sent to you, and its files remain unavailable until it is sent. If your support language changes while a reply is waiting, translation follows the new language automatically.
 
@@ -30,6 +30,6 @@ When enabled, the **AI assistant** can answer from the application's published h
 
 ## Resolve and rate
 
-Select **Resolve** when your issue is finished. You can select **Reopen** or send another message if you need more help. Where feedback is enabled, a genuine resolved exchange shows three faces: 🙁, 😐 and 🙂. Select one face to rate the experience; no text is required. You may change the rating while that resolution cycle stays resolved. A new message starts another cycle and retires the previous unanswered survey.
+The support team can resolve your request. If the AI assistant invites you to close it, reply **OK** to confirm, or describe what you still need help with. Inactive requests also resolve after the period set by the support team. Send a new message to reopen a resolved request. Where feedback is enabled, a genuine resolved exchange shows three faces: 🙁, 😐 and 🙂. Select one face to rate the experience; no text is required. You may change the rating while that resolution cycle stays resolved. A new message starts another cycle and retires the previous unanswered survey.
 
 If your account is Closed, you cannot use Support until an administrator Restores access. Purge removes the related history. See [signing in](signing-in.md) for account access problems.

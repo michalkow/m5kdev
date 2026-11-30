@@ -44,6 +44,7 @@ async function mount(enabled = false, savedBudget?: typeof budget) {
               workingLocale: "en",
               translation: { enabled, budget: savedBudget },
               ai: { enabled, budget: savedBudget },
+              inactivityDays: 12,
               csatEnabled: false,
               calendar,
               replyExpectation: "We reply within one working day.",
@@ -99,6 +100,7 @@ it("submits configured limits accepted by the server schema", async () => {
     expect(payload).toMatchObject({
       translation: { enabled: true, budget },
       ai: { enabled: true, budget },
+      inactivityDays: 12,
       replyExpectation: "We reply within one working day.",
     });
   } finally {

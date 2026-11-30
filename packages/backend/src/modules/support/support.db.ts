@@ -82,6 +82,7 @@ export const supportMessages = appDatabaseSchema.table(
     aiProvenance: jsonb("ai_provenance").$type<{
       provider: string;
       promptVersion: string;
+      resolutionOfferEpoch?: number;
       corpusVersion: string;
       sourceHashes: string[];
     }>(),

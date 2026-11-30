@@ -127,6 +127,6 @@ Use the page actually rendered, not a newer background result; use at most 100 I
 
 ## Other operations and errors
 
-The authenticated OpenAPI contract lists all operations. Upload through `/cases/{id}/uploads`, PUT bytes to the returned URL, then pass its `fileId` in a message's `attachmentIds`. Download through `/cases/{id}/download`; generic File access does not grant Case access. `/human`, `/language`, `/state` and `/feedback` cover human help, language choice, resolution and smiley ratings. State updates require the Case's current `expectedVersion`.
+The authenticated OpenAPI contract lists all operations. Upload through `/cases/{id}/uploads`, PUT bytes to the returned URL, then pass its `fileId` in a message's `attachmentIds`. Download through `/cases/{id}/download`; generic File access does not grant Case access. `/human` and `/feedback` let requesters ask for human help and submit smiley ratings. Platform staff use `/language` for overrides and `/state` for manual resolution. State updates require the Case's current `expectedVersion`.
 
 Handle 400 as invalid input, 401 as expired/missing/revoked session, 403 as denied access, 404 as unavailable Case/File and 409 as a payload/revision conflict. Preserve uncertain commands on transient failures; respect 429 retry information when present. No native widget package is required. Use the same User session and Case IDs as the web app to continue its history.

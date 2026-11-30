@@ -34,8 +34,11 @@ async function main() {
   if (!current.messages.some((m) => m.authorKind === "ai"))
     throw new Error("Real Workflow did not publish AI reply");
   console.log("Real Redis worker published cited AI answer", current.messages.at(-1).citations);
+  await customer.call("sendMessage", { id: item.id, clientId: crypto.randomUUID(), body: "OK" });
+  if ((await customer.call("getCase", { id: item.id })).case.status !== "resolved")
+    throw new Error("Confirmation did not resolve the AI conversation");
   await customer.call("requestHuman", { id: item.id });
-  await customer.call("setLanguage", { id: item.id, locale: "pl" });
+  await staff.call("setLanguage", { id: item.id, locale: "pl" });
   await customer.call("sendMessage", {
     id: item.id,
     body: "I still need help.",
@@ -45,6 +48,7 @@ async function main() {
   activeBrowser = browser;
   const adminContext = await browser.newContext({ viewport: { width: 1440, height: 1100 } });
   const userContext = await browser.newContext({ viewport: { width: 420, height: 900 } });
+  await userContext.addInitScript(() => localStorage.setItem("m5kdev-theme", "dark"));
   for (const [context, who] of [
     [adminContext, "support-staff"],
     [userContext, "support-customer"],
@@ -132,6 +136,20 @@ async function main() {
     .poll(async () => (await customer.call("getCase", { id: item.id })).case.unreadCount)
     .toBe(0);
   const composer = dialog.getByRole("textbox", { name: /^Message/ });
+  await composer.focus();
+  await expect(composer).toHaveCSS("outline-style", "none");
+  const focus = await composer.evaluate((field) => {
+    const css = getComputedStyle(field);
+    return {
+      ring: css.getPropertyValue("--tw-ring-shadow"),
+      border: getComputedStyle(field.parentElement).borderColor,
+    };
+  });
+  await composer.blur();
+  await expect
+    .poll(() => composer.evaluate((field) => getComputedStyle(field.parentElement).borderColor))
+    .not.toBe(focus.border);
+  if (focus.ring.includes("2px")) throw new Error("Textarea painted a second focus ring");
   let releaseSend;
   let sendEntered;
   const enteredSend = new Promise((resolve) => {
@@ -192,7 +210,9 @@ async function main() {
   await expect
     .poll(async () => (await customer.call("getCase", { id: item.id })).case.unreadCount)
     .toBe(0);
-  await dialog.getByRole("button", { name: "Resolve", exact: true }).click();
+  if (await dialog.getByRole("button", { name: "Resolve", exact: true }).count())
+    throw new Error("Customer widget contains a Resolve action");
+  await admin.getByRole("button", { name: "Resolve", exact: true }).click();
   await dialog.getByRole("button", { name: "Happy", exact: true }).click();
   await expect(dialog.getByRole("button", { name: "Happy", exact: true })).toHaveAttribute(
     "aria-pressed",

@@ -585,7 +585,7 @@ it.each(["queued", "in-flight", "same-locale"])(
         if (completed.isErr()) throw completed.error;
       } else {
         if (phase === "same-locale") {
-          const language = await support.setLanguage({ id: row.id, locale: "en" }, ctx());
+          const language = await support.setLanguage({ id: row.id, locale: "en" }, staff);
           if (language.isErr()) throw language.error;
         }
         const worker = new SupportService({ support: repository }, {}, [], config);

@@ -30,6 +30,8 @@ Each message shows a **Source** label in the desk, such as `web` or `react-nativ
 
 ## Translation, AI and hours
 
+In **Settings**, enter 1–365 whole days under **Days of inactivity before resolution** and select **Save**. The default is 7 days. The setting applies to existing open requests. A message or a case update restarts the timer. Reading a conversation leaves the timer running. Snoozed requests stay open until they wake. A customer can reopen a resolved request by replying.
+
 Open **Settings** to choose natively supported locales, the fallback admin locale, feedback and the reply expectation. If settings or documentation cannot load, an error appears. Choose **Retry** to reload the failed information. Admin locale choices must be application locales. **My working locale** controls additional viewing translations. Open **Message options** and choose **Translate to my working language** when needed.
 
 AI and translation have separate enable switches. Their providers must first be configured by the app operator. Enable the feature, then enter every usage limit before selecting **Save**: monthly and per-User calls, maximum input and output text sizes, concurrency, attempts (1–3) and timeout (100–60,000 ms). All limits must be whole numbers within the allowed range. Empty or invalid limits block saving; correct the highlighted field and save again. Disabled features do not require limits. After a successful save, Settings refreshes with the saved values and you can continue editing on the same screen. Previously saved values remain visible when you reopen Settings. Exceeding an allowance preserves human messaging.

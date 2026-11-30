@@ -30,6 +30,8 @@ POST /api/v1/support/cases
 }
 ```
 
+Support uses the recipient’s saved locale. For a customer opening their own request without a saved locale, the optional `uiLocale` supplies the fallback.
+
 The opening message needs only a client ID and body. A caller may still supply an optional `subject`. List responses include the requester's display name (`requesterName`) and a short `preview` from the latest published public message that has not been redacted. A conversation with no such message has a null preview.
 
 
@@ -43,9 +45,9 @@ Keep the same `clientId` and payload when retrying a create/send after a network
 | `POST /cases/{id}/messages` | Send text, reserved `attachmentIds`, optional staff note/translation preview | Participant/staff |
 | `GET /cases/{id}/changes` | Durable change cursor, changed messages and state | Participant/staff |
 | `POST /cases/{id}/read` | Acknowledge viewed published `messageIds` and `throughSequence` | Participant/staff |
-| `POST /cases/{id}/state` | Resolve/reopen; staff assignment, priority, wait, snooze and handling | User/staff by field |
+| `POST /cases/{id}/state` | Resolve/reopen; staff assignment, priority, wait, snooze and handling | Platform staff |
 | `POST /cases/{id}/human` | Request human help | Participant/staff |
-| `POST /cases/{id}/language` | Set explicit support language, or `null` for detection/fallback | Participant/staff |
+| `POST /cases/{id}/language` | Set explicit support language, or `null` for detection/fallback | Platform staff |
 | `POST /cases/{id}/uploads` | Reserve a File upload | Participant/staff |
 | `POST /cases/{id}/download` | Get a currently authorised short-lived File URL | Participant/staff |
 | `POST /cases/{id}/redact` | Audit-redact a message and revoke its Files | Staff |
@@ -63,7 +65,7 @@ Keep the same `clientId` and payload when retrying a create/send after a network
 | `GET /documentation`, `POST /documentation` | Inspect/stage a complete documentation manifest | Staff |
 | `POST /documentation/withdraw` | Withdraw a documentation release | Staff |
 
-State and Tag edits include `expectedVersion` from the current Case. Settings edits include their settings version. Refetch after 409 before intentionally applying a new edit. Public messages are immutable; corrections are new messages. Customer reads never return Internal notes, pending staff replies, or their Files.
+State and Tag edits include `expectedVersion` from the current Case. Settings edits include their settings version. Set `inactivityDays` to a whole number from 1 to 365 to change the auto-resolution period. New installations use 7 days. Refetch after 409 before intentionally applying a new edit. Public messages are immutable; corrections are new messages. Customer reads never return Internal notes, pending staff replies, or their Files.
 
 ## Use it from another app
 
