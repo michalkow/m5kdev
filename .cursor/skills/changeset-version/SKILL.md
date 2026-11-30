@@ -34,9 +34,9 @@ Apply those edits before versioning.
 
 From the repository root, in order:
 
-3. `pnpm dlx @changesets/cli version`
+3. `pnpm exec changeset version`
 4. `pnpm build`
-5. `pnpm dlx @changesets/cli publish`
+5. `pnpm exec changeset publish`
 6. `git push --follow-tags`
 
 After version, commit only the Release (versioned package files, changelogs, consumed Changesets, `pnpm-lock.yaml` when it changed, and the docs edits from step 2) so the tags in step 6 point at the versioned tree. Do not stage unrelated files.
