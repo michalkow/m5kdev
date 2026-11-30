@@ -581,6 +581,13 @@ failures for linked Customers still return HTTP 500 so Stripe can retry. Explici
 `syncStripeData` calls continue to require a linked Organization and return
 `NOT_FOUND` when there is none.
 
+Missing, malformed, mismatched, or expired webhook signatures are rejected with
+HTTP 400 before any billing processing. Signature verification failures are logged
+as client errors, without reporting an internal exception to PostHog. If a genuine
+Stripe delivery receives HTTP 400, check the endpoint's `STRIPE_WEBHOOK_SECRET` and
+that the raw request bytes are preserved. A missing server-side webhook secret or
+an unexpected verification failure still returns HTTP 500 and is reported.
+
 ### tRPC procedures
 
 Organization-scoped.

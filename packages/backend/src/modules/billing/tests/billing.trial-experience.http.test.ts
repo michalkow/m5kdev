@@ -403,7 +403,7 @@ describe("Experience-bound trial warnings from signed events", () => {
         body: { ...body, id: "evt_forged" },
         headers: { "stripe-signature": f.signWebhook(body) },
       });
-      expect(bad.status).toBe(500);
+      expect(bad.status).toBe(400);
       expect(f.synced).toEqual([]);
       expect(policy).not.toHaveBeenCalled();
       expect(f.portalCreates).toEqual([]);

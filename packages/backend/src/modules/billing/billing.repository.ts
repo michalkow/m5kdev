@@ -22,6 +22,7 @@ import { and, count, desc, eq, inArray, isNull, like, ne, type SQL } from "drizz
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import { err, ok } from "neverthrow";
 import type { Stripe } from "stripe";
+import type { ServerError } from "../../utils/errors";
 import { posthogCapture } from "../../utils/posthog";
 import * as auth from "../auth/auth.db";
 import type { ServerResult, ServerResultAsync } from "../base/base.dto";
@@ -943,6 +944,18 @@ export class BillingRepository extends BaseTableRepository<
     );
     if (updateLatest.isErr()) return err(updateLatest.error);
     return ok(false);
+  }
+
+  override handleUnknownError(error: unknown): ServerError {
+    // Injected Stripe clients can load a different SDK module or CJS/ESM error class.
+    if (
+      error instanceof Error &&
+      "type" in error &&
+      error.type === "StripeSignatureVerificationError"
+    ) {
+      return this.error("BAD_REQUEST", "Invalid Stripe webhook signature").error;
+    }
+    return super.handleUnknownError(error);
   }
 
   constructEvent(
