@@ -69,7 +69,7 @@ it("runs a native reference client through real bearer login, Case sync and revo
   app.use(express.json());
   app.use("/api/v1/support", createSupportRouter(service, createAuthMiddleware(auth)));
   try {
-    const client = createSupportReferenceClient(baseUrl);
+    const client = createSupportReferenceClient(baseUrl, fetch, { source: "react-native" });
     await client.signIn("native@local.test", "Native-Reference-Password-123");
     const created = await client.call("createCase", {
       clientId: "native-request",
@@ -86,9 +86,10 @@ it("runs a native reference client through real bearer login, Case sync and revo
     expect(read.messages.map((message: { body: string }) => message.body)).toEqual([
       "Native request",
     ]);
+    expect(read.messages[0].source).toBe("react-native");
     const sync = await client.call("sync", { id: created.id });
     expect(sync.messages[0].body).toBe("Native request");
-    const staff = createSupportReferenceClient(baseUrl);
+    const staff = createSupportReferenceClient(baseUrl, fetch, { source: "web" });
     await staff.signIn("staff@local.test", "Native-Reference-Password-123");
     const reply = await staff.call("sendMessage", {
       id: created.id,
@@ -101,6 +102,15 @@ it("runs a native reference client through real bearer login, Case sync and revo
       body: "Reply during disconnection",
     });
     expect(repeated.id).toBe(reply.id);
+    expect(reply.source).toBe("web");
+    await expect(
+      client.call("sendMessage", {
+        id: created.id,
+        clientId: "invalid-source",
+        body: "Bad label",
+        source: "x".repeat(65),
+      })
+    ).rejects.toMatchObject({ status: 400 });
     const resumed = await client.call("sync", { id: created.id, cursor: read.cursor });
     expect(resumed.messages.map((message: { body: string }) => message.body)).toEqual([
       "Reply during disconnection",
@@ -109,8 +119,20 @@ it("runs a native reference client through real bearer login, Case sync and revo
       client.call("markRead", { id: created.id, throughSequence: reply.sequence })
     ).rejects.toMatchObject({ status: 400 });
     const viewed = await client.call("getCase", { id: created.id });
+    expect(viewed.messages.map((message: { source: string }) => message.source)).toEqual([
+      "react-native",
+      "web",
+    ]);
     await client.markViewed(viewed);
     expect((await client.call("getUnreadCount")).count).toBe(0);
+    const explicit = await client.call("sendMessage", {
+      id: created.id,
+      clientId: "native-explicit-source",
+      body: "Another client label",
+      source: "ios",
+    });
+    expect(explicit.source).toBe("ios");
+    expect(explicit.authorKind).toBe("user");
     await staff.signOut();
     await client.signOut();
     await expect(client.call("getCase", { id: created.id })).rejects.toMatchObject({ status: 401 });

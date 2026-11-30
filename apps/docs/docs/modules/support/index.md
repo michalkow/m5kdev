@@ -21,17 +21,74 @@ new SupportModule({ maxAttachments: 5, maxFileBytes: 10 * 1024 * 1024 });
 
 Support grants default to ordinary Users reading/writing their own Cases and platform admins reading/writing/publishing/redacting all Cases. Organization roles and assignment do not confer access. Pass app-specific `grants` explicitly. Shared Support Tags use `scope: "support"`; ordinary owner-filtered Tag operations do not expose them.
 
-Reuse `SupportWidget` within the signed-in shell. Compose `SupportAdminRouter()` through `AuthAdminRouter`'s `extraRoutes`, with an explicit `/admin/support` extra link. The screen checks the current platform role; services enforce permissions independently. Keep the existing Auth/tRPC/query/ServerEvent providers. The query provider isolates caches by signed-in User/session/role and clears an injected client when that scope changes; custom identity flows must supply an appropriate `cacheScope`. `useSupport` uses nuqs and TanStack Query with Kernel SSE hints plus authoritative refetch. No additional global provider or WebSocket transport is installed.
+## React integration
 
-## HTTP and native clients
+Mount the widget in the existing signed-in layout, under the app's Auth, tRPC/query, i18n, Router/nuqs and ServerEvent providers. Keep that shell mounted across navigation; do not create a second router or query provider just for Support.
+
+```tsx
+import { Outlet } from "react-router";
+import { SupportWidget } from "@m5kdev/web-ui/modules/support/components/SupportWidget";
+
+export function SignedInLayout() {
+  return (
+    <>
+      <Outlet />
+      <SupportWidget source="customer-web" />
+    </>
+  );
+}
+```
+
+In the app's existing protected route tree, extend its existing admin router call:
+
+```tsx
+import { Route, Routes } from "react-router";
+import { useTranslation } from "react-i18next";
+import { AuthUtilityProtectedRoutes as ProtectedRoutes } from "@m5kdev/web-ui/modules/auth/components/AuthUtilityProtectedRoutes";
+import { AuthAdminRouter } from "@m5kdev/web-ui/modules/auth/components/AuthAdminRouter";
+import { SupportAdminRouter } from "@m5kdev/web-ui/modules/support/components/SupportAdminRouter";
+
+export function AppRouter() {
+  const { t } = useTranslation("web-ui");
+  return (
+    <Routes>
+      <Route element={<ProtectedRoutes><SignedInLayout /></ProtectedRoutes>}>
+        {/* Keep the app's existing protected routes here. */}
+        {AuthAdminRouter({
+          extraLinks: [{ to: "/admin/support", label: t("support.desk") }],
+          extraRoutes: SupportAdminRouter({ source: "admin-web" }),
+        })}
+      </Route>
+    </Routes>
+  );
+}
+```
+
+The factory returns Route elements; include its result in the route tree with `{AuthAdminRouter(...)}` rather than rendering it as an unrelated provider. The desk checks the platform role; services enforce grants independently. `source` defaults to `web` on `SupportWidget`, `SupportPanel` and `SupportAdminRouter`, so existing composition continues to work.
+
+For a custom framework React screen, use `useSupport(false, true, { source: "embedded-web" })` from `@m5kdev/frontend/modules/support/hooks/useSupport`. Its third argument configures the client source for new Cases and later messages; the second controls whether active transcript/list queries run. The hook retains request IDs and exact failed payloads for retry. The query provider isolates caches by User/session/role and clears an injected client when that scope changes; custom identity flows must supply an appropriate `cacheScope`.
+
+Kernel SSE supplies minimal change hints; HTTP remains authoritative after missed hints or reconnect. No additional global provider or WebSocket transport is installed.
+
+## Apps outside the framework, including React Native
+
+An independent React Native, native, web or other app can use this same backend without installing the framework's frontend, React hooks, UI or tRPC client. It needs a backend User session and HTTPS/JSON. A separate app's unrelated login token is not automatically a backend User session, and an Organization membership is not required for Support.
+
+The API root is `/api/v1/support`. Fetch its authenticated `/openapi.json` for the complete current contract. All operations used by the widget/desk are available: Cases, messages, history/change sync, receipts, Files, human handoff, language, feedback and the admin-only operations. `createSupportTRPC` shares the same service/schema implementation with these HTTP routes.
+
+Use the [standalone client walkthrough](./standalone-clients.md) for a complete plain-fetch sign-in, send, receive and reconnect flow, with no framework frontend imports. Starter also publishes a consumer-facing Support API guide. The repository's `scripts/support-native-reference.mjs` is a runnable plain-JavaScript client; a third factory argument such as `{ source: "react-native" }` supplies a default source for `createCase`/`sendMessage`, which individual messages may override. Its token is in memory for demonstration; a mobile app should restore/store signed sessions through its own secure-storage adapter.
+
+The backend uses signed Better Auth bearer User sessions. Native clients sign in with ordinary User credentials, store `set-auth-token`, and send `Authorization: Bearer …`. Session expiry/logout/revocation remain Better Auth concerns. No React Native widget or Expo-specific login UI is required or supplied. Independent browser clients may use session cookies with `credentials: "include"`; their actual origin must be configured in the backend's trusted origins and CORS. Browser code cannot set its own Origin header. Native clients may send the configured API origin as shown in the reference client. Browser JavaScript that reads `set-auth-token` additionally needs that response header exposed by the backend's CORS configuration; the normal cookie flow does not.
 
 For manifests larger than the Kernel JSON default, configure `json: defaults => ({ ...defaults, limit: "5mb" })` at the app root. Starter includes this when Support is selected.
 
-The module mounts `/api/v1/support`; `/openapi.json` is generated from the same operation schemas as its thin Express handlers. `createSupportTRPC` delegates to the same services. Every settings, catalog, attachment, feedback, documentation and automation operation is covered. See the Starter's public Support API guide and `scripts/support-native-reference.mjs` for consumer examples.
+## Message source
 
-Better Auth now accepts signed bearer User sessions through its bearer plugin. Native clients sign in with ordinary User credentials, securely store `set-auth-token`, and send it in `Authorization: Bearer …`. Session expiry/logout/revocation remain Better Auth concerns. The reference client is plain JavaScript; no React Native widget or Expo-specific login UI ships.
+`createCase` and `sendMessage` accept optional `source`, for example `web`, `react-native`, `ios`, `android` or `partner-app`. On creation it applies to the opening Support Message. Each later message supplies its own source, so one Case can continue across devices. History and change-sync messages expose the stored `source`, and the Support desk shows it alongside each message.
 
-Cases use message acceptance order and a separate durable change sequence. Commands retain actor/operation/payload idempotency, state edits require expected revisions, and change cursors recover messages, tombstones and state after missed hints. Server events contain identifiers, never transcript snapshots.
+Use a stable client label: 1–64 characters, starting with an ASCII letter/digit and containing only ASCII letters, digits, `.`, `_`, `:` or `-`. Omitted sources and historical messages use `unknown`; new AI-generated messages use `ai`. The label is self-reported metadata, not verified platform identity, authorization, or authenticated authorship. Do not put tokens, personal data or device/user identifiers in it. `authorKind` and `authorUserId` remain server-controlled. This is still the in-app communication channel; source labels do not enable email or another transport.
+
+Source is immutable with the accepted message and is part of idempotency: retain it together with the request ID/body across retries; changing it under the same ID conflicts. Omitting the optional argument preserves the previous request shape. Redaction clears the source, and staff Purge clears it from retained staff-authored messages along with identity links.
 
 ## Optional automation
 
@@ -71,7 +128,7 @@ Support reserves personal File uploads, verifies bounded actual bytes/type, then
 
 Redaction scrubs originals/renditions/citations, records an audit reason and publishes a tombstone. It revokes new access and physically deletes issued-download targets. Cleanup stays pending while an issued upload authorization could recreate its source; the durable sweep retries after expiry. Immediate Purge can return a retryable conflict rather than falsely finish that cleanup.
 
-Support explicitly registers an Auth User lifecycle participant. Close/Restore cancel work and advance handling epochs; Auth's monotonic lifecycle generation also fences work created before a temporary module omission. Staff retain grace-period access. Purge removes owned Cases and derivatives, scrubs the purged actor's authored content elsewhere and deletes identifiable event/metric history. Keep Support composed while retained Support data needs lifecycle cleanup; removing a module from an already populated installation requires an app data migration.
+Support explicitly registers an Auth User lifecycle participant. Close/Restore cancel work and advance handling epochs; Auth's monotonic lifecycle generation also fences work created before a temporary module omission. Staff retain grace-period access. Requester Purge removes owned Cases and derivatives. Staff Purge preserves another requester's published business replies/Files and non-identifying resolution facts, while erasing private/unsent content, audit reasons, source labels and staff identity links. Keep Support composed while retained Support data needs lifecycle cleanup; removing a module from an already populated installation requires an app data migration.
 
 Resolved history has no default expiry. Optional `retentionDays` removes old resolved Cases through the same cleanup path. Retained-data reports change after Purge; permanent anonymized analytics and legal-hold tooling are not supplied.
 

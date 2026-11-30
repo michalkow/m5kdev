@@ -8,7 +8,11 @@ import { useAppTRPC } from "../../app/hooks/useAppTrpc";
 import { useServerEventHandler } from "../../app/hooks/useServerEventHandler";
 import { useSession } from "../../auth/hooks/useSession";
 
-export function useSupport(admin = false, active = true) {
+export function useSupport(
+  admin = false,
+  active = true,
+  { source = "web" }: { source?: string } = {}
+) {
   const [filters, setFilters] = useQueryStates({
     supportSince: parseAsString.withDefault(""),
     supportView: parseAsString.withDefault("active"),
@@ -260,7 +264,13 @@ export function useSupport(admin = false, active = true) {
     }
   };
   const createCase = (subject: string, body: string, userId?: string) => {
-    const input = { subject, body, userId, uiLocale: i18n.resolvedLanguage ?? i18n.language };
+    const input = {
+      subject,
+      body,
+      userId,
+      source,
+      uiLocale: i18n.resolvedLanguage ?? i18n.language,
+    };
     return runRequest(JSON.stringify(["create", input]), {
       kind: "create",
       input: { ...input, clientId: crypto.randomUUID() },
@@ -277,7 +287,7 @@ export function useSupport(admin = false, active = true) {
       : (transcript.data?.case.supportLocale ??
         transcript.data?.case.detectedLocale ??
         transcript.data?.case.uiLocale);
-    const input = { id: selectedId, body, visibility, attachmentIds, preview, locale };
+    const input = { id: selectedId, body, source, visibility, attachmentIds, preview, locale };
     return runRequest(JSON.stringify(["send", input]), {
       kind: "send",
       input: { ...input, clientId: crypto.randomUUID() },

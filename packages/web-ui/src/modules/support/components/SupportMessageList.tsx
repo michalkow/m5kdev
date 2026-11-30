@@ -6,12 +6,14 @@ import { useTranslation } from "react-i18next";
 type Transcript = inferRouterOutputs<SupportAppRouter>["support"]["getCase"];
 export function SupportMessageList({
   messages,
+  showSource = false,
   onDownload,
   onRedact,
   onTranslate,
   onControl,
 }: {
   messages: Transcript["messages"];
+  showSource?: boolean;
   onDownload?: (id: string) => Promise<void>;
   onTranslate?: (id: string) => void;
   onControl?: (id: string, action: "retry" | "send-original" | "publish-preview") => void;
@@ -30,6 +32,11 @@ export function SupportMessageList({
           <p className="mb-1 text-xs font-medium text-muted">
             {t(`support.author.${message.authorKind}`)}{" "}
             {message.visibility === "internal" && t("support.internalNote")}
+            {showSource && (
+              <span className="ms-2 break-all">
+                {t("support.source", { source: message.source })}
+              </span>
+            )}
           </p>
           <p className="whitespace-pre-wrap break-words text-sm">
             {message.redactedAt ? t("support.redacted") : (message.publishedBody ?? message.body)}

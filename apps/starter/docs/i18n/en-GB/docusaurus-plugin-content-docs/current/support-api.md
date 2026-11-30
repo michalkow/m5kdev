@@ -26,11 +26,12 @@ POST /api/v1/support/cases
   "clientId": "unique-request-id",
   "subject": "Invoice help",
   "body": "I need help with my invoice",
-  "uiLocale": "en"
+  "uiLocale": "en",
+  "source": "react-native"
 }
 ```
 
-Keep the same `clientId` and payload when retrying a create/send after a network failure. Reusing that ID with different content, authored `locale` or `preview` controls returns 409. Use a new ID for each genuinely new message.
+Keep the same `clientId` and payload when retrying a create/send after a network failure. Reusing that ID with different content, `source`, authored `locale` or `preview` controls returns 409. Use a new ID for each genuinely new message.
 
 | Method and path | Operation | Access |
 | --- | --- | --- |
@@ -61,6 +62,27 @@ Keep the same `clientId` and payload when retrying a create/send after a network
 | `POST /documentation/withdraw` | Withdraw a documentation release | Staff |
 
 State and Tag edits include `expectedVersion` from the current Case. Settings edits include their settings version. Refetch after 409 before intentionally applying a new edit. Public messages are immutable; corrections are new messages. Customer reads never return Internal notes, pending staff replies, or their Files.
+
+## Use it from another app
+
+A React Native or other independent app can use this API without framework React components, hooks or tRPC. It must sign in as a User of this backend; a token from an unrelated authentication system is not automatically accepted. Use the API origin supplied by the operator, and an HTTPS address reachable from the device.
+
+For a complete standalone plain-fetch example covering login, sending, cursor-based receiving and read acknowledgements, see the framework [standalone client walkthrough](https://github.com/michalkow/m5kdev/blob/main/apps/docs/docs/modules/support/standalone-clients.md). The requests below are sufficient for a custom mobile screen:
+
+1. List `/cases` or create a Case with the JSON above; retain the returned `id`.
+2. Send `POST /cases/{id}/messages` with `{ "clientId": "another-saved-uuid", "body": "More details", "source": "react-native" }`.
+3. Fetch `/cases/{id}` and render its `messages`, using `publishedBody ?? body`; show a tombstone when `redactedAt` is set. Save its `cursor`.
+4. While the screen is active, poll `/cases/{id}/changes?cursor=...` serially. Upsert returned messages by ID, replace Case state, and advance the cursor only after applying the page. Follow `hasMore` until caught up.
+5. Stop polling on background/logout/unmount. On app resume or reconnect, catch up from the cursor and refresh `/cases` and `/unread` to discover new admin-initiated Cases. No WebSocket or framework frontend is required.
+6. Mark only actually displayed published IDs read as described below. Loading older history must not replace the active change cursor.
+
+The reference client accepts `createSupportReferenceClient(apiUrl, fetch, { source: "react-native" })`; a `source` passed on an individual create/send overrides that default. It is demonstration code with an in-memory token. Store/restore signed sessions and refreshes through the app's secure storage for a mobile release. Browser clients use their real Origin and approved cookie/CORS settings; they cannot set an Origin header themselves.
+
+## Client source
+
+Both Case creation and message sending accept optional `source`: a stable 1–64 character client label, starting with an ASCII letter/digit and using ASCII letters, digits, `.`, `_`, `:` or `-`. Examples are `web`, `react-native`, `ios`, `android` and `partner-app`. The opening message records the creation source; later messages record their own sources, so the same Case can move between devices.
+
+Message history and change results include `source`. Unspecified and historical sources are `unknown`; new server-generated AI replies use `ai`. It is self-reported, not verified platform identity, a permission or an author role. Use the authenticated `authorKind`/`authorUserId` for authorship. Avoid personal data, tokens or device identifiers. Keep the same source on an exact command retry. Redaction clears it; staff Purge clears the label on retained staff replies.
 
 ## Reconnect and attachments
 

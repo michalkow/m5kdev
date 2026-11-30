@@ -8,9 +8,9 @@ import {
   SupportPanelView,
   snapshotSupportComposer,
 } from "./SupportPanel";
-export function SupportWidget() {
+export function SupportWidget({ source = "web" }: { source?: string } = {}) {
   const [open, setOpen] = useState(false);
-  const state = useSupport(false, open);
+  const state = useSupport(false, open, { source });
   const composerRef = useRef<HTMLFormElement | null>(null);
   const draftRef = useRef<SupportComposerDraft | null>(null);
   const changeOpen = (next: boolean) => {

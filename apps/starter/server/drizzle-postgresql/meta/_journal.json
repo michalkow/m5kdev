@@ -43,6 +43,13 @@
       "when": 1796029241436,
       "tag": "0005_young_colossus",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1796034322187,
+      "tag": "0006_magical_namor",
+      "breakpoints": true
     }
   ]
 }

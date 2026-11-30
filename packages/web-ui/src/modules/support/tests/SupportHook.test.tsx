@@ -15,6 +15,7 @@ let writesFail = true;
 let settingsCalls = 0;
 let docsCalls = 0;
 let language = "en";
+let source = "web";
 let unreadTotal = 1;
 let badge = 0;
 let widgetOpen = false;
@@ -99,7 +100,7 @@ jest.mock("nuqs", () => ({
 }));
 let state: ReturnType<typeof useSupport>;
 function Harness() {
-  state = useSupport(true);
+  state = useSupport(true, true, { source });
   badge = useSupportWidget({
     isOpen: widgetOpen,
     onClose: () => {
@@ -133,6 +134,7 @@ async function mount() {
   };
 }
 beforeEach(() => {
+  source = "web";
   requests.length = 0;
   readsFail = true;
   documentationFails = true;
@@ -274,5 +276,26 @@ it.each(["active", "all"])("uses the %s snooze view in desk requests", async (vi
   } finally {
     await dispose();
     supportView = "active";
+  }
+});
+
+it("adds the configured client source to openings and later messages", async () => {
+  source = "portal-web";
+  const dispose = await mount();
+  try {
+    await act(async () => {
+      await state.createCase("Source", "Question");
+    });
+    await act(async () => state.selectCase("case"));
+    await act(async () => {
+      await state.sendMessage("Follow-up");
+    });
+    expect(
+      requests
+        .filter((request) => ["createCase", "sendMessage"].includes(request.operation))
+        .map((request) => request.input.source)
+    ).toEqual(["portal-web", "portal-web"]);
+  } finally {
+    await dispose();
   }
 });

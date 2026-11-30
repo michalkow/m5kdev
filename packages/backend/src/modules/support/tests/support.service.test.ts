@@ -198,6 +198,14 @@ it("enforces the same private Case boundary on the JSON HTTP interface", async (
         (operation) => operation.operationId
       )
     );
+    expect(
+      contract.paths["/cases"].post.requestBody.content["application/json"].schema.properties.source
+        .maxLength
+    ).toBe(64);
+    expect(
+      contract.paths["/cases/{id}/messages"].post.requestBody.content["application/json"].schema
+        .properties.source.maxLength
+    ).toBe(64);
     const trpc = createSupportTRPC(createTRPCMethods(), support);
     expect(operationIds.sort()).toEqual(Object.keys(trpc._def.procedures).sort());
     const created = await fetch(`${base}/cases`, {
@@ -207,6 +215,7 @@ it("enforces the same private Case boundary on the JSON HTTP interface", async (
         clientId: "http-create",
         subject: "HTTP help",
         body: "Private HTTP details",
+        source: "partner-app",
       }),
     });
     expect(created.status).toBe(200);
@@ -218,12 +227,20 @@ it("enforces the same private Case boundary on the JSON HTTP interface", async (
     const reply = await fetch(`${base}/cases/${record.id}/messages`, {
       method: "POST",
       headers: { "content-type": "application/json", "x-test-user": "staff" },
-      body: JSON.stringify({ clientId: "http-reply", body: "HTTP staff reply" }),
+      body: JSON.stringify({
+        clientId: "http-reply",
+        body: "HTTP staff reply",
+        source: "admin-web",
+      }),
     });
     expect(reply.status).toBe(200);
     const read = await fetch(`${base}/cases/${record.id}`, {
       headers: { "x-test-user": "alice" },
     }).then((response) => response.json());
+    expect(read.messages.map((message: { source: string }) => message.source)).toEqual([
+      "partner-app",
+      "admin-web",
+    ]);
     expect(read.messages.map((message: { body: string }) => message.body)).toEqual([
       "Private HTTP details",
       "HTTP staff reply",

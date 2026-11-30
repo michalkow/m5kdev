@@ -16,8 +16,14 @@ import { SupportMessageList } from "./SupportMessageList";
 import { SupportOverview } from "./SupportOverview";
 import { SupportSettings } from "./SupportSettings";
 
-export function SupportPanel({ admin = false }: { admin?: boolean }) {
-  const state = useSupport(admin);
+export function SupportPanel({
+  admin = false,
+  source = "web",
+}: {
+  admin?: boolean;
+  source?: string;
+}) {
+  const state = useSupport(admin, true, { source });
   return <SupportPanelView admin={admin} state={state} />;
 }
 
@@ -184,6 +190,7 @@ export function SupportPanelView({
       {state.transcript && (
         <SupportMessageList
           messages={state.transcript.messages}
+          showSource={admin}
           onDownload={state.downloadFile}
           onRedact={admin ? state.redactMessage : undefined}
           onTranslate={admin ? state.translateMessage : undefined}

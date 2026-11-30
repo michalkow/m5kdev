@@ -1,9 +1,18 @@
 import { z } from "zod";
 
+/** Self-reported client label, never an authorization or authenticated-author signal. */
+export const supportMessageSourceSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(64)
+  .regex(/^[a-zA-Z0-9][a-zA-Z0-9._:-]*$/);
+
 export const supportCreateCaseSchema = z.object({
   clientId: z.string().min(1).max(128),
   subject: z.string().trim().min(1).max(200),
   body: z.string().trim().min(1).max(20000),
+  source: supportMessageSourceSchema.optional(),
   userId: z.string().min(1).optional(),
   uiLocale: z.string().min(2).max(35).optional(),
   experienceId: z.string().max(100).optional(),
@@ -13,6 +22,7 @@ export const supportSendMessageSchema = z.object({
   id: z.string().min(1),
   clientId: z.string().min(1).max(128),
   body: z.string().trim().min(1).max(20000),
+  source: supportMessageSourceSchema.optional(),
   visibility: z.enum(["public", "internal"]).default("public"),
   attachmentIds: z.array(z.string().min(1)).max(50).default([]),
   locale: z.string().min(2).max(35).optional(),

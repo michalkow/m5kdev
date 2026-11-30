@@ -24,6 +24,8 @@ Write a public reply in **Message**, optionally add Files, and select **Send mes
 
 If another admin changed the request, refresh before saving again. A stale edit returns a conflict rather than overwriting their work.
 
+Each message shows a **Source** label in the desk, such as `web` or `react-native`. The sending client chooses it; `unknown` means no label was supplied. It helps identify the client used for that message and does not verify the device or author. A Case can contain messages from several clients.
+
 ## Translation, AI and hours
 
 Open **Support settings** to choose natively supported locales, the fallback admin locale, feedback and the reply expectation. If settings or documentation cannot load, an error appears. Choose **Retry** to reload the failed information. Admin locale choices must be application locales. **My working locale** controls additional viewing translations. Use **Translate to my working language** on a message when needed.

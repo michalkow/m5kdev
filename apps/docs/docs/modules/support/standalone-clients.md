@@ -1,0 +1,133 @@
+---
+sidebar_position: 1
+---
+
+# Standalone Support clients
+
+Use an existing m5kdev backend from an app that does not use m5kdev's React stack. This example uses only standard `fetch`, so the same requests fit a React Native screen or a different frontend. First have the server operator [compose Support](./index.md#composition) and provide the API URL and an enabled User sign-in flow. Use an HTTPS URL on a real device; `localhost` on a phone is the phone, not your development computer.
+
+## Sign in and call the API
+
+This native-style example uses the backend's enabled email/password login. Apps using another enabled Better Auth login flow should obtain their signed session through that flow. The source is a client label; it does not authenticate the app.
+
+```js
+const API = "https://api.example.com";
+const SOURCE = "react-native";
+let token; // restore/store through your app's secure storage in production
+
+async function request(path, { method = "GET", body } = {}) {
+  const response = await fetch(`${API}${path}`, {
+    method,
+    headers: {
+      Origin: new URL(API).origin, // native fetch; browsers set their actual Origin
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...(body === undefined ? {} : { "Content-Type": "application/json" }),
+    },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
+  const refreshed = response.headers.get("set-auth-token");
+  if (refreshed) token = refreshed; // persist refreshed sessions in secure storage too
+  const result = await response.json();
+  if (!response.ok) {
+    throw Object.assign(new Error(result.message ?? "Request failed"), {
+      status: response.status,
+      code: result.code,
+    });
+  }
+  return result;
+}
+
+await request("/api/auth/sign-in/email", {
+  method: "POST",
+  body: { email: "user@example.com", password: "user's password" },
+});
+if (!token) throw new Error("Sign-in returned no signed bearer session");
+const support = (path, options) => request(`/api/v1/support${path}`, options);
+const contract = await support("/openapi.json");
+```
+
+This sample keeps the token in memory. In a mobile app, keep session persistence in platform secure storage, update it when the response returns `set-auth-token`, and remove it on sign-out. `GET /api/auth/get-session` checks a session; `POST /api/auth/sign-out` with `{}` revokes it. On 401, stop receiving updates and return to the app's login flow. Never embed an admin API key in a customer app.
+
+A separate browser app should use its approved cookie/session flow with `credentials: "include"`, and omit the manually set Origin header. The backend must allow its actual origin in Auth and CORS. If it reads a bearer header in browser JavaScript, its server must expose `set-auth-token` through CORS. No browser CORS configuration is needed in this native-style fetch example.
+
+## Create and send
+
+Prefer `GET /cases` to list existing Cases first; follow its `cursor` to load more. Reuse a selected Case for the same issue. To start a new one:
+
+```js
+// Generate these UUIDs in your app and retain each exact command until confirmed.
+const createInput = {
+  clientId: "YOUR_SAVED_CREATE_UUID",
+  subject: "Invoice help",
+  body: "I need help with my invoice",
+  uiLocale: "en",
+  source: SOURCE,
+};
+const created = await support("/cases", { method: "POST", body: createInput });
+const casePath = `/cases/${encodeURIComponent(created.id)}`;
+
+const sendInput = {
+  clientId: "YOUR_SAVED_MESSAGE_UUID",
+  body: "Here are more details",
+  source: SOURCE,
+};
+await support(`${casePath}/messages`, { method: "POST", body: sendInput });
+```
+
+Reuse the exact input, including `clientId`, `source`, body and attachment IDs, after a lost response. A new message gets a new ID. A changed payload under the same ID returns 409; do not silently replace an uncertain command with a new ID. A message can supply another source when the User moves between clients. Omission means `unknown`; it is not inferred from User-Agent.
+
+## Receive, reconnect and render
+
+Get the current history once, then keep its change cursor. The customer API excludes Internal notes and unpublished staff replies. Render `publishedBody ?? body`, so the customer sees the exact delivered translation. `redactedAt` takes precedence: show a tombstone and remove old text/attachment previews. Mark AI messages from the server's `authorKind`; never infer author identity from the client-provided source.
+
+```js
+const snapshot = await support(casePath);
+const messages = new Map(snapshot.messages.map((message) => [message.id, message]));
+let currentCase = snapshot.case;
+let cursor = snapshot.cursor;
+
+// Call serially while the screen is active, and once after reconnect/app resume.
+async function receiveUpdates() {
+  let page;
+  do {
+    const query = new URLSearchParams({ cursor });
+    page = await support(`${casePath}/changes?${query}`);
+    for (const message of page.messages) messages.set(message.id, message);
+    currentCase = page.case;
+    cursor = page.cursor;
+  } while (page.hasMore);
+  return {
+    case: currentCase,
+    messages: [...messages.values()].sort((a, b) => a.sequence - b.sequence),
+  };
+}
+```
+
+Upsert the full changed message by ID, including tombstones; an append-only list would keep stale redacted content. Save the returned cursor only after applying that page. If you persist a cursor across launches, persist its corresponding messages/state too; otherwise start from a new history snapshot. A rejected cursor requires a fresh snapshot.
+
+Poll only while the Support screen is active, run one receiver at a time, stop on logout/background/unmount, and back off after network failures. On resume, fetch changes from the saved cursor and refresh the Case list/unread total so admin-initiated Cases are discovered too. SSE is optional; HTTP polling and change recovery provide send/receive without WebSockets or a framework provider. Kernel hints have no replay guarantee.
+
+For older messages call `GET /cases/{id}?beforeSequence=<earliest-loaded-sequence>&limit=50` and merge that history page. Keep the active change cursor; an older-history read is not a replacement for synchronizing already displayed messages.
+
+## Acknowledge only what was displayed
+
+After rendering a history page, acknowledge its actual published message IDs:
+
+```js
+const displayed = snapshot.messages.filter((message) => message.publishedAt);
+await support(`${casePath}/read`, {
+  method: "POST",
+  body: {
+    throughSequence: Math.max(0, ...displayed.map((message) => message.sequence)),
+    messageIds: displayed.map((message) => message.id),
+  },
+});
+```
+
+Use the page actually rendered, not a newer background result; use at most 100 IDs per acknowledgement. An acceptance watermark alone cannot acknowledge a translated reply delivered later. The plain-JavaScript reference client's `markViewed(transcript)` constructs this payload.
+
+## Other operations and errors
+
+The authenticated OpenAPI contract lists all operations. Upload through `/cases/{id}/uploads`, PUT bytes to the returned URL, then pass its `fileId` in a message's `attachmentIds`. Download through `/cases/{id}/download`; generic File access does not grant Case access. `/human`, `/language`, `/state` and `/feedback` cover human help, language choice, resolution and smiley ratings. State updates require the Case's current `expectedVersion`.
+
+Handle 400 as invalid input, 401 as expired/missing/revoked session, 403 as denied access, 404 as unavailable Case/File and 409 as a payload/revision conflict. Preserve uncertain commands on transient failures; respect 429 retry information when present. No native widget package is required. Use the same User session and Case IDs as the web app to continue its history.

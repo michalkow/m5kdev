@@ -633,6 +633,7 @@
       "ai": "Asystent AI korzysta z opublikowanej dokumentacji.",
       "human": "Twoja sprawa czeka na obsługę przez człowieka."
     },
-    "tools": "Narzędzia i filtry zgłoszeń"
+    "tools": "Narzędzia i filtry zgłoszeń",
+    "source": "Źródło: {{source}}"
   }
 }

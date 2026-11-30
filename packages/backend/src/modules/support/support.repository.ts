@@ -492,6 +492,7 @@ export class SupportRepository extends BaseRepository<Orm, Schema, Record<string
       .update(supportMessages)
       .set({
         body: "",
+        source: "unknown",
         publishedBody: null,
         citations: [],
         aiProvenance: null,
@@ -1217,7 +1218,7 @@ export class SupportRepository extends BaseRepository<Orm, Schema, Record<string
       .where(sql`${supportEvents.data}->>'assignedUserId' = ${userId}`);
     await tx
       .update(supportMessages)
-      .set({ authorUserId: null, requestHash: "", clientId: "" })
+      .set({ authorUserId: null, source: "unknown", requestHash: "", clientId: "" })
       .where(eq(supportMessages.authorUserId, userId));
     await tx
       .update(supportCases)

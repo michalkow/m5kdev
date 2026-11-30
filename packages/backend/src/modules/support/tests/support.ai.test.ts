@@ -110,6 +110,7 @@ it("answers from applicable released docs and suppresses an answer after a human
     const view = await support.getCase({ id: created.value.id }, ctx("user"));
     if (view.isErr()) throw view.error;
     expect(view.value.messages[1].authorKind).toBe("ai");
+    expect(view.value.messages[1].source).toBe("ai");
     expect(view.value.messages[1].citations).toEqual(["https://help.local/password/"]);
     expect(view.value.case.status).toBe("open");
     const invalid = await support.stageDocumentation(

@@ -68,6 +68,7 @@ export const supportMessages = appDatabaseSchema.table(
     authorUserId: text("author_user_id").references(() => users.id, { onDelete: "set null" }),
     authorKind: text("author_kind").$type<"user" | "admin" | "ai" | "system">().notNull(),
     body: text("body").notNull(),
+    source: text("source").notNull().default("unknown"),
     attachmentIds: text("attachment_ids").array().notNull().$type<string[]>().default([]),
     redactedAt: instant("redacted_at"),
     authoredLocale: text("authored_locale"),

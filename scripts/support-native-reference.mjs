@@ -1,5 +1,5 @@
 /** Native-style HTTP reference: inject platform fetch and keep the session in secure storage in a real app. */
-export function createSupportReferenceClient(baseUrl, fetchImpl = fetch) {
+export function createSupportReferenceClient(baseUrl, fetchImpl = fetch, { source } = {}) {
   const base = baseUrl.replace(/\/$/, "");
   let token;
   let document;
@@ -45,12 +45,18 @@ export function createSupportReferenceClient(baseUrl, fetchImpl = fetch) {
       token = undefined;
     },
     async call(operationId, input = {}) {
+      const commandInput =
+        (operationId === "createCase" || operationId === "sendMessage") &&
+        source !== undefined &&
+        input.source === undefined
+          ? { ...input, source }
+          : input;
       document ??= await request("/api/v1/support/openapi.json");
       for (const [path, methods] of Object.entries(document.paths)) {
         for (const [method, operation] of Object.entries(methods)) {
           if (operation.operationId !== operationId) continue;
-          const { id, ...rest } = input;
-          const payload = path.includes("{id}") ? rest : input;
+          const { id, ...rest } = commandInput;
+          const payload = path.includes("{id}") ? rest : commandInput;
           const route = path.replace("{id}", encodeURIComponent(id ?? ""));
           const query =
             method === "get"

@@ -184,6 +184,7 @@ export class SupportService extends BasePermissionService<
             authorUserId: ctx.actor.userId,
             authorKind,
             body: input.body,
+            source: input.source ?? "unknown",
             publishedBody: translating ? null : input.body,
             authoredLocale: sourceLocale,
             targetLocale: uiLocale,
@@ -383,6 +384,7 @@ export class SupportService extends BasePermissionService<
           throw this.error("FORBIDDEN", "Support recipient is unavailable").error;
         const requestHash = hash({
           body: input.body,
+          source: input.source,
           visibility: input.visibility,
           attachmentIds: input.attachmentIds,
           locale: input.locale ?? null,
@@ -456,6 +458,7 @@ export class SupportService extends BasePermissionService<
             authorUserId: ctx.actor.userId,
             authorKind,
             body: input.body,
+            source: input.source ?? "unknown",
             visibility: input.visibility,
             attachmentIds: input.attachmentIds,
             authoredLocale: sourceLocale,
@@ -2295,6 +2298,7 @@ export class SupportService extends BasePermissionService<
           sequence: current.lastSequence + 1,
           authorKind: "ai",
           authorUserId: null,
+          source: "ai",
           body: answer.text,
           publishedBody: answer.text,
           authoredLocale: locale,
