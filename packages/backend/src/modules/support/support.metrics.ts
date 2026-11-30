@@ -38,18 +38,32 @@ export function supportCaseMetrics(
     ? visible.find(
         (message) =>
           ["admin", "ai"].includes(message.authorKind) &&
+          message.sequence > firstUser.sequence &&
           message.publishedAt >= firstUser.publishedAt
       )
     : undefined;
   const firstHuman = firstUser
     ? visible.find(
-        (message) => message.authorKind === "admin" && message.publishedAt >= firstUser.publishedAt
+        (message) =>
+          message.authorKind === "admin" &&
+          message.sequence > firstUser.sequence &&
+          message.publishedAt >= firstUser.publishedAt
       )
     : undefined;
+  // Acceptance order determines which demand a reply can cover; publication
+  // determines when that coverage becomes visible and starts/stops the clocks.
   let outstandingSince: Date | null = null;
-  for (const message of visible) {
-    if (message.authorKind === "user") outstandingSince ??= message.publishedAt;
-    else if (["admin", "ai"].includes(message.authorKind)) outstandingSince = null;
+  let latestReplyTime = Number.NEGATIVE_INFINITY;
+  for (const message of [...visible].sort((a, b) => b.sequence - a.sequence)) {
+    if (["admin", "ai"].includes(message.authorKind)) {
+      latestReplyTime = Math.max(latestReplyTime, message.publishedAt.getTime());
+    } else if (
+      message.authorKind === "user" &&
+      message.publishedAt.getTime() > latestReplyTime &&
+      (!outstandingSince || message.publishedAt < outstandingSince)
+    ) {
+      outstandingSince = message.publishedAt;
+    }
   }
   const events = [...input.events].sort((a, b) => a.sequence - b.sequence);
   const cycles: {

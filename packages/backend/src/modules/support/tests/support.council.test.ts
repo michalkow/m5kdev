@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { createServiceActor } from "../../../base/base.actor";
+import type { ResourceGrant } from "../../../base/base.grants";
 import { prepareExperienceTables } from "../../../test/experience.fixtures";
 import { createTestPool } from "../../../test/postgresql";
 import { users } from "../../auth/auth.db";
@@ -751,3 +752,157 @@ it.each(["retry", "send-original", "publish-preview"] as const)(
     }
   }
 );
+
+it("keeps newer unanswered demand in both reports after an older translated reply publishes", async () => {
+  const { pool, support } = await fixture({
+    translation: {
+      id: "late-report",
+      languages: ["en", "pl"],
+      translate: async () => ({ text: "Odpowiedź" }),
+    },
+  });
+  try {
+    await settings(support, true);
+    const row = await create(support, "late-report");
+    const held = await support.sendMessage(
+      { id: row.id, clientId: "older-reply", body: "Answer to first question" },
+      staff
+    );
+    if (held.isErr()) throw held.error;
+    expect(held.value.publishedAt).toBeNull();
+    const newer = await support.sendMessage(
+      { id: row.id, clientId: "newer-demand", body: "A different question" },
+      ctx()
+    );
+    if (newer.isErr()) throw newer.error;
+    const consecutive = await support.sendMessage(
+      { id: row.id, clientId: "more-demand", body: "More details" },
+      ctx()
+    );
+    if (consecutive.isErr()) throw consecutive.error;
+    const before = await support.getCaseMetrics({ id: row.id }, staff);
+    if (before.isErr()) throw before.error;
+    const first = await support.getCase({ id: row.id }, ctx());
+    if (first.isErr()) throw first.error;
+    expect(before.value.outstandingSince).toEqual(first.value.messages[0].publishedAt);
+    const completed = await support.processWork();
+    if (completed.isErr()) throw completed.error;
+    const metrics = await support.getCaseMetrics({ id: row.id }, staff);
+    if (metrics.isErr()) throw metrics.error;
+    const overview = await support.overview({}, staff);
+    if (overview.isErr()) throw overview.error;
+    expect(metrics.value.outstandingSince).toEqual(newer.value.publishedAt);
+    expect(overview.value.oldestUnanswered).toEqual([
+      { id: row.id, subject: row.subject, since: newer.value.publishedAt },
+    ]);
+    const delivered = await support.getCase({ id: row.id }, ctx());
+    if (delivered.isErr()) throw delivered.error;
+    expect(delivered.value.case.waitingOn).toBe("support");
+    expect(
+      delivered.value.messages.find((message) => message.id === held.value.id)?.publishedAt
+    ).not.toBeNull();
+    const answered = await support.sendMessage(
+      { id: row.id, clientId: "current-reply", body: "Odpowiedź na nowe pytanie", locale: "pl" },
+      staff
+    );
+    if (answered.isErr()) throw answered.error;
+    const cleared = await support.getCaseMetrics({ id: row.id }, staff);
+    if (cleared.isErr()) throw cleared.error;
+    const clearedOverview = await support.overview({}, staff);
+    if (clearedOverview.isErr()) throw clearedOverview.error;
+    expect(cleared.value.outstandingSince).toBeNull();
+    expect(clearedOverview.value.oldestUnanswered).toEqual([]);
+  } finally {
+    await pool.end();
+  }
+});
+
+it("does not count a delayed admin opening as a response to a newer customer question", async () => {
+  const { pool, support } = await fixture({
+    translation: {
+      id: "opening-report",
+      languages: ["en", "pl"],
+      translate: async () => ({ text: "Witaj" }),
+    },
+  });
+  try {
+    await settings(support, true);
+    const opened = await support.createCase(
+      {
+        userId: "user",
+        clientId: "opening-report",
+        subject: "Welcome",
+        body: "Hello",
+        uiLocale: "en",
+      },
+      staff
+    );
+    if (opened.isErr()) throw opened.error;
+    const question = await support.sendMessage(
+      { id: opened.value.id, clientId: "question", body: "I need help" },
+      ctx()
+    );
+    if (question.isErr()) throw question.error;
+    const completed = await support.processWork();
+    if (completed.isErr()) throw completed.error;
+    const metrics = await support.getCaseMetrics({ id: opened.value.id }, staff);
+    if (metrics.isErr()) throw metrics.error;
+    expect(metrics.value.firstResponseMs).toBeNull();
+    expect(metrics.value.firstHumanResponseMs).toBeNull();
+    expect(metrics.value.outstandingSince).toEqual(question.value.publishedAt);
+    const reply = await support.sendMessage(
+      { id: opened.value.id, clientId: "answer", body: "Pomoc", locale: "pl" },
+      staff
+    );
+    if (reply.isErr()) throw reply.error;
+    const answered = await support.getCaseMetrics({ id: opened.value.id }, staff);
+    if (answered.isErr()) throw answered.error;
+    if (!reply.value.publishedAt || !question.value.publishedAt)
+      throw new Error("Expected visible public messages");
+    const responseTime = reply.value.publishedAt.getTime() - question.value.publishedAt.getTime();
+    expect(answered.value.firstResponseMs).toBe(responseTime);
+    expect(answered.value.firstHumanResponseMs).toBe(responseTime);
+    expect(answered.value.outstandingSince).toBeNull();
+  } finally {
+    await pool.end();
+  }
+});
+
+it("limits an admin's unread badge to Cases allowed by its configured read grant", async () => {
+  const { pool, support } = await fixture();
+  const otherStaff = ctx("staff2", "admin");
+  try {
+    const mine = await support.createCase(
+      { userId: "staff", clientId: "my-case", subject: "My account", body: "Question" },
+      staff
+    );
+    if (mine.isErr()) throw mine.error;
+    const other = await create(support, "other-customer");
+    for (const row of [mine.value, other]) {
+      const reply = await support.sendMessage(
+        { id: row.id, clientId: "reply", body: "Public answer" },
+        otherStaff
+      );
+      if (reply.isErr()) throw reply.error;
+      const note = await support.sendMessage(
+        { id: row.id, clientId: "note", body: "Private staff note", visibility: "internal" },
+        otherStaff
+      );
+      if (note.isErr()) throw note.error;
+    }
+    const global = await support.getUnreadCount({}, staff);
+    if (global.isErr()) throw global.error;
+    expect(global.value.count).toBe(5);
+    support.grants = defaultSupportGrants.map<ResourceGrant>((grant) =>
+      grant.role === "admin" && grant.action === "read" ? { ...grant, access: "own" } : grant
+    );
+    const list = await support.listCases({}, staff);
+    if (list.isErr()) throw list.error;
+    expect(list.value.items.map((row) => row.id)).toEqual([mine.value.id]);
+    const restricted = await support.getUnreadCount({}, staff);
+    if (restricted.isErr()) throw restricted.error;
+    expect(restricted.value.count).toBe(2);
+  } finally {
+    await pool.end();
+  }
+});

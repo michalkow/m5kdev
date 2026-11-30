@@ -123,3 +123,14 @@ Current Case write grants now fence queued outbound work at claim and completion
 Staff Purge now removes the actual free-text `auditReason` field. Cases where the staff member appears only in an event or historical assignment also receive a cursor-visible identity-erasure notice. A public admin-sync regression first reads a sensitive audit reason, then verifies its removal after staff deletion while the redaction tombstone and customer Case remain.
 
 All three defects were reproduced before their fixes. The focused Support/File/Auth lifecycle run passes 22 suites and 97 tests, including all 20 council regressions. Backend type checking/build pass. The prior full backend, UI, native, CLI and migration evidence remains applicable; these corrections introduce no schema or transport contract changes and need no further migration.
+
+
+## Third council correction
+
+Round three confirmed every earlier correction. Its single required reporting defect was reproduced through both public metrics APIs: after an older held reply publishes, newer customer demand disappeared from `overview.oldestUnanswered` and `getCaseMetrics.outstandingSince`. Both calculations now use Case message sequence to establish which questions a reply can cover, while retaining visible publication timestamps for clocks. The metrics helper scans acceptance order with a suffix publication-time maximum; it does not add a quadratic comparison across a long transcript.
+
+A service regression sends two newer consecutive customer messages before the older translation completes. The original demand clock remains until publication, then advances to the first newer question; a later eligible reply clears both reports. A second regression reproduces a delayed admin opening incorrectly counted as the first response to a question submitted afterwards. First-response and first-human-response eligibility now also require a later message sequence, and a genuinely later reply records its actual publication duration. Both regressions failed before their fixes.
+
+The correction changes metrics and its existing SQL projection, with no schema, migration or transport-contract change. Local Support verification passes 11 suites / 53 tests, including 23 council regressions. Backend types/build pass. Both Starter help locales explain delayed-translation reporting. Prior full-backend, UI, native, File/lifecycle, CLI and migration evidence remains applicable and is not represented as rerun here.
+
+The round-three optional badge-scope inconsistency is also corrected: configured read-all and read-own grants now produce the same Case audience for unread totals and lists, independently of staff Internal-note visibility. A regression verifies both scopes with public replies and Internal notes.

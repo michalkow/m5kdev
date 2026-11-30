@@ -1033,7 +1033,7 @@ export class SupportRepository extends BaseRepository<Orm, Schema, Record<string
             eq(supportMessages.authorKind, "user"),
             eq(supportMessages.visibility, "public"),
             isNotNull(supportMessages.publishedAt),
-            sql`not exists (select 1 from ${supportMessages} s where s.case_id=${supportCases.id} and s.visibility='public' and s.author_kind in ('admin','ai') and s.published_at >= ${supportMessages.publishedAt})`
+            sql`not exists (select 1 from ${supportMessages} s where s.case_id=${supportCases.id} and s.visibility='public' and s.author_kind in ('admin','ai') and s.sequence > ${supportMessages.sequence} and s.published_at >= ${supportMessages.publishedAt})`
           )
         )
         .groupBy(supportCases.id, supportCases.subject)
@@ -1273,7 +1273,7 @@ export class SupportRepository extends BaseRepository<Orm, Schema, Record<string
       .set({ userId: null })
       .where(eq(supportAttachments.userId, userId));
   }
-  unreadTotal(userId: string, admin: boolean) {
+  unreadTotal(userId: string, admin: boolean, allCases = admin) {
     return this.throwableQuery(async () => {
       const [row] = await this.orm
         .select({ total: count() })
@@ -1285,7 +1285,7 @@ export class SupportRepository extends BaseRepository<Orm, Schema, Record<string
         )
         .where(
           and(
-            admin ? undefined : eq(supportCases.userId, userId),
+            allCases ? undefined : eq(supportCases.userId, userId),
             isNull(supportCases.purgingAt),
             isNotNull(supportMessages.publishedAt),
             admin ? undefined : eq(supportMessages.visibility, "public"),

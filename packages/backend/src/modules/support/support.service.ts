@@ -2693,6 +2693,10 @@ export class SupportService extends BasePermissionService<
     .use("identity", ({ ctx }) => this.checkIdentity(ctx.actor))
     .access({ action: "read", entities: ({ ctx }) => ({ userId: ctx.actor.userId }) })
     .handle(({ ctx }) =>
-      this.repository.support.unreadTotal(ctx.actor.userId, ctx.actor.userRole === "admin")
+      this.repository.support.unreadTotal(
+        ctx.actor.userId,
+        ctx.actor.userRole === "admin",
+        this.checkPermission(ctx.actor, "read")
+      )
     );
 }
