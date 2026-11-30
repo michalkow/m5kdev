@@ -31,27 +31,29 @@ async function mount(enabled = false, savedBudget?: typeof budget) {
   document.body.append(host);
   const root = createRoot(host);
   const saveSettings = jest.fn(async (input: unknown) => supportSaveSettingsSchema.parse(input));
-  await act(async () => {
-    root.render(
-      <SupportSettings
-        state={fromPartial({
-          settings: {
-            version: 0,
-            locales: ["en"],
-            nativeLocales: ["en"],
-            fallbackLocale: "en",
-            workingLocale: "en",
-            translation: { enabled, budget: savedBudget },
-            ai: { enabled, budget: savedBudget },
-            csatEnabled: false,
-            calendar,
-            replyExpectation: "We reply within one working day.",
-          },
-          saveSettings,
-        })}
-      />
-    );
-  });
+  const render = async (version: number) =>
+    act(async () => {
+      root.render(
+        <SupportSettings
+          state={fromPartial({
+            settings: {
+              version,
+              locales: ["en"],
+              nativeLocales: ["en"],
+              fallbackLocale: "en",
+              workingLocale: "en",
+              translation: { enabled, budget: savedBudget },
+              ai: { enabled, budget: savedBudget },
+              csatEnabled: false,
+              calendar,
+              replyExpectation: "We reply within one working day.",
+            },
+            saveSettings,
+          })}
+        />
+      );
+    });
+  await render(0);
   const form = host.querySelector("form");
   if (!form) throw new Error("Settings form missing");
   const input = (name: string) => {
@@ -64,6 +66,7 @@ async function mount(enabled = false, savedBudget?: typeof budget) {
     host,
     input,
     saveSettings,
+    refresh: render,
     dispose: async () => {
       await act(async () => root.unmount());
       host.remove();
@@ -195,6 +198,30 @@ it("allows disabling automation even when its saved limits are invalid", async (
     expect(supportSaveSettingsSchema.safeParse(view.saveSettings.mock.calls[0][0]).success).toBe(
       true
     );
+  } finally {
+    await view.dispose();
+  }
+});
+
+it("keeps one settings section after saving successive revisions", async () => {
+  const view = await mount(true, budget);
+  try {
+    for (let version = 1; version <= 3; version++) {
+      const form = view.host.querySelector("form");
+      if (!form) throw new Error("Settings form missing");
+      await act(async () => form.requestSubmit());
+      expect(view.saveSettings).toHaveBeenCalledTimes(version);
+      expect(view.saveSettings.mock.calls[version - 1][0]).toMatchObject({
+        expectedVersion: version - 1,
+        ai: { enabled: true, budget },
+        calendar,
+      });
+      await view.refresh(version);
+      expect(view.host.querySelectorAll('input[name="ai.enabled"]')).toHaveLength(1);
+      expect(view.host.querySelectorAll('input[name="nativeLocales"]')).toHaveLength(1);
+      expect(view.host.querySelectorAll('input[name="calendarEnabled"]')).toHaveLength(1);
+      expect(view.host.querySelectorAll("form")).toHaveLength(3);
+    }
   } finally {
     await view.dispose();
   }
