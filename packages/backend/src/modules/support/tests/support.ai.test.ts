@@ -53,7 +53,8 @@ it("answers from applicable released docs and suppresses an answer after a human
     }
   );
   try {
-    const text = "To reset a password, open Settings and choose Reset password.";
+    const text =
+      "To reset a password, open Settings and choose Reset password. Select Okay to confirm.";
     const staged = await support.stageDocumentation(
       {
         manifest: {
@@ -88,7 +89,7 @@ it("answers from applicable released docs and suppresses an answer after a human
         ai: {
           enabled: true,
           budget: {
-            monthlyCalls: 4,
+            monthlyCalls: 5,
             dailyUserCalls: 4,
             maxInputCharacters: 20000,
             maxOutputCharacters: 20000,
@@ -134,6 +135,21 @@ it("answers from applicable released docs and suppresses an answer after a human
     const resolved = (await support.getCase({ id: created.value.id }, ctx("user")))._unsafeUnwrap();
     expect(resolved.case.status).toBe("resolved");
     expect(resolved.messages).toHaveLength(5);
+    const staff = ctx("staff", "admin");
+    const metrics = (await support.getCaseMetrics({ id: created.value.id }, staff))._unsafeUnwrap();
+    expect(metrics.outstandingSince).toBeNull();
+    const ownCase = (
+      await support.createCase({ clientId: "admin-widget", body: "Reset password" }, staff)
+    )._unsafeUnwrap();
+    expect(ownCase.handling).toBe("ai");
+    (await support.processWork())._unsafeUnwrap();
+    const ownReply = (
+      await support.sendMessage({ id: ownCase.id, clientId: "admin-consent", body: "OK" }, staff)
+    )._unsafeUnwrap();
+    expect(ownReply.authorKind).toBe("user");
+    expect((await support.getCase({ id: ownCase.id }, staff))._unsafeUnwrap().case.status).toBe(
+      "resolved"
+    );
     const invalid = await support.stageDocumentation(
       {
         manifest: {
@@ -173,6 +189,14 @@ it("answers from applicable released docs and suppresses an answer after a human
       ctx("user")
     );
     if (redactionQuestion.isErr()) throw redactionQuestion.error;
+    const reopenedMetrics = (
+      await support.getCaseMetrics({ id: created.value.id }, staff)
+    )._unsafeUnwrap();
+    expect(reopenedMetrics.outstandingSince).toEqual(redactionQuestion.value.publishedAt);
+    const overview = (await support.overview({}, staff))._unsafeUnwrap();
+    expect(overview.oldestUnanswered.find((row) => row.id === created.value.id)?.since).toEqual(
+      redactionQuestion.value.publishedAt
+    );
     const redactionWork = support.processWork();
     await redactionStarted;
     expect(suppliedHistory).toContain("How do I reset a password?");

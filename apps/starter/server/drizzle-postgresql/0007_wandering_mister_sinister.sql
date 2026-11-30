@@ -1,0 +1,1 @@
+CREATE INDEX "support_cases_inactive" ON "app"."support_cases" USING btree ("updated_at","id") WHERE "app"."support_cases"."status" = 'open' and "app"."support_cases"."purging_at" is null and "app"."support_cases"."snoozed_until" is null;

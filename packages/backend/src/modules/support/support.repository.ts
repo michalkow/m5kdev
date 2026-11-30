@@ -1,4 +1,4 @@
-import { defaultSupportInactivityDays } from "@m5kdev/commons/modules/support/support.schema";
+import { DEFAULT_SUPPORT_INACTIVITY_DAYS } from "@m5kdev/commons/modules/support/support.schema";
 import type { ExtractTablesWithRelations } from "drizzle-orm";
 import {
   and,
@@ -379,7 +379,13 @@ export class SupportRepository extends BaseRepository<Orm, Schema, Record<string
       .returning();
     return row;
   }
-  lockInactiveCases(cutoff: Date, tx: SupportTransaction) {
+  lockInactiveCases({
+    cutoff,
+    tx,
+  }: {
+    cutoff: Date;
+    tx: SupportTransaction;
+  }): Promise<SupportCaseRow[]> {
     return tx
       .select()
       .from(supportCases)
@@ -583,7 +589,7 @@ export class SupportRepository extends BaseRepository<Orm, Schema, Record<string
     const config = {
       ...input,
       inactivityDays:
-        input.inactivityDays ?? current?.config.inactivityDays ?? defaultSupportInactivityDays,
+        input.inactivityDays ?? current?.config.inactivityDays ?? DEFAULT_SUPPORT_INACTIVITY_DAYS,
     };
     const row = current
       ? (
@@ -960,7 +966,13 @@ export class SupportRepository extends BaseRepository<Orm, Schema, Record<string
         .for("share")
     )[0];
   }
-  async latestPublicMessage(caseId: string, tx: SupportTransaction) {
+  async latestPublicMessage({
+    caseId,
+    tx,
+  }: {
+    caseId: string;
+    tx: SupportTransaction;
+  }): Promise<SupportMessageRow | undefined> {
     return (
       await tx
         .select()
@@ -1089,6 +1101,12 @@ export class SupportRepository extends BaseRepository<Orm, Schema, Record<string
             eq(supportMessages.authorKind, "user"),
             eq(supportMessages.visibility, "public"),
             isNotNull(supportMessages.publishedAt),
+            sql`(${supportCases.cycle} = 1 or exists (
+              select 1 from ${supportEvents} event
+              where event.case_id = ${supportCases.id} and event.type = 'message.published'
+                and (event.data->>'messageSequence')::integer = ${supportMessages.sequence}
+                and (event.data->>'cycle')::integer = ${supportCases.cycle}
+            ))`,
             sql`not exists (select 1 from ${supportMessages} s where s.case_id=${supportCases.id} and s.visibility='public' and s.author_kind in ('admin','ai') and s.sequence > ${supportMessages.sequence} and s.published_at >= ${supportMessages.publishedAt})`
           )
         )

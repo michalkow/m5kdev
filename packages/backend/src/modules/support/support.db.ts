@@ -52,6 +52,11 @@ export const supportCases = appDatabaseSchema.table(
     index("support_cases_requester").on(table.userId, table.updatedAt),
     index("support_cases_cohort").on(table.createdAt),
     index("support_cases_snooze").on(table.status, table.snoozedUntil),
+    index("support_cases_inactive")
+      .on(table.updatedAt, table.id)
+      .where(
+        sql`${table.status} = 'open' and ${table.purgingAt} is null and ${table.snoozedUntil} is null`
+      ),
     index("support_cases_retention").on(table.status, table.resolvedAt),
     index("support_cases_purging").on(table.purgingAt).where(sql`${table.purgingAt} is not null`),
     index("support_cases_queue").on(table.status, table.waitingOn, table.assignedUserId),

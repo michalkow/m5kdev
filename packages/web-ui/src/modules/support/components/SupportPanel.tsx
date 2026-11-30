@@ -353,8 +353,8 @@ export function SupportPanelView({
         aria-label={t("support.title")}
         className="flex h-[min(37rem,72dvh)] min-h-0 flex-col overflow-hidden bg-surface"
       >
-        <header className="flex shrink-0 items-center gap-3 border-b border-accent/30 bg-accent/15 px-4 py-4 text-foreground">
-          <span className="grid size-10 shrink-0 place-items-center rounded-2xl rounded-es-sm bg-accent/20 text-foreground">
+        <header className="flex shrink-0 items-center gap-3 bg-foreground px-4 py-4 text-background dark:border-b dark:border-accent/30 dark:bg-accent/15 dark:text-foreground">
+          <span className="grid size-10 shrink-0 place-items-center rounded-2xl rounded-es-sm bg-background/15 dark:bg-accent/20">
             <MessagesSquare size={22} />
           </span>
           <div className="min-w-0 flex-1">
@@ -370,7 +370,7 @@ export function SupportPanelView({
               isIconOnly
               size="sm"
               variant="tertiary"
-              className="bg-transparent text-foreground hover:bg-accent/20"
+              className="bg-transparent text-inherit hover:bg-background/15 dark:hover:bg-accent/20"
               aria-label={t("support.close")}
               onPress={onClose}
             >

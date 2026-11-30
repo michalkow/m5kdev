@@ -37,7 +37,7 @@ it("measures visible publication, consecutive demand and unresolved cycles separ
   expect(metrics.firstResponseMs).toBe(2000);
   expect(metrics.firstHumanResponseMs).toBe(6000);
   expect(metrics.handoffWaitMs).toEqual([3000]);
-  expect(metrics.outstandingSince).toEqual(at(20000));
+  expect(metrics.outstandingSince).toBeNull();
   expect(metrics.activeUnresolvedMs).toBe(20000);
   expect(metrics.lifetimeResolutionElapsedMs).toBe(30000);
   expect(

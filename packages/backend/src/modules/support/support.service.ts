@@ -90,9 +90,9 @@ export class SupportService extends BasePermissionService<
     id: string,
     userId: string,
     actingUserId: string,
-    dispatch = true
+    options: { dispatchWork?: boolean } = {}
   ): Promise<void> {
-    if (dispatch && this.dispatchWork)
+    if (options.dispatchWork !== false && this.dispatchWork)
       void this.dispatchWork().catch(() =>
         this.logger.warn("Support work remains queued for the recovery sweep")
       );
@@ -147,7 +147,7 @@ export class SupportService extends BasePermissionService<
           return existing;
         }
         const now = new Date();
-        const authorKind = ctx.actor.userRole === "admin" ? "admin" : "user";
+        const authorKind = ctx.actor.userRole === "admin" && input.userId ? "admin" : "user";
         const recipient = await this.repository.support.lockUser(userId, tx);
         if (!recipient || recipient.closedAt || recipient.banned)
           throw this.error("BAD_REQUEST", "Support recipient is unavailable").error;
@@ -437,7 +437,11 @@ export class SupportService extends BasePermissionService<
           if (sealed.isErr()) throw sealed.error;
         }
         const now = new Date();
-        const authorKind = ctx.actor.userRole === "admin" ? "admin" : "user";
+        const authorKind =
+          ctx.actor.userRole === "admin" &&
+          (ctx.actor.userId !== current.userId || input.visibility === "internal")
+            ? "admin"
+            : "user";
         const sourceLocale =
           input.locale?.replaceAll("_", "-") ??
           (authorKind === "admin"
@@ -468,7 +472,7 @@ export class SupportService extends BasePermissionService<
           input.attachmentIds.length === 0 &&
           /^ok(?:ay)?[.!]?$/i.test(input.body.trim());
         const offer = confirming
-          ? await this.repository.support.latestPublicMessage(current.id, tx)
+          ? await this.repository.support.latestPublicMessage({ caseId: current.id, tx })
           : undefined;
         const message = await this.repository.support.append(
           {
@@ -536,7 +540,7 @@ export class SupportService extends BasePermissionService<
             const live = await this.readSettings(tx);
             if (live.isErr()) throw live.error;
             if (live.value.ai.enabled) {
-              await this.resolveAutomatically(updated, "user-confirmed", tx);
+              await this.resolveAutomatically({ current: updated, reason: "user-confirmed", tx });
               return message;
             }
           }
@@ -863,11 +867,15 @@ export class SupportService extends BasePermissionService<
       return result.map((row) => supportSchemas.output.case.parse(row));
     });
 
-  private resolveAutomatically(
-    current: SupportCaseRow,
-    reason: "inactivity" | "user-confirmed",
-    tx: SupportTransaction
-  ) {
+  private resolveAutomatically({
+    current,
+    reason,
+    tx,
+  }: {
+    current: SupportCaseRow;
+    reason: "inactivity" | "user-confirmed";
+    tx: SupportTransaction;
+  }): Promise<SupportCaseRow> {
     return this.repository.support.record(
       current,
       { status: "resolved", resolvedAt: new Date(), handlingEpoch: current.handlingEpoch + 1 },
@@ -890,12 +898,14 @@ export class SupportService extends BasePermissionService<
       const settings = await this.readSettings(tx);
       if (settings.isErr()) throw settings.error;
       const cutoff = new Date(Date.now() - settings.value.inactivityDays * 86400000);
-      const cases = await this.repository.support.lockInactiveCases(cutoff, tx);
-      for (const current of cases) await this.resolveAutomatically(current, "inactivity", tx);
+      const cases = await this.repository.support.lockInactiveCases({ cutoff, tx });
+      for (const current of cases)
+        await this.resolveAutomatically({ current, reason: "inactivity", tx });
       return cases;
     });
     if (result.isErr()) return err(result.error);
-    for (const current of result.value) await this.notify(current.id, current.userId, "", false);
+    for (const current of result.value)
+      await this.notify(current.id, current.userId, "", { dispatchWork: false });
     return ok(result.value.length);
   }
 

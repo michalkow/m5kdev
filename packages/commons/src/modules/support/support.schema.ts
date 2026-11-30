@@ -116,13 +116,13 @@ export const supportCalendarSchema = z.object({
   holidays: z.array(z.string().regex(/^\d{4}-\d{2}-\d{2}$/)).max(366),
 });
 export const supportInactivityDaysSchema = z.number().int().min(1).max(365);
-export const defaultSupportInactivityDays = 7;
+export const DEFAULT_SUPPORT_INACTIVITY_DAYS = 7;
 export const supportSettingsSchema = z.object({
   nativeLocales: z.array(z.string().min(2).max(35)).min(1).max(50),
   fallbackLocale: z.string().min(2).max(35),
   translation: feature,
   ai: feature,
-  inactivityDays: supportInactivityDaysSchema.default(defaultSupportInactivityDays),
+  inactivityDays: supportInactivityDaysSchema.default(DEFAULT_SUPPORT_INACTIVITY_DAYS),
   csatEnabled: z.boolean().default(false),
   calendar: supportCalendarSchema.nullable().default(null),
   replyExpectation: z.string().max(500).default(""),
