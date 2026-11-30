@@ -112,3 +112,14 @@ Staff Purge preserves another requester’s published replies and Files while re
 The queue regression creates 21 Cases, held staff replies and newer language-detection prerequisites, exceeding the 20-row worker page. Durable deferral lets detection and all replies complete. Documentation-policy tests cover a positive control, revocation with a failed manifest refresh, and revocation during an in-flight answer; unauthorized sources never become a new published answer. Redacted answer context hands off to a person. Admin opening messages use the recipient’s stored locale and the same held-publication pipeline as later replies.
 
 The desk defaults to Active work, with an All requests view for snoozed Cases. Closed widgets pause transcript/list polling while retaining drafts; unread hints use SSE/focus and poll while open. Late translated replies preserve responsibility for newer customer demand. Independent maintenance steps still run when an earlier step returns an error. Starter help is updated in both configured locales.
+
+
+## Second council corrections
+
+Round two confirmed all earlier fixes and identified three remaining defects. A deterministic retention race now pauses candidate selection, reopens a Case through the public message service, and verifies that cleanup preserves that active Case and its new message while deleting a second still-expired Case. Retention eligibility is rechecked under the same Case lock that commits deletion intent; unconditional requester Purge and recovery of already-marked deletion remain separate from that eligibility check.
+
+Current Case write grants now fence queued outbound work at claim and completion, including same-language publication without a provider. Held-message control also rechecks its author’s current write permission in addition to the caller’s publish permission. AI claims and completions check the requester’s current Support write permission and hand off a live Case when it is revoked. Tests cover revocation before provider use, during a gated provider call, the same-language path, and retry/send-original/preview controls, with successful controls before revocation.
+
+Staff Purge now removes the actual free-text `auditReason` field. Cases where the staff member appears only in an event or historical assignment also receive a cursor-visible identity-erasure notice. A public admin-sync regression first reads a sensitive audit reason, then verifies its removal after staff deletion while the redaction tombstone and customer Case remain.
+
+All three defects were reproduced before their fixes. The focused Support/File/Auth lifecycle run passes 22 suites and 97 tests, including all 20 council regressions. Backend type checking/build pass. The prior full backend, UI, native, CLI and migration evidence remains applicable; these corrections introduce no schema or transport contract changes and need no further migration.

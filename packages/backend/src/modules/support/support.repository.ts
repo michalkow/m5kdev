@@ -1114,6 +1114,20 @@ export class SupportRepository extends BaseRepository<Orm, Schema, Record<string
                     eq(supportMessages.authorUserId, userId)
                   )
                 )
+            ),
+            exists(
+              this.orm
+                .select({ id: supportEvents.id })
+                .from(supportEvents)
+                .where(
+                  and(
+                    eq(supportEvents.caseId, supportCases.id),
+                    or(
+                      eq(supportEvents.actorUserId, userId),
+                      sql`${supportEvents.data}->>'assignedUserId' = ${userId}`
+                    )
+                  )
+                )
             )
           )
         )
@@ -1194,7 +1208,7 @@ export class SupportRepository extends BaseRepository<Orm, Schema, Record<string
       .update(supportEvents)
       .set({
         actorUserId: null,
-        data: sql`${supportEvents.data} - 'reason' - 'assignedUserId'`,
+        data: sql`${supportEvents.data} - 'reason' - 'auditReason' - 'assignedUserId'`,
       })
       .where(eq(supportEvents.actorUserId, userId));
     await tx

@@ -9,7 +9,7 @@ import {
 } from "@m5kdev/commons/modules/support/support.schema";
 import { err, ok } from "neverthrow";
 import { z } from "zod";
-import type { AuthenticatedActor } from "../../base/base.actor";
+import { type AuthenticatedActor, createServiceActor } from "../../base/base.actor";
 import type { ServerResultAsync } from "../../base/base.dto";
 import type { ResourceGrant } from "../../base/base.grants";
 import { BasePermissionService } from "../../base/base.service";
@@ -1329,6 +1329,11 @@ export class SupportService extends BasePermissionService<
         if (
           !author ||
           author.role !== "admin" ||
+          !this.checkPermission(
+            createServiceActor({ userId: author.id, userRole: author.role }),
+            "write",
+            current
+          ) ||
           author.closedAt ||
           author.banned ||
           !recipient ||
@@ -1424,6 +1429,11 @@ export class SupportService extends BasePermissionService<
             (work.epoch !== current.handlingEpoch ||
               message.publishedAt ||
               author?.role !== "admin" ||
+              !this.checkPermission(
+                createServiceActor({ userId: author.id, userRole: author.role }),
+                "write",
+                current
+              ) ||
               author.closedAt ||
               author.banned))
         ) {
@@ -1583,7 +1593,14 @@ export class SupportService extends BasePermissionService<
           recipient.lifecycleVersion === work.ownerEpoch &&
           (!author || author.lifecycleVersion === work.authorEpoch) &&
           (work.purpose !== "outbound" ||
-            (author?.role === "admin" && !author.closedAt && !author.banned));
+            (author?.role === "admin" &&
+              !author.closedAt &&
+              !author.banned &&
+              this.checkPermission(
+                createServiceActor({ userId: author.id, userRole: author.role }),
+                "write",
+                current
+              )));
         if (!allowed) {
           await this.repository.support.updateWork(
             work.id,
@@ -2006,9 +2023,19 @@ export class SupportService extends BasePermissionService<
         )
       );
       const recipient = await this.repository.support.lockUser(work.userId, tx);
+      const requesterAuthorized = Boolean(
+        current &&
+          recipient &&
+          this.checkPermission(
+            createServiceActor({ userId: recipient.id, userRole: recipient.role ?? "user" }),
+            "write",
+            current
+          )
+      );
       if (
         !current ||
         !contextCurrent ||
+        !requesterAuthorized ||
         current.handling !== "ai" ||
         current.handlingEpoch !== work.epoch ||
         !latest ||
@@ -2033,9 +2060,13 @@ export class SupportService extends BasePermissionService<
           !recipient.closedAt &&
           !recipient.banned &&
           recipient.lifecycleVersion === work.ownerEpoch &&
-          (!contextCurrent || !latest || Boolean(source?.redactedAt))
+          (!requesterAuthorized || !contextCurrent || !latest || Boolean(source?.redactedAt))
         ) {
-          await this.handoff(current, "source-context-changed", tx);
+          await this.handoff(
+            current,
+            requesterAuthorized ? "source-context-changed" : "support-permission-changed",
+            tx
+          );
           return { state: "changed" as const };
         }
         return { state: "idle" as const };
@@ -2167,6 +2198,15 @@ export class SupportService extends BasePermissionService<
         )
       );
       const recipient = await this.repository.support.lockUser(work.userId, tx);
+      const requesterAuthorized = Boolean(
+        current &&
+          recipient &&
+          this.checkPermission(
+            createServiceActor({ userId: recipient.id, userRole: recipient.role ?? "user" }),
+            "write",
+            current
+          )
+      );
       const freshSettings = await this.repository.support.settings(tx);
       if (freshSettings.isErr()) throw freshSettings.error;
       const active = await this.repository.support.corpusActive(
@@ -2177,6 +2217,7 @@ export class SupportService extends BasePermissionService<
       if (
         !current ||
         !contextCurrent ||
+        !requesterAuthorized ||
         current.handling !== "ai" ||
         current.status !== "open" ||
         current.handlingEpoch !== work.epoch ||
@@ -2202,13 +2243,18 @@ export class SupportService extends BasePermissionService<
           !recipient.closedAt &&
           !recipient.banned &&
           recipient.lifecycleVersion === work.ownerEpoch &&
-          (!contextCurrent ||
+          (!requesterAuthorized ||
+            !contextCurrent ||
             !latest ||
             !active ||
             !this.documentationAuthorized(active.manifest) ||
             !freshSettings.value?.config.ai.enabled)
         ) {
-          await this.handoff(current, "source-context-changed", tx);
+          await this.handoff(
+            current,
+            requesterAuthorized ? "source-context-changed" : "support-permission-changed",
+            tx
+          );
         }
         return;
       }
@@ -2479,21 +2525,33 @@ export class SupportService extends BasePermissionService<
       }
     });
   }
-  private async purgeCase(id: string): ServerResultAsync<void> {
+  private async purgeCase(id: string, retentionBefore?: Date): ServerResultAsync<boolean> {
     const marked = await this.repository.support.transaction(async (tx) => {
       const current = await this.repository.support.lockCase(id, tx, true);
-      if (current)
-        await this.repository.support.patchCase(
-          id,
-          {
-            purgingAt: current.purgingAt ?? new Date(),
-            handling: "human",
-            handlingEpoch: current.handlingEpoch + 1,
-          },
-          tx
-        );
+      if (!current) return false;
+      // Retention candidates can reopen while waiting for this lock. Once deletion
+      // intent is committed, normal writes are blocked and cleanup may resume.
+      if (
+        !current.purgingAt &&
+        retentionBefore &&
+        (current.status !== "resolved" ||
+          !current.resolvedAt ||
+          current.resolvedAt >= retentionBefore)
+      )
+        return false;
+      await this.repository.support.patchCase(
+        id,
+        {
+          purgingAt: current.purgingAt ?? new Date(),
+          handling: "human",
+          handlingEpoch: current.handlingEpoch + 1,
+        },
+        tx
+      );
+      return true;
     });
     if (marked.isErr()) return err(marked.error);
+    if (!marked.value) return ok(false);
     const files = await this.repository.support.caseFiles(id);
     if (files.isErr()) return err(files.error);
     let pending = false;
@@ -2514,7 +2572,9 @@ export class SupportService extends BasePermissionService<
         "CONFLICT",
         "File cleanup is pending until recent upload authorizations expire; retry Purge in five minutes"
       );
-    return this.repository.support.transaction((tx) => this.repository.support.deleteCase(id, tx));
+    return (
+      await this.repository.support.transaction((tx) => this.repository.support.deleteCase(id, tx))
+    ).map(() => true);
   }
   async purgeUserData(userId: string): ServerResultAsync<void> {
     const invalidated = await this.invalidateUserWork(userId, "closed");
@@ -2606,22 +2666,23 @@ export class SupportService extends BasePermissionService<
     if (allowances.isErr()) return err(allowances.error);
     const pending = await this.repository.support.purgingCases();
     if (pending.isErr()) return err(pending.error);
-    const expired = this.config.retentionDays
-      ? await this.repository.support.expiredCases(
-          new Date(Date.now() - this.config.retentionDays * 86400000)
-        )
+    const retentionBefore = this.config.retentionDays
+      ? new Date(Date.now() - this.config.retentionDays * 86400000)
+      : undefined;
+    const expired = retentionBefore
+      ? await this.repository.support.expiredCases(retentionBefore)
       : ok([]);
     if (expired.isErr()) return err(expired.error);
     let count = 0;
     for (const row of [
       ...new Map([...pending.value, ...expired.value].map((row) => [row.id, row])).values(),
     ]) {
-      const result = await this.purgeCase(row.id);
+      const result = await this.purgeCase(row.id, retentionBefore);
       if (result.isErr()) {
         if (result.error.code === "CONFLICT") continue;
         return err(result.error);
       }
-      count++;
+      if (result.value) count++;
     }
     return ok(count);
   }

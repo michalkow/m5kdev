@@ -7,6 +7,7 @@ import { createTestPool } from "../../../test/postgresql";
 import { users } from "../../auth/auth.db";
 import { taggings, tags } from "../../tag/tag.db";
 import * as tables from "../support.db";
+import { defaultSupportGrants } from "../support.grants";
 import { SupportRepository } from "../support.repository";
 import { SupportService } from "../support.service";
 import type { SupportConfig } from "../support.types";
@@ -44,7 +45,7 @@ async function fixture(config: SupportConfig = {}) {
   const repository = new SupportRepository({ orm, schema });
   const makeService = (next = config) =>
     new SupportService({ support: repository }, {}, undefined, { locales: ["en", "pl"], ...next });
-  return { pool, orm, support: makeService(), makeService };
+  return { pool, orm, repository, support: makeService(), makeService };
 }
 async function settings(support: SupportService, translation = false, ai = false, caps = budget) {
   const saved = await support.saveSettings(
@@ -463,3 +464,290 @@ it("suppresses in-flight output and hands off after the active documentation ori
     await pool.end();
   }
 });
+
+it("retains a Case reopened after retention selection while deleting still-expired history", async () => {
+  const { pool, orm, repository, support } = await fixture({ retentionDays: 1 });
+  let selected = () => {};
+  let release = () => {};
+  const scanned = new Promise<void>((resolve) => {
+    selected = resolve;
+  });
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const expiredCases = repository.expiredCases.bind(repository);
+  try {
+    const reopened = await create(support, "reopen-race");
+    const expired = await create(support, "still-expired");
+    for (const row of [reopened, expired]) {
+      const resolved = await support.updateCase(
+        { id: row.id, expectedVersion: row.version, status: "resolved" },
+        staff
+      );
+      if (resolved.isErr()) throw resolved.error;
+      await orm
+        .update(tables.supportCases)
+        .set({ resolvedAt: new Date(Date.now() - 2 * 86400000) })
+        .where(eq(tables.supportCases.id, row.id));
+    }
+    const selectionGate = jest
+      .spyOn(repository, "expiredCases")
+      .mockImplementation(async (before) => {
+        const result = await expiredCases(before);
+        selected();
+        await gate;
+        return result;
+      });
+    const cleanup = support.cleanupRetention();
+    await scanned;
+    const followup = await support.sendMessage(
+      { id: reopened.id, clientId: "reopened", body: "Still need help" },
+      ctx()
+    );
+    if (followup.isErr()) throw followup.error;
+    release();
+    const completed = await cleanup;
+    selectionGate.mockRestore();
+    if (completed.isErr()) throw completed.error;
+    expect(completed.value).toBe(1);
+    const retained = await support.getCase({ id: reopened.id }, ctx());
+    if (retained.isErr()) throw retained.error;
+    expect(retained.value.case.status).toBe("open");
+    expect(retained.value.case.cycle).toBe(2);
+    expect(retained.value.messages.map((message) => message.body)).toEqual([
+      "Reset password",
+      "Still need help",
+    ]);
+    const missing = await support.getCase({ id: expired.id }, staff);
+    expect(missing.isErr() && missing.error.code).toBe("NOT_FOUND");
+  } finally {
+    release();
+    jest.restoreAllMocks();
+    await pool.end();
+  }
+});
+
+it.each(["queued", "in-flight", "same-locale"])(
+  "blocks outbound publication after configured grants are revoked (%s)",
+  async (phase) => {
+    let calls = 0;
+    let block = false;
+    let entered = () => {};
+    let release = () => {};
+    const started = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const config: SupportConfig = {
+      translation: {
+        id: "grant-fence",
+        languages: ["en", "pl"],
+        translate: async () => {
+          calls++;
+          if (block) {
+            entered();
+            await gate;
+          }
+          return { text: "Odpowiedź" };
+        },
+      },
+    };
+    const { pool, repository, support } = await fixture(config);
+    try {
+      await settings(support, true);
+      const row = await create(support, `grants-${phase}`);
+      const positive = await support.sendMessage(
+        { id: row.id, clientId: "allowed", body: "Allowed reply" },
+        staff
+      );
+      if (positive.isErr()) throw positive.error;
+      await support.processWork();
+      const before = await support.getCase({ id: row.id }, ctx());
+      if (before.isErr()) throw before.error;
+      expect(before.value.messages.map((message) => message.id)).toContain(positive.value.id);
+      expect(calls).toBe(1);
+      const held = await support.sendMessage(
+        { id: row.id, clientId: "revoked", body: "Revoked reply" },
+        staff
+      );
+      if (held.isErr()) throw held.error;
+      expect(held.value.publishedAt).toBeNull();
+      if (phase === "in-flight") {
+        block = true;
+        const running = support.processWork();
+        await started;
+        support.grants = [];
+        release();
+        const completed = await running;
+        if (completed.isErr()) throw completed.error;
+      } else {
+        if (phase === "same-locale") {
+          const language = await support.setLanguage({ id: row.id, locale: "en" }, ctx());
+          if (language.isErr()) throw language.error;
+        }
+        const worker = new SupportService({ support: repository }, {}, [], config);
+        const direct = await worker.sendMessage(
+          { id: row.id, clientId: "direct-denied", body: "Denied" },
+          staff
+        );
+        expect(direct.isErr() && direct.error.code).toBe("FORBIDDEN");
+        const completed = await worker.processWork();
+        if (completed.isErr()) throw completed.error;
+      }
+      const customer = new SupportService({ support: repository }, {}, undefined, config);
+      const after = await customer.getCase({ id: row.id }, ctx());
+      if (after.isErr()) throw after.error;
+      expect(after.value.messages.map((message) => message.id)).not.toContain(held.value.id);
+      expect(calls).toBe(phase === "in-flight" ? 2 : 1);
+    } finally {
+      release();
+      await pool.end();
+    }
+  }
+);
+
+it("erases staff redaction reasons while preserving the retained Case's tombstone", async () => {
+  const { pool, orm, support } = await fixture();
+  const otherStaff = ctx("staff2", "admin");
+  const secret = "passport 123, agent Smith";
+  try {
+    const row = await create(support, "redaction-actor-only");
+    const before = await support.getCase({ id: row.id }, ctx());
+    if (before.isErr()) throw before.error;
+    const redacted = await support.redactMessage(
+      { id: row.id, messageId: before.value.messages[0].id, reason: secret },
+      staff
+    );
+    if (redacted.isErr()) throw redacted.error;
+    const audited = await support.sync({ id: row.id }, otherStaff);
+    if (audited.isErr()) throw audited.error;
+    expect(JSON.stringify(audited.value.changes)).toContain(secret);
+    const purged = await support.purgeUserData("staff");
+    if (purged.isErr()) throw purged.error;
+    await orm.delete(users).where(eq(users.id, "staff"));
+    const retained = await support.sync({ id: row.id }, otherStaff);
+    if (retained.isErr()) throw retained.error;
+    expect(JSON.stringify(retained.value.changes)).not.toContain(secret);
+    expect(retained.value.changes.some((change) => change.type === "message.redacted")).toBe(true);
+    const notice = await support.sync({ id: row.id, cursor: audited.value.cursor }, otherStaff);
+    if (notice.isErr()) throw notice.error;
+    expect(notice.value.changes.some((change) => change.type === "case.identity-erased")).toBe(
+      true
+    );
+    const customer = await support.getCase({ id: row.id }, ctx());
+    if (customer.isErr()) throw customer.error;
+    expect(customer.value.messages[0].body).toBe("");
+    expect(customer.value.messages[0].redactedAt).not.toBeNull();
+  } finally {
+    await pool.end();
+  }
+});
+
+it.each(["queued", "in-flight"])(
+  "hands off pending AI answers when requester Support grants are revoked (%s)",
+  async (phase) => {
+    let calls = 0;
+    let block = false;
+    let entered = () => {};
+    let release = () => {};
+    const started = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const config: SupportConfig = {
+      documentation: { applicationVersion: "v1", allowedOrigins: ["https://old.help.local"] },
+      assistant: {
+        id: "ai-grant-fence",
+        answer: async () => {
+          calls++;
+          if (block) {
+            entered();
+            await gate;
+          }
+          return {
+            supported: true,
+            text: "Answer",
+            citations: ["https://old.help.local/password"],
+          };
+        },
+      },
+    };
+    const { pool, repository, support } = await fixture(config);
+    try {
+      await settings(support, false, true);
+      await stage(support);
+      const positive = await create(support, "ai-grants-positive");
+      await support.processWork();
+      const answered = await support.getCase({ id: positive.id }, ctx());
+      if (answered.isErr()) throw answered.error;
+      expect(answered.value.messages[1].authorKind).toBe("ai");
+      expect(calls).toBe(1);
+      const row = await create(support, `ai-grants-${phase}`);
+      if (phase === "in-flight") {
+        block = true;
+        const running = support.processWork();
+        await started;
+        support.grants = [];
+        release();
+        const completed = await running;
+        if (completed.isErr()) throw completed.error;
+      } else {
+        const worker = new SupportService({ support: repository }, {}, [], config);
+        const completed = await worker.processWork();
+        if (completed.isErr()) throw completed.error;
+      }
+      const reader = new SupportService({ support: repository }, {}, undefined, config);
+      const after = await reader.getCase({ id: row.id }, ctx());
+      if (after.isErr()) throw after.error;
+      expect(after.value.messages).toHaveLength(1);
+      expect(after.value.case.handling).toBe("human");
+      expect(calls).toBe(phase === "in-flight" ? 2 : 1);
+    } finally {
+      release();
+      await pool.end();
+    }
+  }
+);
+
+it.each(["retry", "send-original", "publish-preview"] as const)(
+  "rejects held-message control when the author's write grant was revoked (%s)",
+  async (action) => {
+    const { pool, repository, support } = await fixture({
+      translation: {
+        id: "manual-grants",
+        languages: ["en", "pl"],
+        translate: async () => ({ text: "Odpowiedź" }),
+      },
+    });
+    try {
+      await settings(support, true);
+      const row = await create(support, "manual-grants");
+      const held = await support.sendMessage(
+        { id: row.id, clientId: "preview", body: "Answer", preview: true },
+        staff
+      );
+      if (held.isErr()) throw held.error;
+      await support.processWork();
+      const ready = await support.getCase({ id: row.id }, staff);
+      if (ready.isErr()) throw ready.error;
+      expect(ready.value.messages[1].translationState).toBe("ready");
+      expect(ready.value.messages[1].publishedAt).toBeNull();
+      support.grants = defaultSupportGrants.filter((grant) => grant.action !== "write");
+      const denied = await support.controlMessage(
+        { id: row.id, messageId: held.value.id, action },
+        staff
+      );
+      expect(denied.isErr() && denied.error.code).toBe("FORBIDDEN");
+      const reader = new SupportService({ support: repository }, {});
+      const after = await reader.getCase({ id: row.id }, ctx());
+      if (after.isErr()) throw after.error;
+      expect(after.value.messages).toHaveLength(1);
+    } finally {
+      await pool.end();
+    }
+  }
+);
