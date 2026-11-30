@@ -1,5 +1,11 @@
 # @m5kdev/module-social
 
+## 0.46.2
+
+### Patch Changes
+
+- @m5kdev/backend@0.46.2
+
 ## 0.46.1
 
 ### Patch Changes

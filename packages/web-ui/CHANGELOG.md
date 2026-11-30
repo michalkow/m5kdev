@@ -1,5 +1,14 @@
 # @m5kdev/web-ui
 
+## 0.46.2
+
+### Patch Changes
+
+- c10600f: Preserve saved Support settings and calendar field values, and validate enabled AI and translation usage limits before saving.
+- 73f45e5: Use the application sidebar for admin navigation, with icons for module links and a Back to app link above the profile. Give the Support desk inbox, reports and settings the full admin content pane.
+  - @m5kdev/commons@0.46.2
+  - @m5kdev/frontend@0.46.2
+
 ## 0.46.1
 
 ### Patch Changes

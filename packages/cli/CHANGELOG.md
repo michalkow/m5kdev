@@ -1,5 +1,11 @@
 # create-m5kdev
 
+## 0.46.2
+
+### Patch Changes
+
+- 73f45e5: Use the application sidebar for admin navigation, with icons for module links and a Back to app link above the profile. Give the Support desk inbox, reports and settings the full admin content pane.
+
 ## 0.46.1
 
 ### Patch Changes
