@@ -1,10 +1,17 @@
 import { Button, Form, Input, Label, TextField } from "@heroui/react";
 import type { useSupport } from "@m5kdev/frontend/modules/support/hooks/useSupport";
 import { useTranslation } from "react-i18next";
-export function SupportOverview({ state }: { state: ReturnType<typeof useSupport> }) {
+export function SupportOverview({
+  state,
+  onOpen,
+}: {
+  state: ReturnType<typeof useSupport>;
+  onOpen?: (id: string) => void;
+}) {
   const { t, i18n } = useTranslation("web-ui");
   const overview = state.overview;
-  if (!overview) return null;
+  if (!overview)
+    return <p role="status">{t(state.error ? "support.failed" : "support.loading")}</p>;
   const duration = (ms: number | null) =>
     ms === null
       ? t("support.overview.noSample")
@@ -12,7 +19,7 @@ export function SupportOverview({ state }: { state: ReturnType<typeof useSupport
   return (
     <section
       aria-label={t("support.overview.title")}
-      className="grid gap-3 rounded-lg border border-border p-3"
+      className="grid gap-4 rounded-2xl border border-border bg-surface p-4 sm:p-6"
     >
       <h3 className="font-semibold">{t("support.overview.title")}</h3>
       <Form
@@ -32,18 +39,22 @@ export function SupportOverview({ state }: { state: ReturnType<typeof useSupport
           {t("support.filter.apply")}
         </Button>
       </Form>
-      <div className="grid grid-cols-2 gap-2 md:grid-cols-4">
-        {(["open", "unassigned"] as const).map((key) => (
-          <p key={key}>
-            {t(`support.overview.${key}`)}: {overview[key]}
-          </p>
+      <dl className="grid grid-cols-2 gap-2 sm:grid-cols-5">
+        {(["open", "unassigned", "support", "user", "external"] as const).map((key) => (
+          <div key={key} className="rounded-xl bg-default/65 p-3">
+            <dt className="text-xs text-muted">
+              {t(
+                key === "open" || key === "unassigned"
+                  ? `support.overview.${key}`
+                  : `support.wait.${key}`
+              )}
+            </dt>
+            <dd className="mt-1 text-2xl font-semibold tabular-nums">
+              {key === "open" || key === "unassigned" ? overview[key] : overview.waiting[key]}
+            </dd>
+          </div>
         ))}
-        {(["support", "user", "external"] as const).map((key) => (
-          <p key={key}>
-            {t(`support.wait.${key}`)}: {overview.waiting[key]}
-          </p>
-        ))}
-      </div>
+      </dl>
       <p className="text-xs text-muted">
         {t("support.overview.cohort", {
           date: new Intl.DateTimeFormat(i18n.language).format(overview.from),
@@ -82,9 +93,9 @@ export function SupportOverview({ state }: { state: ReturnType<typeof useSupport
             size="sm"
             variant="tertiary"
             className="justify-start"
-            onPress={() => state.selectCase(item.id)}
+            onPress={() => (onOpen ?? state.selectCase)(item.id)}
           >
-            {item.subject} ·{" "}
+            {item.subject || t("support.chat.thread")} ·{" "}
             {new Intl.DateTimeFormat(i18n.language, {
               dateStyle: "short",
               timeStyle: "short",

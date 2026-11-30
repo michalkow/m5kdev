@@ -7,20 +7,18 @@ Platform administrators open **Admin** from the signed-in user menu, then select
 
 ## Find and answer a request
 
-Select a request to open its messages. Expand **Support overview** to see open, unassigned and waiting counts, the oldest unanswered requests, and response statistics. Open **Case tools and filters** for search and work controls. Search checks subjects and public messages; it does not expose Internal notes in customer search. Enter the filter values shown by each field and choose **Apply filters**. A blank field removes its filter.
+The **Inbox** opens on unresolved, active conversations across the platform. Select a row to see the conversation beside the list. On a narrow screen the conversation fills the inbox. Use **Back to conversations** to return to the list.
 
-Write a public reply in **Message**, optionally add Files, and select **Send message**. Sent messages cannot be edited; send a correction as another message. Select **Internal note (staff only)** for information that must stay within the support team. Notes and their attachments stay private and do not change whether the User or support owes a reply.
-
-**New request** lets an admin initiate contact with an existing User. Supply that User's ID, a subject and the first message. Admin-initiated requests start with human handling.
+- Select **Open**, **Resolved**, or **All**. **All** includes snoozed conversations. Search by customer name, subject, or public message. Under **Filters**, choose a priority, who owes the next reply, or an assignee. Choices take effect immediately.
+- In **Reply**, write a message and select **Send** or press **Enter**. Use **Shift + Enter** for a new line. Attach files with the paperclip, drag and drop, or paste. Use **Private note** for staff-only messages and attachments. Each mode keeps its own text.
+- For proactive contact, choose **New conversation**, find the recipient by name or email, and send the first message. The conversation starts with human handling.
+- Select **Resolve** in the header when the work is finished. **Reopen** or a new customer reply returns the conversation to Open.
 
 ## Manage work
 
-- **Take Case** assigns the request to you and takes human control. Use the administrator ID field to assign another current platform admin; leave it blank to unassign.
-- Choose **Low**, **Normal**, **High** or **Urgent**. Choose whether the request is **Waiting on support**, **Waiting on User** or **Waiting externally**.
-- The unread badge counts messages in requests you can access. The desk opens in **Active work**. Choose **All requests (including snoozed)** to find or clear a snoozed request.
-- **Snooze until** hides work until a chosen local date/time; an empty value clears snooze. A User reply wakes snooze immediately. Expiry never reopens a request resolved meanwhile.
-- Shared Tag buttons add or remove Tags. **Clear Tags** clears the selection. Add shared Tags and saved text replies through the shared-name fields. Selecting a saved reply inserts it into the composer for review.
-- **Resolve** finishes the current cycle. A User reply always reopens the same request into a new cycle. There is no inactivity auto-close.
+Open **Conversation details** beside **Resolve**. Use **Take Case** to assign the thread to yourself, or **Change assignment** to choose another administrator or unassign it. Select a priority and who owes the next reply. Toggle shared tags to add or remove them. Choose a local date and time to snooze the thread, or save an empty date to clear a snooze. A customer reply wakes it immediately.
+
+Open **Settings** to create shared tags and saved replies. Select a saved reply in the composer to insert it into your draft before sending. Open **Reports** to see queue counts, response statistics, feedback, and the oldest unanswered conversations.
 
 If another admin changed the request, refresh before saving again. A stale edit returns a conflict rather than overwriting their work.
 
@@ -28,11 +26,11 @@ Each message shows a **Source** label in the desk, such as `web` or `react-nativ
 
 ## Translation, AI and hours
 
-Open **Support settings** to choose natively supported locales, the fallback admin locale, feedback and the reply expectation. If settings or documentation cannot load, an error appears. Choose **Retry** to reload the failed information. Admin locale choices must be application locales. **My working locale** controls additional viewing translations. Use **Translate to my working language** on a message when needed.
+Open **Settings** to choose natively supported locales, the fallback admin locale, feedback and the reply expectation. If settings or documentation cannot load, an error appears. Choose **Retry** to reload the failed information. Admin locale choices must be application locales. **My working locale** controls additional viewing translations. Open **Message options** and choose **Translate to my working language** when needed.
 
 AI and translation have separate enable switches. Their providers must first be configured by the app operator. Enter explicit monthly/per-User call limits, maximum text sizes, concurrency, attempts and timeout before enabling them. Exceeding an allowance preserves human messaging.
 
-Successful outbound translation publishes automatically. **Preview translation before publishing** holds the rendered reply for review. A held or failed reply offers **Retry**, **Send original** and **Publish preview**. If the support language changes while a reply is held, it automatically prepares the reply in the new language. Any earlier preview is cleared; review the new preview before choosing **Publish preview**. When the new language matches the authored message, the original text is used and preview approval is still required if selected. A failed translation never silently sends untranslated text. Unfinished replies are not delivered after their author loses permission to reply; another authorised agent can send a new reply. **Show original** reveals the authored text.
+Successful outbound translation publishes automatically. **Preview translation** holds the rendered reply for review. A held or failed reply offers **Retry**, **Send original** and **Publish preview**. If the support language changes while a reply is held, it automatically prepares the reply in the new language. Any earlier preview is cleared; review the new preview before choosing **Publish preview**. When the new language matches the authored message, the original text is used and preview approval is still required if selected. A failed translation never silently sends untranslated text. Unfinished replies are not delivered after their author loses permission to reply; another authorised agent can send a new reply. **Show original** reveals the authored text.
 
 **Talk to a person**, **Take Case**, or a public staff reply stops unfinished AI answers. Human control persists across reopening. **Re-enable AI for this Case** is an explicit admin action. AI uses approved public documentation, provides source links, and hands off when evidence or automation is unavailable.
 
@@ -48,6 +46,6 @@ Feedback is an optional one-click unhappy/neutral/happy rating after a genuine r
 
 ## Redaction and account lifecycle
 
-For sensitive content, enter a **Redaction reason (audit)** and choose **Redact**. Original text, translations and attachment access are removed; a tombstone remains. Unfinished AI answers that used the removed text are cancelled and the request is handed to a person. Storage cleanup may remain pending while recent upload authorisations expire. A Purge may ask you to retry after five minutes rather than report unfinished cleanup as complete.
+For sensitive content, open **Message options**, enter a **Redaction reason (audit)** and choose **Redact**. Original text, translations and attachment access are removed; a tombstone remains. Unfinished AI answers that used the removed text are cancelled and the request is handed to a person. Storage cleanup may remain pending while recent upload authorisations expire. A Purge may ask you to retry after five minutes rather than report unfinished cleanup as complete.
 
 Closing a User blocks their Support access and autonomous replies while staff retain grace-period access. Restoring a User does not resume old automation. Purging a requester removes their requests and Files. Purging a staff account removes its identity links, private audit reasons, private notes and unsent replies; published replies and their Files remain in the customer’s retained requests. Use Redact to remove sensitive content from those requests. App-configured retention may remove resolved requests. A new customer reply keeps an active request out of retention cleanup. There is no default resolved-request expiry.

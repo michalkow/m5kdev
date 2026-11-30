@@ -1,17 +1,23 @@
-import {
-  Button,
-  Checkbox,
-  FieldError,
-  Form,
-  Input,
-  Label,
-  TextArea,
-  TextField,
-} from "@heroui/react";
+import { Button } from "@heroui/react";
 import { useSupport } from "@m5kdev/frontend/modules/support/hooks/useSupport";
-import { type RefObject, useRef, useState } from "react";
+import {
+  ArrowLeft,
+  ChartNoAxesColumnIncreasing,
+  Check,
+  Inbox,
+  MessageCircle,
+  MessagesSquare,
+  RotateCcw,
+  Settings2,
+  SlidersHorizontal,
+  X,
+} from "lucide-react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { SupportCatalog } from "./SupportCatalog";
+import { type ChatDrafts, SupportComposer, useChatDrafts } from "./SupportComposer";
 import { SupportDeskTools } from "./SupportDeskTools";
+import { SupportInbox, type SupportState } from "./SupportInbox";
 import { SupportMessageList } from "./SupportMessageList";
 import { SupportOverview } from "./SupportOverview";
 import { SupportSettings } from "./SupportSettings";
@@ -24,358 +30,419 @@ export function SupportPanel({
   source?: string;
 }) {
   const state = useSupport(admin, true, { source });
-  return <SupportPanelView admin={admin} state={state} />;
+  const drafts = useChatDrafts();
+  return <SupportPanelView admin={admin} state={state} drafts={drafts} />;
 }
 
-export type SupportComposerDraft = { caseId: string | null; fields: Record<string, string> };
-export function snapshotSupportComposer(
-  form: HTMLFormElement,
-  caseId: string | null
-): SupportComposerDraft {
-  return {
-    caseId,
-    fields: Object.fromEntries(
-      [...new FormData(form)].filter(
-        (entry): entry is [string, string] => typeof entry[1] === "string"
-      )
-    ),
-  };
-}
-export function SupportPanelView({
-  admin = false,
-  state,
-  composerRef,
-  draftRef,
-}: {
-  admin?: boolean;
-  state: ReturnType<typeof useSupport>;
-  composerRef?: RefObject<HTMLFormElement | null>;
-  draftRef?: RefObject<SupportComposerDraft | null>;
-}) {
+function Transcript({ state, admin }: { state: SupportState; admin: boolean }) {
   const { t } = useTranslation("web-ui");
-  const draft = draftRef?.current?.caseId === state.selectedId ? draftRef.current : null;
-  const composerRevision = useRef(0);
-  const [noteMode, setNoteMode] = useState<{ caseId: string | null; value: boolean }>({
-    caseId: draft?.caseId ?? null,
-    value: draft?.fields.internal === "true",
-  });
-  const internalNote = noteMode.caseId === state.selectedId && noteMode.value;
-  const setInternalNote = (value: boolean) => setNoteMode({ caseId: state.selectedId, value });
-  const [savedReply, setSavedReply] = useState<{
-    id: string;
-    body: string;
-    caseId: string | null;
-  } | null>(null);
-  const selectedReply = savedReply?.caseId === state.selectedId ? savedReply : null;
-  const submit = async (event: React.FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    const form = event.currentTarget;
-    const values = new FormData(form);
-    const revision = composerRevision.current;
-    const submitted = snapshotSupportComposer(form, state.selectedId);
-    const body = String(values.get("body") ?? "");
-    const success = state.selectedId
-      ? await state.sendMessage(
-          body,
-          internalNote ? "internal" : "public",
-          values.get("preview") === "true"
-        )
-      : await state.createCase(
-          String(values.get("subject") ?? ""),
-          body,
-          admin ? String(values.get("userId") ?? "") : undefined
-        );
-    if (success) {
-      if (draftRef?.current && JSON.stringify(draftRef.current) === JSON.stringify(submitted))
-        draftRef.current = null;
-      if (form.isConnected && composerRevision.current === revision) {
-        form.reset();
-        setSavedReply(null);
-        setInternalNote(false);
-      }
-    }
-  };
-  return (
-    <section
-      aria-label={t(admin ? "support.desk" : "support.title")}
-      className="flex min-h-80 flex-col gap-4 p-4"
-    >
-      <header className="flex items-center justify-between gap-4">
-        <h2 className="text-lg font-semibold">{t(admin ? "support.desk" : "support.title")}</h2>
-        <Button size="sm" variant="secondary" onPress={() => state.selectCase(null)}>
-          {t("support.new")}
-        </Button>
-      </header>
-      {state.availability && (
-        <div className="grid gap-1 text-xs text-muted">
-          <p>{state.availability.replyExpectation}</p>
-          {state.availability.openNow !== null && (
-            <p>{t(state.availability.openNow ? "support.hours.open" : "support.hours.closed")}</p>
-          )}
-          {state.availability.calendar && (
-            <>
-              <p>{state.availability.calendar.timeZone}</p>
-              {state.availability.calendar.weekly.map((window, index) => (
-                <p key={`${window.day}-${index}`}>
-                  {t(`support.day.${window.day}`)} {window.opens}–{window.closes}
-                </p>
-              ))}
-            </>
-          )}
-        </div>
-      )}
-      {state.error && (
-        <div role="alert" className="rounded-lg border border-danger p-3 text-sm">
-          {t("support.failed")}{" "}
-          <Button size="sm" variant="tertiary" onPress={() => void state.retry()}>
-            {t("support.retry")}
-          </Button>
-        </div>
-      )}
-      {admin && (
-        <details className="rounded-lg border border-border p-3">
-          <summary className="cursor-pointer font-medium">{t("support.overview.title")}</summary>
-          <SupportOverview state={state} />
-        </details>
-      )}
-      {admin && <SupportSettings state={state} />}
-      {admin && (
-        <details className="rounded-lg border border-border p-3">
-          <summary className="cursor-pointer font-medium">{t("support.tools")}</summary>
-          <SupportDeskTools
-            state={state}
-            onChooseReply={(reply) => setSavedReply({ ...reply, caseId: state.selectedId })}
-          />
-        </details>
-      )}
-      {state.isLoading && <p role="status">{t("support.loading")}</p>}
-      <nav
-        aria-label={t("support.requests")}
-        className="flex max-h-36 flex-col gap-1 overflow-y-auto border-b border-border pb-3"
-      >
-        {state.cases.length === 0 && !state.isLoading && (
-          <p className="text-sm text-muted">{t("support.empty")}</p>
-        )}
-        {state.cases.map((item) => (
-          <Button
-            key={item.id}
-            variant={item.id === state.selectedId ? "secondary" : "tertiary"}
-            className="justify-start"
-            onPress={() => state.selectCase(item.id)}
-          >
-            {item.subject || t("support.title")}{" "}
-            {item.unreadCount > 0 && <span>({item.unreadCount})</span>}
-          </Button>
-        ))}
-      </nav>
-      {state.hasMoreCases && (
-        <Button size="sm" variant="tertiary" onPress={state.loadMoreCases}>
-          {t("support.moreCases")}
-        </Button>
-      )}
-      {state.transcript && (
-        <p role="status" className="text-sm text-muted">
-          {t(
-            state.transcript.case.handling === "ai"
-              ? "support.handling.ai"
-              : "support.handling.human"
-          )}
-        </p>
-      )}
-      {state.transcript && state.transcript.case.unreadCount > 0 && (
-        <Button size="sm" variant="secondary" onPress={() => void state.markRead()}>
-          {t("support.markRead")}
-        </Button>
-      )}
-      {state.transcript && (
-        <SupportMessageList
-          messages={state.transcript.messages}
-          showSource={admin}
-          onDownload={state.downloadFile}
-          onRedact={admin ? state.redactMessage : undefined}
-          onTranslate={admin ? state.translateMessage : undefined}
-          onControl={admin ? state.controlMessage : undefined}
-        />
-      )}
-      <div className="flex gap-2">
-        {state.transcript?.hasOlder && (
-          <Button size="sm" variant="tertiary" onPress={state.showOlder}>
-            {t("support.older")}
-          </Button>
-        )}
-        {state.isHistory && (
-          <Button size="sm" variant="tertiary" onPress={state.showLatest}>
-            {t("support.latest")}
-          </Button>
-        )}
+  const scroll = useRef<HTMLDivElement>(null);
+  const follow = useRef(true);
+  const page = state.transcript;
+
+  useLayoutEffect(() => {
+    const el = scroll.current;
+    if (!el || !page) return;
+    if (state.isHistory) el.scrollTop = 0;
+    else if (follow.current) el.scrollTop = el.scrollHeight;
+  }, [page, state.isHistory]);
+
+  const acknowledged = useRef(new Set<string>());
+  const latestMarkRead = useRef(state.markRead);
+  useLayoutEffect(() => {
+    latestMarkRead.current = state.markRead;
+  }, [state.markRead]);
+  useEffect(() => {
+    const root = scroll.current;
+    if (!root || !page?.case.unreadCount || !window.IntersectionObserver) return;
+    const visible = new Set<string>();
+    let timer: ReturnType<typeof setTimeout>;
+    const flush = () => {
+      if (document.visibilityState !== "visible" || !visible.size) return;
+      const ids = new Set(visible);
+      visible.clear();
+      for (const id of ids) acknowledged.current.add(id);
+      latestMarkRead.current(ids);
+    };
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          const id = entry.target.getAttribute("data-published-id");
+          if (!id || acknowledged.current.has(id)) continue;
+          if (entry.isIntersecting) visible.add(id);
+          else visible.delete(id);
+        }
+        clearTimeout(timer);
+        timer = setTimeout(flush, 150);
+      },
+      { root }
+    );
+    for (const element of root.querySelectorAll("[data-published-id]")) observer.observe(element);
+    document.addEventListener("visibilitychange", flush);
+    return () => {
+      clearTimeout(timer);
+      observer.disconnect();
+      document.removeEventListener("visibilitychange", flush);
+    };
+  }, [page]);
+  if (!page)
+    return (
+      <div className="grid flex-1 place-content-center text-sm text-muted" role="status">
+        {t(state.error ? "support.failed" : "support.loading")}
       </div>
-      {state.transcript && (
-        <div className="flex flex-wrap gap-2">
-          <Button size="sm" variant="secondary" onPress={state.requestHuman}>
-            {t("support.talkToPerson")}
-          </Button>
-          {admin && state.settings?.ai.enabled && state.transcript.case.handling === "human" && (
-            <Button size="sm" onPress={() => void state.updateCase({ handling: "ai" })}>
-              {t("support.enableAI")}
+    );
+  return (
+    <div
+      ref={scroll}
+      onScroll={(e) => {
+        const el = e.currentTarget;
+        follow.current = el.scrollHeight - el.clientHeight - el.scrollTop < 64;
+      }}
+      className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-4 sm:px-5"
+    >
+      <div className="mx-auto max-w-3xl">
+        <div className="mb-2 flex justify-center gap-2">
+          {page.hasOlder && (
+            <Button size="sm" variant="tertiary" onPress={state.showOlder}>
+              {t("support.older")}
+            </Button>
+          )}
+          {state.isHistory && (
+            <Button
+              size="sm"
+              variant="tertiary"
+              onPress={() => {
+                follow.current = true;
+                state.showLatest();
+              }}
+            >
+              {t("support.latest")}
             </Button>
           )}
         </div>
-      )}
-      {state.transcript && (
-        <Button
-          size="sm"
-          variant="secondary"
-          onPress={() =>
-            void state.updateCase({
-              status: state.transcript?.case.status === "resolved" ? "open" : "resolved",
-            })
+        <SupportMessageList
+          messages={page.messages}
+          showSource={admin}
+          viewerId={state.currentUserId}
+          requesterName={
+            admin ? state.cases.find((c) => c.id === state.selectedId)?.requesterName : undefined
           }
-        >
-          {t(state.transcript.case.status === "resolved" ? "support.reopen" : "support.resolve")}
-        </Button>
-      )}
-      {state.transcript && (
-        <Form
-          className="flex items-end gap-2"
-          onSubmit={(event) => {
-            event.preventDefault();
-            state.setLanguage(
-              String(new FormData(event.currentTarget).get("locale") ?? "") || null
-            );
-          }}
-        >
-          <TextField name="locale">
-            <Label>{t("support.language")}</Label>
-            <Input
-              key={state.selectedId}
-              defaultValue={
-                state.transcript.case.supportLocale ??
-                state.transcript.case.detectedLocale ??
-                state.transcript.case.uiLocale
-              }
-            />
-          </TextField>
-          <Button type="submit" size="sm">
-            {t("support.save")}
-          </Button>
-        </Form>
-      )}
-      {!admin && state.transcript?.feedback.eligible && (
-        <fieldset className="rounded-lg border border-border p-3">
-          <legend className="text-sm">{t("support.csat.question")}</legend>
-          <div className="flex gap-3">
-            {([-1, 0, 1] as const).map((score, index) => (
-              <Button
-                key={score}
-                size="lg"
-                aria-label={t(`support.csat.score.${score}`)}
-                aria-pressed={state.transcript?.feedback.score === score}
-                isDisabled={state.isRating}
-                variant={state.transcript?.feedback.score === score ? "primary" : "secondary"}
-                onPress={() => state.rate(score)}
-              >
-                {["🙁", "😐", "🙂"][index]}
-              </Button>
-            ))}
+          onDownload={state.downloadFile}
+          onRedact={admin ? state.redactMessage : undefined}
+          onTranslate={
+            admin && state.settings?.translation.enabled ? state.translateMessage : undefined
+          }
+          onControl={admin ? state.controlMessage : undefined}
+        />
+        {page.case.unreadCount > 0 && (
+          <div className="mt-3 text-end">
+            <Button variant="tertiary" size="sm" onPress={() => state.markRead()}>
+              {t("support.markRead")}
+            </Button>
           </div>
-        </fieldset>
-      )}
-      <Form
-        ref={composerRef}
-        key={`${state.selectedId ?? "new"}:${selectedReply?.id ?? "blank"}`}
-        onSubmit={submit}
-        className={
-          internalNote
-            ? "grid gap-3 rounded-lg border border-warning bg-warning/10 p-3"
-            : "grid gap-3"
-        }
+        )}
+        {!admin && page.feedback.eligible && (
+          <fieldset className="mx-auto mt-5 w-fit rounded-2xl border border-border bg-surface px-4 py-2 text-center">
+            <legend className="px-1 text-xs font-medium">{t("support.csat.question")}</legend>
+            <div className="flex gap-1">
+              {([-1, 0, 1] as const).map((score, index) => (
+                <Button
+                  key={score}
+                  size="sm"
+                  aria-label={t(`support.csat.score.${score}`)}
+                  aria-pressed={page.feedback.score === score}
+                  variant={page.feedback.score === score ? "secondary" : "tertiary"}
+                  className="text-2xl"
+                  isDisabled={state.isRating}
+                  onPress={() => state.rate(score)}
+                >
+                  {["🙁", "😐", "🙂"][index]}
+                </Button>
+              ))}
+            </div>
+          </fieldset>
+        )}
+      </div>
+    </div>
+  );
+}
+
+export function SupportPanelView({
+  admin = false,
+  state,
+  drafts,
+  onClose,
+}: {
+  admin?: boolean;
+  state: SupportState;
+  drafts: ChatDrafts;
+  onClose?: () => void;
+}) {
+  const { t } = useTranslation("web-ui");
+  const [section, setSection] = useState<"inbox" | "reports" | "settings">("inbox");
+  const [newChat, setNewChat] = useState(() => !!drafts.drafts.new?.reply);
+  const [details, setDetails] = useState(false);
+  const [openedName, setOpenedName] = useState("");
+  const current = state.transcript?.case;
+  const item = state.cases.find((c) => c.id === state.selectedId);
+  const open = (id: string | null, creating = false) => {
+    if (id !== null && id === state.selectedId) return;
+    setNewChat(creating);
+    setDetails(false);
+    setSection("inbox");
+    setOpenedName(state.cases.find((c) => c.id === id)?.requesterName ?? "");
+    state.selectCase(id);
+  };
+  const composing =
+    !state.selectedId &&
+    (newChat || (!admin && !state.cases.length && !state.isLoading && !state.error));
+  const reading = !!state.selectedId || composing;
+  const inbox = (
+    <SupportInbox
+      state={state}
+      admin={admin}
+      onOpen={(id) => open(id)}
+      onNew={() => open(null, true)}
+    />
+  );
+  const error = state.error && (
+    <div
+      role="alert"
+      className="flex shrink-0 items-center justify-between gap-2 border-b border-danger/25 bg-danger/10 px-4 py-2 text-xs"
+    >
+      {t("support.failed")}
+      <Button
+        size="sm"
+        variant="tertiary"
+        onPress={async () => {
+          const command = await state.retry();
+          if (!command) return;
+          if (command.kind === "send") {
+            const input = command.input;
+            const field = input.visibility === "internal" ? "note" : "reply";
+            drafts.update(input.id, (d) =>
+              d[field].trim() === input.body ? { ...d, [field]: "" } : d
+            );
+          } else {
+            const input = command.input;
+            drafts.update(null, (d) =>
+              d.reply.trim() === input.body && (!admin || d.recipient === input.userId)
+                ? { ...d, reply: "" }
+                : d
+            );
+          }
+        }}
       >
-        <div
-          className="contents"
-          onInput={() => {
-            composerRevision.current++;
-          }}
-        >
-          {!state.selectedId && (
-            <>
-              {admin && (
-                <TextField name="userId" isRequired defaultValue={draft?.fields.userId}>
-                  <Label>{t("support.userId")}</Label>
-                  <Input />
-                  <FieldError />
-                </TextField>
-              )}
-              <TextField
-                name="subject"
-                isRequired
-                maxLength={200}
-                defaultValue={draft?.fields.subject}
+        {t("support.retry")}
+      </Button>
+    </div>
+  );
+  const status = current && (
+    <span className="inline-flex items-center gap-1.5 text-xs font-medium text-muted">
+      <span
+        className={`size-1.5 rounded-full ${current.status === "open" ? "bg-accent" : "bg-success"}`}
+      />
+      {t(`support.status.${current.status}`)}
+    </span>
+  );
+  const title = admin
+    ? item?.requesterName || openedName || t("support.chat.thread")
+    : current?.subject || t("support.chat.thread");
+  const thread = (
+    <div className="flex h-full min-h-0 min-w-0 flex-col bg-surface">
+      {reading ? (
+        <>
+          {(state.selectedId || admin || state.cases.length > 0) && (
+            <header className="flex shrink-0 items-center gap-2 border-b border-border/70 px-3 py-2">
+              <Button
+                isIconOnly
+                variant="tertiary"
+                size="sm"
+                className={admin ? "md:hidden" : ""}
+                aria-label={t("support.chat.back")}
+                onPress={() => open(null)}
               >
-                <Label>{t("support.subject")}</Label>
-                <Input />
-                <FieldError />
-              </TextField>
-            </>
+                <ArrowLeft size={17} />
+              </Button>
+              <div className="min-w-0 flex-1">
+                <h3 className="truncate text-sm font-semibold">
+                  {composing ? t("support.chat.new") : title}
+                </h3>
+                {current && status}
+              </div>
+              {current && (
+                <>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onPress={() =>
+                      state.updateCase({
+                        status: current.status === "resolved" ? "open" : "resolved",
+                      })
+                    }
+                  >
+                    {current.status === "resolved" ? <RotateCcw size={14} /> : <Check size={14} />}{" "}
+                    {t(current.status === "resolved" ? "support.reopen" : "support.resolve")}
+                  </Button>
+                  <Button
+                    isIconOnly
+                    size="sm"
+                    variant={details ? "secondary" : "tertiary"}
+                    aria-expanded={details}
+                    aria-label={t("support.chat.details")}
+                    onPress={() => setDetails(!details)}
+                  >
+                    <SlidersHorizontal size={16} />
+                  </Button>
+                </>
+              )}
+            </header>
           )}
-          {state.selectedId && (
-            <TextField name="files">
-              <Label>{t("support.attachFiles")}</Label>
-              <Input
-                type="file"
-                multiple
-                accept="image/jpeg,image/png,image/webp,application/pdf,text/plain,.log"
-                onChange={(event) => void state.uploadFiles(Array.from(event.target.files ?? []))}
-              />
-              <p className="text-xs text-muted">
-                {t("support.attachedCount", { count: state.attachmentIds.length })}
-              </p>
-            </TextField>
+          {details && current && (
+            <div className="max-h-[45%] shrink-0 overflow-auto border-b border-border bg-background p-2">
+              <SupportDeskTools state={state} admin={admin} />
+            </div>
           )}
-          <TextField name="body" isRequired maxLength={20000}>
-            <Label>{t(internalNote ? "support.internalNote" : "support.message")}</Label>
-            <TextArea rows={3} defaultValue={selectedReply?.body ?? draft?.fields.body} />
-            <FieldError />
-          </TextField>
-          {admin && state.selectedId && (
-            <Checkbox
-              name="internal"
-              value="true"
-              isSelected={internalNote}
-              onChange={setInternalNote}
-            >
-              <Checkbox.Content>
-                <Checkbox.Control>
-                  <Checkbox.Indicator />
-                </Checkbox.Control>
-                {t("support.internalNote")}
-              </Checkbox.Content>
-            </Checkbox>
+          {state.selectedId ? (
+            <Transcript key={state.selectedId} state={state} admin={admin} />
+          ) : (
+            <div className="flex min-h-0 flex-1 flex-col items-start justify-end overflow-auto px-5 pb-6 pt-4">
+              <span className="mb-3 grid size-11 place-items-center rounded-2xl rounded-es-sm bg-accent/10 text-accent">
+                <MessagesSquare size={22} />
+              </span>
+              <h3 className="text-xl font-semibold tracking-tight">
+                {t(admin ? "support.chat.outreach" : "support.chat.greeting")}
+              </h3>
+              {!admin && (
+                <p className="mt-1 text-sm text-muted">
+                  {state.availability?.replyExpectation || t("support.chat.greetingHint")}
+                </p>
+              )}
+            </div>
           )}
-          {admin && state.selectedId && !internalNote && (
-            <Checkbox
-              name="preview"
-              value="true"
-              defaultSelected={draft?.fields.preview === "true"}
-            >
-              <Checkbox.Content>
-                <Checkbox.Control>
-                  <Checkbox.Indicator />
-                </Checkbox.Control>
-                {t("support.previewBeforeSend")}
-              </Checkbox.Content>
-            </Checkbox>
+          {current?.handling === "ai" && (
+            <div className="flex shrink-0 items-center justify-between gap-2 border-t border-border px-3 py-1 text-xs text-muted">
+              {t("support.author.ai")}
+              <Button size="sm" variant="tertiary" onPress={state.requestHuman}>
+                {t("support.talkToPerson")}
+              </Button>
+            </div>
           )}
-          <Button type="submit" isDisabled={state.isPending} variant="primary">
-            {t(
-              state.isPending
-                ? "support.sending"
-                : internalNote
-                  ? "support.addNote"
-                  : "support.send"
-            )}
-          </Button>
+          {(composing || current) && (
+            <SupportComposer
+              key={`composer-${state.selectedId ?? "new"}`}
+              state={state}
+              admin={admin}
+              drafts={drafts}
+            />
+          )}
+        </>
+      ) : admin ? (
+        <div className="m-auto grid justify-items-center gap-3 p-6 text-center">
+          <span className="grid size-14 place-items-center rounded-2xl rounded-es-sm bg-accent/10 text-accent">
+            <MessagesSquare size={26} />
+          </span>
+          <h3 className="text-base font-semibold">{t("support.chat.select")}</h3>
+          <p className="max-w-xs text-sm text-muted">{t("support.chat.selectHint")}</p>
         </div>
-      </Form>
+      ) : (
+        inbox
+      )}
+    </div>
+  );
+  if (!admin)
+    return (
+      <section
+        aria-label={t("support.title")}
+        className="flex h-[min(37rem,72dvh)] min-h-0 flex-col overflow-hidden bg-surface"
+      >
+        <header className="flex shrink-0 items-center gap-3 bg-foreground px-4 py-4 text-background">
+          <span className="grid size-10 shrink-0 place-items-center rounded-2xl rounded-es-sm bg-background/15">
+            <MessagesSquare size={22} />
+          </span>
+          <div className="min-w-0 flex-1">
+            <h2 className="text-base font-semibold tracking-tight">{t("support.chat.team")}</h2>
+            <p className="truncate text-xs opacity-75">
+              {state.availability?.openNow != null
+                ? t(state.availability.openNow ? "support.hours.open" : "support.hours.closed")
+                : t("support.messages")}
+            </p>
+          </div>
+          {onClose && (
+            <Button
+              isIconOnly
+              size="sm"
+              variant="tertiary"
+              className="bg-transparent text-background hover:bg-background/15"
+              aria-label={t("support.close")}
+              onPress={onClose}
+            >
+              <X size={18} />
+            </Button>
+          )}
+        </header>
+        {error}
+        <div className="min-h-0 flex-1">{thread}</div>
+      </section>
+    );
+  return (
+    <section
+      aria-label={t("support.desk")}
+      className="mx-auto flex h-[calc(100dvh-11rem)] min-h-[26rem] max-w-[100rem] flex-col overflow-hidden rounded-2xl border border-border bg-surface shadow-sm"
+    >
+      <header className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-3">
+        <div className="flex items-center gap-2.5">
+          <span className="grid size-9 place-items-center rounded-xl rounded-es-sm bg-foreground text-background">
+            <Inbox size={18} />
+          </span>
+          <h2 className="text-lg font-semibold tracking-tight">{t("support.chat.inbox")}</h2>
+        </div>
+        <div className="flex gap-1">
+          {(
+            [
+              ["inbox", MessageCircle],
+              ["reports", ChartNoAxesColumnIncreasing],
+              ["settings", Settings2],
+            ] as const
+          ).map(([value, Icon]) => (
+            <Button
+              key={value}
+              size="sm"
+              variant={section === value ? "secondary" : "tertiary"}
+              aria-pressed={section === value}
+              aria-label={t(`support.chat.${value}`)}
+              onPress={() => setSection(value)}
+            >
+              <Icon size={15} />
+              <span className="hidden sm:inline">{t(`support.chat.${value}`)}</span>
+            </Button>
+          ))}
+        </div>
+      </header>
+      {error}
+      {section === "inbox" ? (
+        <div className="grid min-h-0 flex-1 md:grid-cols-[minmax(16rem,32%)_minmax(0,1fr)]">
+          <div
+            className={`min-h-0 flex-col border-e border-border bg-background/60 ${reading ? "hidden md:flex" : "flex"}`}
+          >
+            {inbox}
+          </div>
+          <div className={`min-h-0 min-w-0 ${reading ? "block" : "hidden md:block"}`}>{thread}</div>
+        </div>
+      ) : (
+        <div className="min-h-0 flex-1 overflow-y-auto bg-background/50 p-4 sm:p-6">
+          <div className="mx-auto grid max-w-4xl gap-4">
+            {section === "reports" ? (
+              <SupportOverview state={state} onOpen={open} />
+            ) : (
+              <>
+                <SupportSettings state={state} />
+                <SupportCatalog state={state} />
+              </>
+            )}
+          </div>
+        </div>
+      )}
     </section>
   );
 }

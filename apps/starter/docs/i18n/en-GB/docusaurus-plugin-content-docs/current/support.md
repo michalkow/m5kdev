@@ -7,10 +7,10 @@ Use **Contact support** in the bottom corner of the signed-in web application to
 
 ## Start or continue a request
 
-1. Select **Contact support**, then **New request**.
-2. Enter a short subject and describe what you need in **Message**. Select **Send message**.
-3. Select a request from **Support requests** to read its replies or send another message. Choose **More requests** to continue through older requests. Use **Older messages** and **Latest messages** to move through long histories.
-4. Select **Mark as read** after reading new replies. The number beside a request shows unread messages. Only replies on the page you viewed are marked read; a reply that finishes translation later remains unread.
+1. Select **Contact support**. On your first visit, type your question in the message box. If you already have conversations, select one to continue or choose **New conversation**.
+2. Press **Enter** or select **Send**. Use **Shift + Enter** to add a line. The message starts the conversation without a subject or other fields.
+3. Use **Back to conversations** to switch threads. The list shows previews and unread counts. **More requests** loads older conversations. Inside a conversation, use **Older messages** and **Latest messages** to navigate its history.
+4. Replies are marked as read when they appear in the visible chat. **Mark as read** also acknowledges the published messages on the loaded page. A reply delivered after translation remains unread until you view it.
 
 Start a separate request for an unrelated issue. A new message in a resolved request reopens that same request, however long ago it was resolved. Closing the Support widget does not resolve the request. Your unsent draft and retry identity remain available when you reopen it during the same signed-in session.
 
@@ -18,9 +18,9 @@ If sending fails, keep the message and retry. Retrying the same message after a 
 
 ## Files and languages
 
-After creating a request, use **Attach files** when sending a message. The default limit is five files per message and 10 MiB per file. JPEG, PNG, WebP, PDF and plain-text/log files are supported. An invalid or oversized upload cannot be sent. Choose the attachment button in a message to download it. A redacted message or attachment is no longer available.
+After sending the first message, select the paperclip in the reply box, drop files onto it, or paste a screenshot. Review the filenames and remove any you don't want to share. Select **Send** when the upload finishes. You can send files on their own or with a message. The default limit is five files per message and 10 MiB per file. JPEG, PNG, WebP, PDF and plain-text/log files are supported. Open an attachment in a message to download it. A redacted message or attachment is no longer available.
 
-**Support language** controls the language used for replies. A choice you make takes priority over automatic detection and your application language. Use a supported language tag, such as `en` or `en-GB`, then **Save**. The team may support message languages beyond those available for the application menus.
+Open **Conversation details** and choose a **Support language** from the list. Your choice applies immediately. Select **Automatic** to use language detection and your app language again. The team may support message languages beyond those available for the application menus.
 
 When translation is enabled, a reply shows the exact translated text that was delivered. **Show original** reveals the authored text. Your original messages remain available even if translation fails. A reply awaiting translation is not yet sent to you, and its files remain unavailable until it is sent. If your support language changes while a reply is waiting, translation follows the new language automatically.
 

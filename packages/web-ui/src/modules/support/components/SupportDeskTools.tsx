@@ -1,201 +1,185 @@
 import { Button, Form, Input, Label, TextField } from "@heroui/react";
-import type { useSupport } from "@m5kdev/frontend/modules/support/hooks/useSupport";
+import { useListUsers } from "@m5kdev/frontend/modules/auth/hooks/useAuthAdmin";
+import { Check, UserRoundCheck } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import type { SupportState } from "./SupportInbox";
+import { SupportPersonPicker } from "./SupportPersonPicker";
 
-type State = ReturnType<typeof useSupport>;
-export function SupportDeskTools({
-  state,
-  onChooseReply,
-}: {
-  state: State;
-  onChooseReply: (reply: { id: string; body: string }) => void;
-}) {
+function AssignedPerson({ id }: { id: string }) {
+  const people = useListUsers({
+    query: { filterField: "id", filterOperator: "eq", filterValue: id, limit: 1 },
+  });
   const { t } = useTranslation("web-ui");
+  return <>{people.data?.users[0]?.name ?? t("support.chat.assigned")}</>;
+}
+
+export function SupportDeskTools({ state, admin }: { state: SupportState; admin: boolean }) {
+  const { t, i18n } = useTranslation("web-ui");
   const current = state.transcript?.case;
-  const filter = (event: React.FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    const data = new FormData(event.currentTarget);
-    void state.setFilters({
-      q: String(data.get("q") ?? ""),
-      status: String(data.get("status") ?? ""),
-      priority: String(data.get("priority") ?? ""),
-      waitingOn: String(data.get("waitingOn") ?? ""),
-      assignee: String(data.get("assignee") ?? ""),
-    });
-  };
+  if (!current) return null;
+  const names = new Intl.DisplayNames([i18n.language], { type: "language" });
   return (
-    <div className="grid gap-3 border-b border-border pb-3">
-      <div className="flex gap-2">
-        {(["active", "all"] as const).map((view) => (
-          <Button
-            key={view}
-            size="sm"
-            aria-pressed={state.filters.supportView === view}
-            variant={state.filters.supportView === view ? "secondary" : "tertiary"}
-            onPress={() => void state.setFilters({ supportView: view })}
-          >
-            {t(`support.filter.${view}`)}
-          </Button>
-        ))}
-      </div>
-      <Form onSubmit={filter} className="grid gap-2 sm:grid-cols-2">
-        {(["q", "status", "priority", "waitingOn", "assignee"] as const).map((key) => (
-          <TextField key={key} name={key}>
-            <Label>{t(`support.filter.${key}`)}</Label>
-            <Input defaultValue={state.filters[key]} />
-          </TextField>
-        ))}
-        <Button type="submit" size="sm">
-          {t("support.filter.apply")}
-        </Button>
-      </Form>
-      {current && (
+    <div className="grid gap-4 rounded-xl border border-border bg-surface p-3 text-sm">
+      <label className="grid gap-1 text-xs font-medium">
+        {t("support.language")}
+        <select
+          className="rounded-lg border border-border bg-surface p-2 text-sm"
+          value={current.supportLocale ?? ""}
+          onChange={(e) => state.setLanguage(e.target.value || null)}
+        >
+          <option value="">{t("support.chat.automatic")}</option>
+          {(state.availability?.languages ?? []).map((locale) => (
+            <option value={locale} key={locale}>
+              {names.of(locale) ?? locale}
+            </option>
+          ))}
+        </select>
+      </label>
+      {admin && (
         <>
-          <Button
-            size="sm"
-            onPress={() =>
-              void state.updateCase({ assignedUserId: state.currentUserId, handling: "human" })
-            }
-          >
-            {t("support.take")}
-          </Button>
-          <p className="text-sm">
-            {t(`support.status.${current.status}`)} · {t(`support.wait.${current.waitingOn}`)} ·{" "}
-            {current.assignedUserId ?? t("support.unassigned")}
-          </p>
-          <div className="flex flex-wrap gap-2">
-            {(["low", "normal", "high", "urgent"] as const).map((priority) => (
+          <div className="grid gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span>
+                {t("support.chat.assignee")} ·{" "}
+                {current.assignedUserId === state.currentUserId ? (
+                  t("support.chat.mine")
+                ) : current.assignedUserId ? (
+                  <AssignedPerson id={current.assignedUserId} />
+                ) : (
+                  t("support.unassigned")
+                )}
+              </span>
               <Button
-                key={priority}
                 size="sm"
-                variant={current.priority === priority ? "secondary" : "tertiary"}
-                onPress={() => void state.updateCase({ priority })}
+                variant="secondary"
+                onPress={() =>
+                  void state.updateCase({ assignedUserId: state.currentUserId, handling: "human" })
+                }
               >
-                {t(`support.priority.${priority}`)}
+                <UserRoundCheck size={14} />
+                {t("support.take")}
               </Button>
-            ))}
-          </div>
-          <div className="flex flex-wrap gap-2">
-            {(["support", "user", "external"] as const).map((waitingOn) => (
-              <Button
-                key={waitingOn}
-                size="sm"
-                variant={current.waitingOn === waitingOn ? "secondary" : "tertiary"}
-                onPress={() => void state.updateCase({ waitingOn })}
-              >
-                {t(`support.wait.${waitingOn}`)}
-              </Button>
-            ))}
-          </div>
-          <Form
-            onSubmit={(event) => {
-              event.preventDefault();
-              const data = new FormData(event.currentTarget);
-              void state.updateCase({
-                assignedUserId: String(data.get("assignee") ?? "") || null,
-                handling: "human",
-              });
-            }}
-            className="flex items-end gap-2"
-          >
-            <TextField name="assignee">
-              <Label>{t("support.assign")}</Label>
-              <Input
-                key={current.id + current.assignedUserId}
-                defaultValue={current.assignedUserId ?? ""}
+            </div>
+            <details>
+              <summary className="cursor-pointer text-xs text-accent">
+                {t("support.chat.reassign")}
+              </summary>
+              <SupportPersonPicker
+                staff
+                onChoose={(id) => {
+                  if (id) void state.updateCase({ assignedUserId: id, handling: "human" });
+                }}
               />
-            </TextField>
-            <Button type="submit" size="sm">
-              {t("support.save")}
-            </Button>
-          </Form>
+              {current.assignedUserId && (
+                <Button
+                  size="sm"
+                  variant="tertiary"
+                  onPress={() => void state.updateCase({ assignedUserId: null, handling: "human" })}
+                >
+                  {t("support.chat.unassign")}
+                </Button>
+              )}
+            </details>
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            <label className="grid min-w-0 gap-1 text-xs">
+              {t("support.chat.priority")}
+              <select
+                className="w-full rounded-lg border border-border bg-surface p-2"
+                value={current.priority}
+                onChange={(e) =>
+                  void state.updateCase({
+                    priority: e.target.value as "low" | "normal" | "high" | "urgent",
+                  })
+                }
+              >
+                {(["low", "normal", "high", "urgent"] as const).map((value) => (
+                  <option key={value} value={value}>
+                    {t(`support.priority.${value}`)}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="grid min-w-0 gap-1 text-xs">
+              {t("support.chat.waiting")}
+              <select
+                className="w-full rounded-lg border border-border bg-surface p-2"
+                value={current.waitingOn}
+                onChange={(e) =>
+                  void state.updateCase({
+                    waitingOn: e.target.value as "user" | "support" | "external",
+                  })
+                }
+              >
+                {(["support", "user", "external"] as const).map((value) => (
+                  <option key={value} value={value}>
+                    {t(`support.wait.${value}`)}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
           <Form
-            onSubmit={(event) => {
-              event.preventDefault();
-              const value = String(new FormData(event.currentTarget).get("until") ?? "");
-              void state.updateCase({ snoozedUntil: value ? new Date(value) : null });
+            className="flex flex-wrap items-end gap-2"
+            onSubmit={(e) => {
+              e.preventDefault();
+              const until = new FormData(e.currentTarget).get("until");
+              void state.updateCase({ snoozedUntil: until ? new Date(String(until)) : null });
             }}
-            className="flex items-end gap-2"
           >
-            <TextField name="until">
+            <TextField name="until" className="min-w-0 flex-1">
               <Label>{t("support.snooze")}</Label>
               <Input type="datetime-local" />
             </TextField>
-            <Button type="submit" size="sm">
+            <Button size="sm" type="submit">
               {t("support.save")}
             </Button>
           </Form>
-          <div className="flex flex-wrap gap-2">
-            {state.catalog?.tags.map((tag) => (
-              <Button
-                key={tag.id}
-                size="sm"
-                variant="tertiary"
-                onPress={() =>
-                  void state.setTags(
-                    current.tagIds.includes(tag.id)
-                      ? current.tagIds.filter((id) => id !== tag.id)
-                      : [...current.tagIds, tag.id]
-                  )
-                }
-              >
-                {tag.name}
-              </Button>
-            ))}
-            <Button size="sm" variant="tertiary" onPress={() => void state.setTags([])}>
-              {t("support.clearTags")}
+          {current.snoozedUntil && (
+            <p>{new Date(current.snoozedUntil).toLocaleString(i18n.language)}</p>
+          )}
+          {!!state.catalog?.tags.length && (
+            <div className="flex flex-wrap gap-1">
+              {state.catalog.tags.map((tag) => (
+                <Button
+                  size="sm"
+                  key={tag.id}
+                  variant="secondary"
+                  aria-pressed={current.tagIds.includes(tag.id)}
+                  onPress={() =>
+                    state.setTags(
+                      current.tagIds.includes(tag.id)
+                        ? current.tagIds.filter((id) => id !== tag.id)
+                        : [...current.tagIds, tag.id]
+                    )
+                  }
+                >
+                  {current.tagIds.includes(tag.id) && <Check size={12} />} {tag.name}
+                </Button>
+              ))}
+            </div>
+          )}
+          {state.settings?.ai.enabled && current.handling === "human" && (
+            <Button
+              size="sm"
+              variant="secondary"
+              onPress={() => void state.updateCase({ handling: "ai" })}
+            >
+              {t("support.enableAI")}
             </Button>
-          </div>
-          <div className="flex flex-wrap gap-2">
-            {state.catalog?.replies.map((reply) => (
-              <Button
-                key={reply.id}
-                size="sm"
-                variant="tertiary"
-                onPress={() => onChooseReply(reply)}
-              >
-                {reply.title}
-              </Button>
-            ))}
-          </div>
+          )}
         </>
       )}
-      <Form
-        onSubmit={(event) => {
-          event.preventDefault();
-          const form = event.currentTarget;
-          const data = new FormData(form, (event.nativeEvent as SubmitEvent).submitter);
-          void state
-            .saveCatalog({
-              kind: data.get("kind") === "reply" ? "reply" : "tag",
-              name: String(data.get("name") ?? ""),
-              body: String(data.get("body") ?? "") || undefined,
-              remove: false,
-            })
-            .then(() => form.reset())
-            .catch(() => {
-              /* The shared mutation error remains visible and the draft is retained. */
-            });
-        }}
-        className="grid gap-2"
-      >
-        <TextField name="name" isRequired>
-          <Label>{t("support.catalogName")}</Label>
-          <Input maxLength={120} />
-        </TextField>
-        <TextField name="body">
-          <Label>{t("support.savedReply")}</Label>
-          <Input maxLength={20000} />
-        </TextField>
-        <div className="flex gap-2">
-          <Button type="submit" name="kind" value="tag" size="sm">
-            {t("support.addTag")}
-          </Button>
-          <Button type="submit" name="kind" value="reply" size="sm">
-            {t("support.addReply")}
-          </Button>
+      {!admin && state.availability?.calendar && (
+        <div className="text-xs text-muted">
+          {state.availability.calendar.timeZone}
+          {state.availability.calendar.weekly.map((w) => (
+            <p key={w.day + w.opens}>
+              {t(`support.day.${w.day}`)} {w.opens}–{w.closes}
+            </p>
+          ))}
         </div>
-      </Form>
+      )}
     </div>
   );
 }

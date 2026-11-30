@@ -35,10 +35,7 @@ export function SupportSettings({ state }: { state: State }) {
     try {
       await state.saveSettings({
         expectedVersion: settings.version,
-        nativeLocales: String(data.get("nativeLocales") ?? "")
-          .split(",")
-          .map((value) => value.trim())
-          .filter(Boolean),
+        nativeLocales: data.getAll("nativeLocales").map(String),
         fallbackLocale: String(data.get("fallbackLocale") ?? ""),
         translation: feature("translation"),
         ai: feature("ai"),
@@ -51,22 +48,43 @@ export function SupportSettings({ state }: { state: State }) {
     }
   };
   return (
-    <details className="rounded-lg border border-border p-3">
-      <summary className="cursor-pointer text-sm font-medium">
-        {t("support.settings.title")}
-      </summary>
+    <section className="rounded-2xl border border-border bg-surface p-4">
+      <h3 className="font-semibold">{t("support.settings.title")}</h3>
       <p className="my-2 text-xs text-muted">
         {t("support.settings.appLocales", { locales: settings.locales.join(", ") })}
       </p>
       <Form key={settings.version} onSubmit={submit} className="grid gap-3">
-        <TextField name="nativeLocales" isRequired>
-          <Label>{t("support.settings.native")}</Label>
-          <Input defaultValue={settings.nativeLocales.join(", ")} />
-        </TextField>
-        <TextField name="fallbackLocale" isRequired>
-          <Label>{t("support.settings.fallback")}</Label>
-          <Input defaultValue={settings.fallbackLocale} />
-        </TextField>
+        <fieldset>
+          <legend className="mb-2 text-sm font-medium">{t("support.settings.native")}</legend>
+          <div className="flex flex-wrap gap-2">
+            {settings.locales.map((locale) => (
+              <label
+                key={locale}
+                className="flex items-center gap-2 rounded-lg border border-border px-3 py-2 text-sm"
+              >
+                <input
+                  type="checkbox"
+                  name="nativeLocales"
+                  value={locale}
+                  defaultChecked={settings.nativeLocales.includes(locale)}
+                />
+                {locale}
+              </label>
+            ))}
+          </div>
+        </fieldset>
+        <label className="grid gap-1 text-sm font-medium">
+          {t("support.settings.fallback")}
+          <select
+            className="rounded-lg border border-border bg-surface p-2"
+            name="fallbackLocale"
+            defaultValue={settings.fallbackLocale}
+          >
+            {settings.locales.map((locale) => (
+              <option key={locale}>{locale}</option>
+            ))}
+          </select>
+        </label>
         <TextField name="replyExpectation">
           <Label>{t("support.settings.expectation")}</Label>
           <Input defaultValue={settings.replyExpectation} maxLength={500} />
@@ -94,12 +112,19 @@ export function SupportSettings({ state }: { state: State }) {
                 {t("support.settings.enable")}
               </Checkbox.Content>
             </Checkbox>
-            {limits.map((key) => (
-              <TextField key={key} name={`${kind}.${key}`}>
-                <Label>{t(`support.settings.${key}`)}</Label>
-                <Input type="number" min={1} defaultValue={settings[kind].budget?.[key]} />
-              </TextField>
-            ))}
+            <details open={settings[kind].enabled || undefined}>
+              <summary className="cursor-pointer text-xs font-medium">
+                {t("support.chat.usage")}
+              </summary>
+              <div className="mt-2 grid gap-2 sm:grid-cols-2">
+                {limits.map((key) => (
+                  <TextField key={key} name={`${kind}.${key}`}>
+                    <Label>{t(`support.settings.${key}`)}</Label>
+                    <Input type="number" min={1} defaultValue={settings[kind].budget?.[key]} />
+                  </TextField>
+                ))}
+              </div>
+            </details>
           </fieldset>
         ))}
         <Button type="submit" size="sm">
@@ -115,10 +140,18 @@ export function SupportSettings({ state }: { state: State }) {
           });
         }}
       >
-        <TextField name="locale" isRequired>
-          <Label>{t("support.settings.working")}</Label>
-          <Input defaultValue={settings.workingLocale} />
-        </TextField>
+        <label className="grid gap-1 text-sm font-medium">
+          {t("support.settings.working")}
+          <select
+            className="rounded-lg border border-border bg-surface p-2"
+            name="locale"
+            defaultValue={settings.workingLocale}
+          >
+            {settings.locales.map((locale) => (
+              <option key={locale}>{locale}</option>
+            ))}
+          </select>
+        </label>
         <Button type="submit" size="sm">
           {t("support.save")}
         </Button>
@@ -156,6 +189,6 @@ export function SupportSettings({ state }: { state: State }) {
           </div>
         ))}
       </section>
-    </details>
+    </section>
   );
 }

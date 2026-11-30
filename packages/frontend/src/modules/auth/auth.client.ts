@@ -53,6 +53,9 @@ interface M5KOrganization {
 interface M5KAuthAdminApi {
   listUsers: (opts?: {
     query?: {
+      filterField?: "role" | "id";
+      filterValue?: string;
+      filterOperator?: "eq";
       searchField?: string;
       searchOperator?: string;
       searchValue?: string;

@@ -52,13 +52,12 @@ A separate browser app should use its approved cookie/session flow with `credent
 
 ## Create and send
 
-Prefer `GET /cases` to list existing Cases first; follow its `cursor` to load more. Reuse a selected Case for the same issue. To start a new one:
+Prefer `GET /cases` to list existing Cases first; follow its `cursor` to load more. Reuse a selected Case for the same issue. To start one, send a message. The subject is optional. List rows include the requester name and a preview of the latest visible public message.
 
 ```js
 // Generate these UUIDs in your app and retain each exact command until confirmed.
 const createInput = {
   clientId: "YOUR_SAVED_CREATE_UUID",
-  subject: "Invoice help",
   body: "I need help with my invoice",
   uiLocale: "en",
   source: SOURCE,

@@ -27,7 +27,11 @@ export function useSupport(
   const trpc = useAppTRPC<SupportAppRouter>();
   const cache = useQueryClient();
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [attachmentIds, setAttachmentIds] = useState<string[]>([]);
+  const [filesByCase, setFilesByCase] = useState<Record<string, { id: string; name: string }[]>>(
+    {}
+  );
+  const attachments = selectedId ? (filesByCase[selectedId] ?? []) : [];
+  const attachmentIds = attachments.map((file) => file.id);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [isUploading, setIsUploading] = useState(false);
   const [beforeSequence, setBeforeSequence] = useState<number | undefined>();
@@ -35,7 +39,6 @@ export function useSupport(
   const selectCase = (id: string | null) => {
     currentSelection.current = id;
     setSelectedId(id);
-    setAttachmentIds([]);
     setBeforeSequence(undefined);
   };
 
@@ -50,7 +53,9 @@ export function useSupport(
               status:
                 filters.status === "open" || filters.status === "resolved"
                   ? filters.status
-                  : undefined,
+                  : filters.supportView === "all"
+                    ? undefined
+                    : "open",
               priority: ["low", "normal", "high", "urgent"].includes(filters.priority)
                 ? (filters.priority as "low" | "normal" | "high" | "urgent")
                 : undefined,
@@ -89,16 +94,17 @@ export function useSupport(
     },
   });
   const read = useMutation(trpc.support.markRead.mutationOptions({ onSuccess: refresh }));
-  const markRead = () => {
+  const markRead = (visibleIds?: ReadonlySet<string>) => {
     const page = transcript.data;
-    const last = page?.messages.at(-1);
-    if (!selectedId || !page || !last) return;
+    const viewed = page?.messages.filter(
+      (message) => message.publishedAt && (!visibleIds || visibleIds.has(message.id))
+    );
+    const last = viewed?.at(-1);
+    if (!selectedId || !viewed || !last) return;
     read.mutate({
       id: selectedId,
       throughSequence: last.sequence,
-      messageIds: page.messages
-        .filter((message) => message.publishedAt)
-        .map((message) => message.id),
+      messageIds: viewed.map((message) => message.id),
     });
   };
   const availability = useQuery(
@@ -186,10 +192,13 @@ export function useSupport(
       onSuccess: async (_value, input) => {
         if (currentSelection.current === input.id) {
           setBeforeSequence(undefined);
-          setAttachmentIds((previous) =>
-            previous.filter((id) => !input.attachmentIds?.includes(id))
-          );
         }
+        setFilesByCase((all) => ({
+          ...all,
+          [input.id]: (all[input.id] ?? []).filter(
+            (file) => !input.attachmentIds?.includes(file.id)
+          ),
+        }));
         await refresh();
       },
     })
@@ -204,7 +213,6 @@ export function useSupport(
     setUploadError(null);
     setIsUploading(true);
     try {
-      const ids: string[] = [];
       for (const file of files) {
         const result = await upload.mutateAsync({
           id: uploadCaseId,
@@ -223,10 +231,11 @@ export function useSupport(
           body: file,
         });
         if (!response.ok) throw new Error("Upload failed");
-        ids.push(result.fileId);
+        setFilesByCase((all) => ({
+          ...all,
+          [uploadCaseId]: [...(all[uploadCaseId] ?? []), { id: result.fileId, name: file.name }],
+        }));
       }
-      if (currentSelection.current === uploadCaseId)
-        setAttachmentIds((previous) => [...previous, ...ids]);
     } catch (error) {
       setUploadError(error instanceof Error ? error.message : "Upload failed");
     } finally {
@@ -263,7 +272,7 @@ export function useSupport(
       return false;
     }
   };
-  const createCase = (subject: string, body: string, userId?: string) => {
+  const createCase = (subject: string | undefined, body: string, userId?: string) => {
     const input = {
       subject,
       body,
@@ -296,13 +305,14 @@ export function useSupport(
   const retry = async () => {
     const key = lastFailed.current;
     const request = key ? pendingRequests.current.get(key) : undefined;
-    if (key && request) await runRequest(key, request);
+    const sent = key && request && (await runRequest(key, request));
     await Promise.all([
       refresh(),
       ...[availability, overview, documentation, settings, catalog]
         .filter((query) => query.isError)
         .map((query) => query.refetch()),
     ]);
+    return sent ? request : undefined;
   };
   return {
     availability: availability.data,
@@ -343,6 +353,14 @@ export function useSupport(
     },
     controlMessage: (messageId: string, action: "retry" | "send-original" | "publish-preview") => {
       if (selectedId) publication.mutate({ id: selectedId, messageId, action });
+    },
+    attachments,
+    removeAttachment: (id: string) => {
+      if (selectedId)
+        setFilesByCase((all) => ({
+          ...all,
+          [selectedId]: (all[selectedId] ?? []).filter((file) => file.id !== id),
+        }));
     },
     attachmentIds,
     uploadFiles,

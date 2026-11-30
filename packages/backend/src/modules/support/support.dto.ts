@@ -157,7 +157,12 @@ export const supportSchemas = {
       hasOlder: z.boolean(),
       cursor: z.string(),
     }),
-    list: z.object({ items: z.array(caseOutput), cursor: z.string().nullable() }),
+    list: z.object({
+      items: z.array(
+        caseOutput.extend({ requesterName: z.string(), preview: z.string().nullable() })
+      ),
+      cursor: z.string().nullable(),
+    }),
     sync: z.object({
       case: caseOutput,
       cursor: z.string(),

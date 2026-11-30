@@ -60,12 +60,16 @@ async function main() {
   await admin.goto(`${base}/admin/support`);
   await admin.getByRole("button", { name: new RegExp(title) }).click();
 
-  await admin.getByText("Internal note (staff only)", { exact: true }).click();
+  await expect(admin.getByRole("button", { name: "Open", exact: true })).toHaveAttribute(
+    "aria-pressed",
+    "true"
+  );
+  await admin.getByRole("button", { name: "Private note", exact: true }).click();
 
   await admin.getByRole("textbox", { name: /^Internal note/ }).fill("PRIVATE STAFF NOTE");
 
   await admin.getByRole("button", { name: "Add note", exact: true }).click();
-  await admin.getByText("PRIVATE STAFF NOTE", { exact: true }).waitFor();
+  await admin.getByRole("log").getByText("PRIVATE STAFF NOTE", { exact: true }).waitFor();
   if (
     (await customer.call("getCase", { id: item.id })).messages.some((m) =>
       m.body.includes("PRIVATE")
@@ -134,7 +138,8 @@ async function main() {
   )
     throw new Error("Lost-response Retry duplicated a message");
   await user.unroute("**/trpc/support.sendMessage*", lostResponseHandler);
-  await dialog.getByRole("button", { name: "Mark as read", exact: true }).click();
+  await expect(dialog.getByRole("log")).toHaveCount(1);
+  await expect(composer).toHaveValue("");
   await expect
     .poll(async () => (await customer.call("getCase", { id: item.id })).case.unreadCount)
     .toBe(0);
@@ -145,6 +150,57 @@ async function main() {
     "true"
   );
   await user.screenshot({ path: "/tmp/m5kdev-support-execution/widget.png", fullPage: true });
+  await admin.getByRole("button", { name: "Resolved", exact: true }).click();
+  await expect(admin.getByRole("button", { name: new RegExp(title) })).toBeVisible();
+  await dialog.getByRole("button", { name: "Back to conversations" }).click();
+  await dialog.getByRole("button", { name: "New conversation" }).click();
+  await expect(dialog.getByRole("textbox", { name: "Subject" })).toHaveCount(0);
+  const opening = `Opening from widget ${Date.now()}`;
+  await dialog.getByRole("textbox", { name: "Message", exact: true }).fill(opening);
+  await dialog.getByRole("textbox", { name: "Message", exact: true }).press("Enter");
+  await expect(dialog.getByText(opening, { exact: true })).toBeVisible();
+  await admin.getByRole("button", { name: "Open", exact: true }).click();
+  await admin.getByRole("searchbox").fill(opening);
+  await admin.getByRole("button", { name: new RegExp(opening) }).click();
+  await expect(admin.getByRole("log").getByText(opening, { exact: true })).toBeVisible();
+  await admin.setViewportSize({ width: 390, height: 844 });
+  await expect(admin.getByRole("button", { name: "Back to conversations" })).toBeVisible();
+  await admin.getByRole("button", { name: "Back to conversations" }).click();
+  await expect(admin.getByRole("searchbox")).toBeVisible();
+  await admin.getByRole("button", { name: new RegExp(opening) }).click();
+  await expect(admin.getByRole("log").getByText(opening, { exact: true })).toBeVisible();
+  const picked = {
+    name: "delivery-details.txt",
+    mimeType: "text/plain",
+    buffer: Buffer.from("support attachment fixture"),
+  };
+  await dialog.locator('input[type="file"]').setInputFiles(picked);
+  const remove = dialog.getByRole("button", { name: "Remove delivery-details.txt" });
+  await remove.click();
+  await expect(remove).toHaveCount(0);
+  const transfer = await user.evaluateHandle(() => {
+    const data = new DataTransfer();
+    data.items.add(
+      new File(["support attachment fixture"], "delivery-details.txt", { type: "text/plain" })
+    );
+    return data;
+  });
+  await composer.dispatchEvent("drop", { dataTransfer: transfer });
+  await transfer.dispose();
+  await expect(remove).toBeVisible();
+  await dialog.getByRole("button", { name: "Send message", exact: true }).click();
+  await expect(dialog.getByRole("button", { name: "Attachment 1", exact: true })).toBeVisible();
+  await admin.getByRole("button", { name: "Back to conversations" }).click();
+  await admin.getByRole("button", { name: "New conversation" }).click();
+  await admin
+    .getByRole("textbox", { name: "Search by name or email" })
+    .fill("support-customer@fixture.test");
+  await admin.getByRole("button", { name: /support-customer@fixture.test/ }).click();
+  await admin
+    .getByRole("textbox", { name: "Message", exact: true })
+    .fill("Following up on your question");
+  await admin.getByRole("button", { name: "Send message", exact: true }).click();
+  await expect(admin.getByRole("log").getByText("Following up on your question")).toBeVisible();
   await user.keyboard.press("Escape");
   await dialog.waitFor({ state: "hidden" });
   const result = {
@@ -158,6 +214,9 @@ async function main() {
     draftRecovery:
       "new text survived pending success; close/reopen retained draft and exact failed command; Retry avoided duplicate",
     readAcknowledgement: "displayed published message IDs cleared unread",
+    fileComposer: "picked, removed, sent and saw an attachment in the transcript",
+    queues: "open and resolved inbox, customer and mobile staff navigation",
+    proactive: "started a subjectless chat with a recipient found by email",
     pageErrors: errors,
   };
   console.log(JSON.stringify(result, null, 2));

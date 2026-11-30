@@ -1,5 +1,6 @@
 // biome-ignore-all assist/source/organizeImports: feature-gated lucide icons stay in marker blocks
 // m5k:support:start
+import { useMatch } from "react-router";
 import { SupportWidget } from "@m5kdev/web-ui/modules/support/components/SupportWidget";
 // m5k:support:end
 import { useSession } from "@m5kdev/frontend/modules/auth/hooks/useSession";
@@ -38,6 +39,9 @@ export function Layout() {
   const { data: session, signOut } = useSession();
   const { t, i18n } = useTranslation("starter-app");
   const navigate = useNavigate();
+  // m5k:support:start
+  const supportDesk = useMatch("/admin/support");
+  // m5k:support:end
 
   // ephemeral UI state: which collapsible sidebar groups are open
   const [navigationState, setNavigationState] = useState<Record<string, boolean>>({});
@@ -133,7 +137,7 @@ export function Layout() {
         }}
       />
       {/* m5k:support:start */}
-      <SupportWidget />
+      {!supportDesk && <SupportWidget />}
       {/* m5k:support:end */}
     </>
   );
