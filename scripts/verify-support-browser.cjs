@@ -141,9 +141,18 @@ async function main() {
   if ((await dialog.innerText()).includes("PRIVATE STAFF NOTE"))
     throw new Error("Widget note leak");
   await expect.poll(() => receiptAttempts).toBeGreaterThan(1);
+  // The earlier AI answer can be above the fold after its confirmation and the human handoff.
+  await dialog
+    .getByText(/Open Settings to reset your password/)
+    .first()
+    .scrollIntoViewIfNeeded();
   await expect
     .poll(async () => (await customer.call("getCase", { id: item.id })).case.unreadCount)
     .toBe(0);
+  await dialog
+    .getByText("pl: A public staff answer", { exact: true })
+    .first()
+    .scrollIntoViewIfNeeded();
   const composer = dialog.getByRole("textbox", { name: /^Message/ });
   await composer.focus();
   await expect(composer).toHaveCSS("outline-style", "none");
