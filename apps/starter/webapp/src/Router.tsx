@@ -1,5 +1,6 @@
 // biome-ignore-all assist/source/organizeImports: feature-gated route imports stay in marker blocks
 // m5k:support:start
+import { Headset } from "lucide-react";
 import { SupportAdminRouter } from "@m5kdev/web-ui/modules/support/components/SupportAdminRouter";
 // m5k:support:end
 import { syncI18nLocale } from "@m5kdev/frontend/modules/app/utils/locale";
@@ -118,7 +119,7 @@ export function Router() {
         {AuthAdminRouter({
           enableWaitlist: true,
           // m5k:support:start
-          extraLinks: [{ to: "/admin/support", label: t("support.desk") }],
+          extraLinks: [{ to: "/admin/support", label: t("support.desk"), icon: <Headset /> }],
           extraRoutes: SupportAdminRouter(),
           // m5k:support:end
           enableAccountClaimActions: true,

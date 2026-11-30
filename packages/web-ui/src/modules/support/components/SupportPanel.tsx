@@ -377,14 +377,14 @@ export function SupportPanelView({
   return (
     <section
       aria-label={t("support.desk")}
-      className="mx-auto flex h-[calc(100dvh-11rem)] min-h-[26rem] max-w-[100rem] flex-col overflow-hidden rounded-2xl border border-border bg-surface shadow-sm"
+      className="flex min-h-0 w-full flex-1 flex-col overflow-hidden bg-surface"
     >
-      <header className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-3">
+      <header className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-3 pe-18 md:pe-4">
         <div className="flex items-center gap-2.5">
           <span className="grid size-9 place-items-center rounded-xl rounded-es-sm bg-foreground text-background">
             <Inbox size={18} />
           </span>
-          <h2 className="text-lg font-semibold tracking-tight">{t("support.chat.inbox")}</h2>
+          <h2 className="text-lg font-semibold tracking-tight">{t(`support.chat.${section}`)}</h2>
         </div>
         <div className="flex gap-1">
           {(
@@ -420,7 +420,7 @@ export function SupportPanelView({
         </div>
       ) : (
         <div className="min-h-0 flex-1 overflow-y-auto bg-background/50 p-4 sm:p-6">
-          <div className="mx-auto grid max-w-4xl gap-4">
+          <div className="grid gap-4">
             {section === "reports" ? (
               <SupportOverview state={state} onOpen={open} />
             ) : (

@@ -267,11 +267,11 @@ _Avoid_: hotfix commits on a release branch; feature PRs into a release branch; 
 ### Product surfaces
 
 **Admin panel**:
-The User-role admin UI at `/admin`: Users, Organizations, and optional Waitlist. Organization Role `admin` does not see it. Sidecar links beside those tabs open Module admin routes the app composes on `AuthAdminRouter`. See [ADR-0021](docs/adr/0021-admin-panel-sidecar-module-admin.md).
+The User-role admin UI at `/admin`: Users, Organizations, and optional Waitlist. Organization Role `admin` does not see it. The app sidebar also links to Module admin routes the app composes on `AuthAdminRouter`. See [ADR-0021](docs/adr/0021-admin-panel-sidecar-module-admin.md).
 _Avoid_: Admin browser; org Role admin; Billing Portal; import-time module self-registration of admin links
 
 **Module admin**:
-A Backend Module's admin routes (for example Billing at `/admin/billing`), linked from the Admin panel sidecar, not extra Auth tabs. See [ADR-0021](docs/adr/0021-admin-panel-sidecar-module-admin.md).
+A Backend Module's admin routes (for example Billing at `/admin/billing`), linked from the Admin panel sidebar. See [ADR-0021](docs/adr/0021-admin-panel-sidecar-module-admin.md).
 _Avoid_: stuffing module screens into the Users/Organizations/Waitlist segment; a second admin shell
 
 **Landing**:

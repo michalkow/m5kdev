@@ -45,6 +45,7 @@ The optional `hidden` prop hides the widget and pauses its queries on the desk. 
 In the app's existing protected route tree, extend its existing admin router call:
 
 ```tsx
+import { Headset } from "lucide-react";
 import { Route, Routes } from "react-router";
 import { useTranslation } from "react-i18next";
 import { AuthUtilityProtectedRoutes as ProtectedRoutes } from "@m5kdev/web-ui/modules/auth/components/AuthUtilityProtectedRoutes";
@@ -58,7 +59,7 @@ export function AppRouter() {
       <Route element={<ProtectedRoutes><SignedInLayout /></ProtectedRoutes>}>
         {/* Keep the app's existing protected routes here. */}
         {AuthAdminRouter({
-          extraLinks: [{ to: "/admin/support", label: t("support.desk") }],
+          extraLinks: [{ to: "/admin/support", label: t("support.desk"), icon: <Headset /> }],
           extraRoutes: SupportAdminRouter({ source: "admin-web" }),
         })}
       </Route>

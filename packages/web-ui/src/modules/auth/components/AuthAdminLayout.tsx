@@ -1,63 +1,125 @@
-import { Tabs } from "@heroui/react";
-
+import { useAppConfig } from "@m5kdev/frontend/modules/app/hooks/useAppConfig";
+import { useSession } from "@m5kdev/frontend/modules/auth/hooks/useSession";
+import { ArrowLeft, Blocks, Building2, ListChecks, Users } from "lucide-react";
+import { useContext, useLayoutEffect, useMemo } from "react";
 import { useTranslation } from "react-i18next";
-import { Link, Outlet, useLocation, useNavigate } from "react-router";
+import { NavLink, Outlet, useNavigate } from "react-router";
+import {
+  SidebarGroup,
+  SidebarMenu,
+  SidebarMenuButton,
+  SidebarMenuItem,
+  useSidebar,
+} from "../../../components/Sidebar";
+import {
+  AppShell,
+  type AppShellNavigation,
+  AppShellNavigationContext,
+} from "../../app/components/AppShell";
+import { AppSidebarHeader } from "../../app/components/AppSidebarHeader";
+import { AppSidebarUser } from "../../app/components/AppSidebarUser";
 import type { AuthAdminExtraLink } from "../types";
+
+function AdminLink({ to, icon, label }: AuthAdminExtraLink) {
+  const { setOpenMobile } = useSidebar();
+  return (
+    <SidebarMenuItem>
+      <SidebarMenuButton
+        asChild
+        tooltip={label}
+        className="aria-[current=page]:bg-default-200 aria-[current=page]:font-medium"
+      >
+        <NavLink to={to} onClick={() => setOpenMobile(false)}>
+          {icon ?? <Blocks />}
+          <span>{label}</span>
+        </NavLink>
+      </SidebarMenuButton>
+    </SidebarMenuItem>
+  );
+}
+
+function StandaloneAdminShell({ navigation }: { navigation: AppShellNavigation }) {
+  const { appName, experience } = useAppConfig();
+  const { data: session, signOut } = useSession();
+  const navigate = useNavigate();
+  return (
+    <AppShell
+      insetClassName={navigation.insetClassName}
+      sidebar={{
+        header: (
+          <AppSidebarHeader
+            title={appName}
+            logo={{ src: experience?.brand.logo ?? "/logo.svg", alt: appName }}
+          />
+        ),
+        content: navigation.content,
+        footer: (
+          <>
+            {navigation.beforeFooter}
+            <AppSidebarUser
+              user={session?.user}
+              onSignOut={async () => {
+                await signOut();
+                navigate("/login");
+              }}
+            />
+          </>
+        ),
+      }}
+    />
+  );
+}
 
 export function AuthAdminLayout({
   enableWaitlist,
-  extraLinks = [],
+  extraLinks,
 }: {
   enableWaitlist: boolean;
   extraLinks?: readonly AuthAdminExtraLink[];
 }) {
-  const { t } = useTranslation();
-  const location = useLocation();
-  const selectedKey = location.pathname.split("/").pop();
-  const navigate = useNavigate();
-  return (
-    <div className="container py-4 px-4">
-      <div className="mb-4 flex flex-wrap items-center justify-center gap-4">
-        <Tabs
-          selectedKey={selectedKey}
-          onSelectionChange={(key) => navigate(`/admin/${key}`)}
-          className="w-full max-w-md"
-        >
-          <Tabs.ListContainer>
-            <Tabs.List aria-label={t("web-ui:auth.admin.tabs")}>
-              <Tabs.Tab id="users">
-                {t("web-ui:auth.admin.users")}
-                <Tabs.Indicator />
-              </Tabs.Tab>
-              <Tabs.Tab id="organizations">
-                {t("web-ui:auth.admin.organizations")}
-                <Tabs.Indicator />
-              </Tabs.Tab>
+  const { t } = useTranslation("web-ui");
+  const setNavigation = useContext(AppShellNavigationContext);
+  const navigation = useMemo(
+    () => ({
+      insetClassName: "h-dvh min-h-0 min-w-0 overflow-auto",
+      content: (
+        <nav aria-label={t("auth.admin.tabs")}>
+          <SidebarGroup>
+            <SidebarMenu>
+              <AdminLink to="/admin/users" icon={<Users />} label={t("auth.admin.users")} />
+              <AdminLink
+                to="/admin/organizations"
+                icon={<Building2 />}
+                label={t("auth.admin.organizations")}
+              />
               {enableWaitlist && (
-                <Tabs.Tab id="waitlist">
-                  {t("web-ui:auth.admin.waitlist")}
-                  <Tabs.Indicator />
-                </Tabs.Tab>
+                <AdminLink
+                  to="/admin/waitlist"
+                  icon={<ListChecks />}
+                  label={t("auth.admin.waitlist")}
+                />
               )}
-            </Tabs.List>
-          </Tabs.ListContainer>
-        </Tabs>
-        {extraLinks.length > 0 ? (
-          <nav aria-label={t("web-ui:auth.admin.moduleLinks")} className="flex flex-wrap gap-2">
-            {extraLinks.map((link) => (
-              <Link
-                key={link.to}
-                to={link.to}
-                className="text-sm font-medium text-primary hover:underline"
-              >
-                {link.label}
-              </Link>
-            ))}
-          </nav>
-        ) : null}
-      </div>
-
-      <Outlet />
-    </div>
+              {extraLinks?.map((link) => (
+                <AdminLink key={link.to} {...link} />
+              ))}
+            </SidebarMenu>
+          </SidebarGroup>
+        </nav>
+      ),
+      beforeFooter: (
+        <SidebarMenu>
+          <AdminLink to="/" icon={<ArrowLeft />} label={t("auth.admin.backToApp")} />
+        </SidebarMenu>
+      ),
+    }),
+    [enableWaitlist, extraLinks, t]
   );
+
+  useLayoutEffect(() => {
+    if (!setNavigation) return;
+    setNavigation(navigation);
+    return () => setNavigation(null);
+  }, [navigation, setNavigation]);
+
+  return setNavigation ? <Outlet /> : <StandaloneAdminShell navigation={navigation} />;
 }

@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { createContext, type ReactNode, useState } from "react";
 import { Outlet } from "react-router";
 import { SidebarInset, SidebarProvider } from "../../../components/Sidebar";
 import { AppSidebar, type AppSidebarProps } from "./AppSidebar";
@@ -6,15 +6,39 @@ import { AppSidebar, type AppSidebarProps } from "./AppSidebar";
 export type AppShellProps = {
   header?: ReactNode;
   sidebar: AppSidebarProps;
+  insetClassName?: string;
 };
 
-export function AppShell({ header, sidebar }: AppShellProps) {
+export type AppShellNavigation = {
+  content: ReactNode;
+  beforeFooter: ReactNode;
+  insetClassName: string;
+};
+
+// A nested layout route can supply navigation while the app keeps its brand and profile.
+export const AppShellNavigationContext = createContext<
+  ((navigation: AppShellNavigation | null) => void) | null
+>(null);
+
+export function AppShell({ header, sidebar, insetClassName }: AppShellProps) {
+  const [navigation, setNavigation] = useState<AppShellNavigation | null>(null);
   return (
     <SidebarProvider>
-      <AppSidebar {...sidebar} />
-      <SidebarInset>
+      <AppSidebar
+        {...sidebar}
+        content={navigation ? navigation.content : sidebar.content}
+        footer={
+          <>
+            {navigation?.beforeFooter}
+            {sidebar.footer}
+          </>
+        }
+      />
+      <SidebarInset className={navigation?.insetClassName ?? insetClassName}>
         {header}
-        <Outlet />
+        <AppShellNavigationContext value={setNavigation}>
+          <Outlet />
+        </AppShellNavigationContext>
       </SidebarInset>
     </SidebarProvider>
   );

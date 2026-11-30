@@ -326,6 +326,7 @@
   "auth.admin.users": "Użytkownicy",
   "auth.admin.organizations": "Organizacje",
   "auth.admin.waitlist": "Lista oczekujących",
+  "auth.admin.backToApp": "Wróć do aplikacji",
   "auth.admin.moduleLinks": "Administracja modułów",
   "billing.paywall.admin": "Panel administracyjny",
   "billing.plans.trialDays": "{{days}}-dniowy Trial",
