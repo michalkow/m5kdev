@@ -24,12 +24,14 @@ Fetch `GET /api/v1/support/openapi.json` for the current OpenAPI 3.1 schemas, qu
 POST /api/v1/support/cases
 {
   "clientId": "unique-request-id",
-  "subject": "Invoice help",
   "body": "I need help with my invoice",
   "uiLocale": "en",
   "source": "react-native"
 }
 ```
+
+The opening message needs only a client ID and body. A caller may still supply an optional `subject`. List responses include the requester's display name (`requesterName`) and a short `preview` from the latest published public message that has not been redacted. A conversation with no such message has a null preview.
+
 
 Keep the same `clientId` and payload when retrying a create/send after a network failure. Reusing that ID with different content, `source`, authored `locale` or `preview` controls returns 409. Use a new ID for each genuinely new message.
 

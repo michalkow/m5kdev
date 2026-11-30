@@ -10,7 +10,7 @@ export const supportMessageSourceSchema = z
 
 export const supportCreateCaseSchema = z.object({
   clientId: z.string().min(1).max(128),
-  subject: z.string().trim().min(1).max(200),
+  subject: z.string().trim().min(1).max(200).optional(),
   body: z.string().trim().min(1).max(20000),
   source: supportMessageSourceSchema.optional(),
   userId: z.string().min(1).optional(),

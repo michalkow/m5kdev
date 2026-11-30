@@ -6,6 +6,7 @@ import {
   desc,
   eq,
   exists,
+  getTableColumns,
   gt,
   gte,
   type InferInsertModel,
@@ -147,8 +148,21 @@ export class SupportRepository extends BaseRepository<Orm, Schema, Record<string
   ) {
     return this.throwableQuery(() =>
       this.orm
-        .select()
+        .select({
+          ...getTableColumns(supportCases),
+          requesterName: users.name,
+          // Read the current public rendition so redaction and held translations
+          // also apply to previews. Never retain a second copy of message text.
+          preview: sql<
+            string | null
+          >`(select left(coalesce(${supportMessages.publishedBody}, ${supportMessages.body}), 140)
+            from ${supportMessages} where ${supportMessages.caseId} = ${supportCases.id}
+              and ${supportMessages.visibility} = 'public' and ${supportMessages.publishedAt} is not null
+              and ${supportMessages.redactedAt} is null
+            order by ${supportMessages.sequence} desc limit 1)`,
+        })
         .from(supportCases)
+        .innerJoin(users, eq(users.id, supportCases.userId))
         .where(
           and(
             isNull(supportCases.purgingAt),
@@ -161,6 +175,7 @@ export class SupportRepository extends BaseRepository<Orm, Schema, Record<string
             userId === null ? undefined : eq(supportCases.userId, userId),
             input.search
               ? or(
+                  ilike(users.name, `%${input.search}%`),
                   ilike(supportCases.subject, `%${input.search}%`),
                   exists(
                     this.orm

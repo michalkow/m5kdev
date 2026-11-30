@@ -1,52 +1,52 @@
 import { Button, Popover } from "@heroui/react";
 import { useSupport } from "@m5kdev/frontend/modules/support/hooks/useSupport";
 import { useSupportWidget } from "@m5kdev/frontend/modules/support/hooks/useSupportWidget";
-import { useRef, useState } from "react";
+import { ChevronDown, MessageCircle } from "lucide-react";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import {
-  type SupportComposerDraft,
-  SupportPanelView,
-  snapshotSupportComposer,
-} from "./SupportPanel";
-export function SupportWidget({ source = "web" }: { source?: string } = {}) {
+import { useChatDrafts } from "../../../hooks/useChatDrafts";
+import { SupportPanelView } from "./SupportPanel";
+
+export function SupportWidget({
+  source = "web",
+  hidden = false,
+}: {
+  source?: string;
+  hidden?: boolean;
+} = {}) {
   const [open, setOpen] = useState(false);
-  const state = useSupport(false, open, { source });
-  const composerRef = useRef<HTMLFormElement | null>(null);
-  const draftRef = useRef<SupportComposerDraft | null>(null);
-  const changeOpen = (next: boolean) => {
-    if (!next && composerRef.current)
-      draftRef.current = snapshotSupportComposer(composerRef.current, state.selectedId);
-    setOpen(next);
-  };
+  const state = useSupport(false, open && !hidden, { source });
+  const drafts = useChatDrafts();
   const { t } = useTranslation("web-ui");
-  const { unreadCount } = useSupportWidget({ isOpen: open, onClose: () => changeOpen(false) });
+  const { unreadCount } = useSupportWidget({
+    isOpen: open && !hidden,
+    enabled: !hidden,
+    onClose: () => setOpen(false),
+  });
+  if (hidden) return null;
   return (
     <aside className="fixed bottom-4 end-4 z-40">
-      <Popover isOpen={open} onOpenChange={changeOpen}>
+      <Popover isOpen={open} onOpenChange={setOpen}>
         <Button
           variant="primary"
+          className="relative h-12 gap-2 rounded-full px-4 shadow-lg"
           aria-label={
             unreadCount ? t("support.unreadTrigger", { count: unreadCount }) : t("support.title")
           }
         >
-          {t("support.title")}
+          {open ? <ChevronDown size={20} /> : <MessageCircle size={20} />} {t("support.title")}
           {unreadCount > 0 && (
-            <span className="rounded-full bg-surface px-2 text-xs text-foreground">
+            <span className="rounded-full bg-surface px-1.5 text-xs font-semibold text-foreground">
               {unreadCount}
             </span>
           )}
         </Button>
-        <Popover.Content placement="top end" className="w-96 max-w-[calc(100vw-2rem)] p-0">
-          <Popover.Dialog
-            aria-label={t("support.title")}
-            className="max-h-[80dvh] overflow-y-auto p-0"
-          >
-            <div className="flex justify-end px-3 pt-2">
-              <Button size="sm" variant="tertiary" onPress={() => changeOpen(false)}>
-                {t("support.close")}
-              </Button>
-            </div>
-            <SupportPanelView state={state} composerRef={composerRef} draftRef={draftRef} />
+        <Popover.Content
+          placement="top end"
+          className="w-[24rem] max-w-[calc(100vw-1.5rem)] overflow-hidden rounded-3xl border border-border p-0 shadow-2xl"
+        >
+          <Popover.Dialog aria-label={t("support.title")} className="p-0">
+            <SupportPanelView state={state} drafts={drafts} onClose={() => setOpen(false)} />
           </Popover.Dialog>
         </Popover.Content>
       </Popover>

@@ -24,7 +24,6 @@ it("retains each message's client source across history, sync and retries withou
   try {
     const opening = {
       clientId: "source-case",
-      subject: "Help",
       body: "From mobile",
       source: "react-native",
     };
@@ -38,6 +37,26 @@ it("retains each message's client source across history, sync and retries withou
     expect(retry.value.id).toBe(created.value.id);
     const changedOpening = await support.createCase({ ...opening, source: "web" }, ctx("user"));
     expect(changedOpening.isErr() && changedOpening.error.code).toBe("CONFLICT");
+    const listed = await support.listCases({}, ctx("staff", "admin"));
+    if (listed.isErr()) throw listed.error;
+    expect(listed.value.items[0]).toMatchObject({
+      subject: "",
+      requesterName: "User",
+      preview: "From mobile",
+    });
+    const privateNote = await support.sendMessage(
+      {
+        id: created.value.id,
+        clientId: "private-preview",
+        visibility: "internal",
+        body: "Staff eyes only",
+      },
+      ctx("staff", "admin")
+    );
+    if (privateNote.isErr()) throw privateNote.error;
+    const historyList = await support.listCases({}, ctx("user"));
+    if (historyList.isErr()) throw historyList.error;
+    expect(historyList.value.items[0].preview).toBe("From mobile");
     const command = {
       id: created.value.id,
       clientId: "source-message",

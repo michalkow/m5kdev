@@ -160,7 +160,7 @@ export class SupportService extends BasePermissionService<
           {
             userId,
             initiatorUserId: ctx.actor.userId,
-            subject: input.subject,
+            subject: input.subject ?? "",
             uiLocale,
             experienceId:
               typeof ctx.experience === "object" && ctx.experience && "id" in ctx.experience
@@ -350,9 +350,11 @@ export class SupportService extends BasePermissionService<
       const counts = new Map(unread.value.map((row) => [row.caseId, row.total]));
       const last = page.at(-1);
       return ok({
-        items: rows.map((row) =>
-          supportSchemas.output.case.parse({ ...row, unreadCount: counts.get(row.id) ?? 0 })
-        ),
+        items: rows.map((row) => ({
+          ...supportSchemas.output.case.parse({ ...row, unreadCount: counts.get(row.id) ?? 0 }),
+          requesterName: row.requesterName,
+          preview: row.preview,
+        })),
         cursor:
           result.value.length > input.limit && last
             ? Buffer.from(

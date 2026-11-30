@@ -26,18 +26,21 @@ Support grants default to ordinary Users reading/writing their own Cases and pla
 Mount the widget in the existing signed-in layout, under the app's Auth, tRPC/query, i18n, Router/nuqs and ServerEvent providers. Keep that shell mounted across navigation; do not create a second router or query provider just for Support.
 
 ```tsx
-import { Outlet } from "react-router";
+import { Outlet, useMatch } from "react-router";
 import { SupportWidget } from "@m5kdev/web-ui/modules/support/components/SupportWidget";
 
 export function SignedInLayout() {
+  const desk = useMatch("/admin/support");
   return (
     <>
       <Outlet />
-      <SupportWidget source="customer-web" />
+      <SupportWidget source="customer-web" hidden={!!desk} />
     </>
   );
 }
 ```
+
+The optional `hidden` prop hides the widget and pauses its queries on the desk. Its drafts and staged files stay available when the user returns.
 
 In the app's existing protected route tree, extend its existing admin router call:
 
@@ -65,6 +68,8 @@ export function AppRouter() {
 ```
 
 The factory returns Route elements; include its result in the route tree with `{AuthAdminRouter(...)}` rather than rendering it as an unrelated provider. The desk checks the platform role; services enforce grants independently. `source` defaults to `web` on `SupportWidget`, `SupportPanel` and `SupportAdminRouter`, so existing composition continues to work.
+
+Customers start a chat with a message. The admin route opens a global inbox with Open, Resolved and All views. The list shows requester names and previews of published public messages. The composer accepts typed replies, private staff notes and file uploads in existing conversations.
 
 For a custom framework React screen, use `useSupport(false, true, { source: "embedded-web" })` from `@m5kdev/frontend/modules/support/hooks/useSupport`. Its third argument configures the client source for new Cases and later messages; the second controls whether active transcript/list queries run. The hook retains request IDs and exact failed payloads for retry. The query provider isolates caches by User/session/role and clears an injected client when that scope changes; custom identity flows must supply an appropriate `cacheScope`.
 
