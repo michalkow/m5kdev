@@ -326,6 +326,7 @@
   "auth.admin.users": "Users",
   "auth.admin.organizations": "Organizations",
   "auth.admin.waitlist": "Waitlist",
+  "auth.admin.backToApp": "Back to app",
   "auth.admin.moduleLinks": "Module admin",
   "billing.paywall.admin": "Admin panel",
   "billing.plans.trialDays": "{{days}}-day Trial",

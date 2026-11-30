@@ -51,8 +51,8 @@ export function AppSidebarUser({ user, onSignOut, organizationSettingsPath }: Ap
     <SidebarMenu>
       <SidebarMenuItem>
         <Dropdown>
-          <Dropdown.Trigger className="w-full">
-            <SidebarMenuButton size="lg" className="w-full" aria-label={menuLabel}>
+          <SidebarMenuButton asChild size="lg" className="w-full">
+            <Dropdown.Trigger aria-label={menuLabel}>
               <Avatar size="sm" className="shrink-0 rounded-lg">
                 {image ? <Avatar.Image src={image} alt={name} /> : null}
                 <Avatar.Fallback className="rounded-lg">{initials}</Avatar.Fallback>
@@ -62,8 +62,8 @@ export function AppSidebarUser({ user, onSignOut, organizationSettingsPath }: Ap
                 <span className="truncate text-xs text-default-600">{email}</span>
               </div>
               <ChevronsUpDown className="ml-auto size-4 shrink-0 text-default-500" />
-            </SidebarMenuButton>
-          </Dropdown.Trigger>
+            </Dropdown.Trigger>
+          </SidebarMenuButton>
           <Dropdown.Popover
             placement={isMobile ? "bottom end" : "right bottom"}
             className="min-w-56 p-0"

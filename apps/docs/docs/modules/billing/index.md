@@ -650,14 +650,15 @@ subscription check stays a Switch. Disable credit card check is a Switch only
 when the catalog requires a card; pass `trialRequiresPaymentMethod` into
 `BillingAdminRouter`.
 
-The Admin panel keeps Users / Organizations / Waitlist. Pass optional
-`extraLinks` and `extraRoutes` on `AuthAdminRouter` so Module admin hangs off
-sidecar links (ADR-0021). Apps that register Billing compose:
+The admin sidebar lists Users, Organizations and optional Waitlist first. Apps
+that register Billing can add its link and route at the router composition point.
 
 ```tsx
+import { CreditCard } from "lucide-react";
+
 AuthAdminRouter({
   enableWaitlist: true,
-  extraLinks: [{ label: "Billing", to: "/admin/billing" }],
+  extraLinks: [{ label: "Billing", to: "/admin/billing", icon: <CreditCard /> }],
   extraRoutes: BillingAdminRouter({
     plans: resolved.plans,
     trialRequiresPaymentMethod: resolved.trialRequiresPaymentMethod,

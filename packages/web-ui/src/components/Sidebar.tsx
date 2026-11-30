@@ -65,6 +65,7 @@ function cloneAsChild(
 const SidebarProvider = React.forwardRef<
   HTMLDivElement,
   React.ComponentProps<"div"> & {
+    inlineMobileTrigger?: boolean;
     defaultOpen?: boolean;
     open?: boolean;
     onOpenChange?: (open: boolean) => void;
@@ -73,6 +74,7 @@ const SidebarProvider = React.forwardRef<
   (
     {
       defaultOpen = true,
+      inlineMobileTrigger = false,
       open: openProp,
       onOpenChange: setOpenProp,
       className,
@@ -136,6 +138,7 @@ const SidebarProvider = React.forwardRef<
           style={style}
           className={cn(
             "group/sidebar-wrapper flex min-h-svh w-full has-[[data-variant=inset]]:bg-default-100",
+            inlineMobileTrigger && "max-md:h-dvh max-md:min-h-0 max-md:flex-col",
             className
           )}
           ref={ref}
@@ -150,8 +153,10 @@ const SidebarProvider = React.forwardRef<
               size="md"
               variant="secondary"
               className={cn(
-                "fixed z-40 h-11 min-w-11 touch-manipulation border border-border shadow-md",
-                "end-[max(1rem,env(safe-area-inset-right,0px))] top-[max(1rem,env(safe-area-inset-top,0px))]"
+                "z-40 h-11 min-w-11 shrink-0 touch-manipulation border border-border shadow-md",
+                inlineMobileTrigger
+                  ? "my-2 me-[max(1rem,env(safe-area-inset-right,0px))] mt-[max(0.5rem,env(safe-area-inset-top,0px))] self-end"
+                  : "fixed end-[max(1rem,env(safe-area-inset-right,0px))] top-[max(1rem,env(safe-area-inset-top,0px))]"
               )}
               onPress={() => {
                 setOpenMobile(true);

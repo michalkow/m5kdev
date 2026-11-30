@@ -271,8 +271,9 @@ audit log. Apps without `onSignIn` retain their original direct provider return.
   set password, Close / Restore / Purge distinct from Ban), organization
   management (Close / Restore / Purge), waitlist. Role change is blocked
   for the signed-in User and for the last Active User-role admin. Optional
-  `extraLinks` / `extraRoutes` hang Module admin (for example Billing) off
-  sidecar links beside those tabs. Omit them for none.
+  `extraLinks` and `extraRoutes` add Module admin screens to the app sidebar below
+  the built-in links. Each link accepts a label, destination and optional icon.
+  **Back to app** above the profile returns to the app home.
 - Utilities — `AuthUtilityProtectedRoutes`, impersonation banner, locale and
   theme pickers.
 

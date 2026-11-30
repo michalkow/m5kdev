@@ -3,7 +3,11 @@ sidebar_position: 9
 title: Support desk
 ---
 
-Platform administrators open **Admin** from the signed-in user menu, then select **Support desk**. Organisation administration does not grant platform support access. The desk covers private requests from all Users, including Users without an active organisation.
+Open **Admin Dashboard** from your profile menu, then select **Support desk** in the admin sidebar. On a phone, open the navigation menu first to see the sidebar. Use **Inbox**, **Reports**, and **Settings** at the top of the desk to switch views.
+
+Select **Users**, **Organizations**, or **Waitlist** in the sidebar to open another admin screen. Select **Back to app** above your profile to return to the app.
+
+The Support desk is available to platform administrators. Organisation administration does not grant platform support access. The desk covers private requests from all Users, including Users without an active organisation.
 
 ## Find and answer a request
 

@@ -1,10 +1,12 @@
 import { AppConfigProvider } from "@m5kdev/frontend/modules/app/components/AppConfigProvider";
 import { AppTrpcQueryProvider } from "@m5kdev/frontend/modules/app/components/AppTrpcQueryProvider";
 import type { Meta, StoryObj } from "@storybook/react";
+import { CreditCard } from "lucide-react";
 import { NuqsAdapter } from "nuqs/adapters/react-router/v7";
 import type { ReactElement } from "react";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { Toaster } from "sonner";
+import type { AuthAdminExtraLink } from "../types";
 import { AuthAdminLayout } from "./AuthAdminLayout";
 import { AuthAdminOrganizationManagement } from "./AuthAdminOrganizationManagement";
 import { AuthAdminUserManagement } from "./AuthAdminUserManagement";
@@ -15,7 +17,7 @@ interface AuthAdminRouterStoryProps {
   readonly enableWaitlist: boolean;
   readonly enableAccountClaimActions: boolean;
   readonly enableAiUsage: boolean;
-  readonly extraLinks?: readonly { label: string; to: string }[];
+  readonly extraLinks?: readonly AuthAdminExtraLink[];
 }
 
 function AuthAdminRouterStory({
@@ -44,7 +46,9 @@ function AuthAdminRouterStory({
                     <AuthAdminLayout enableWaitlist={enableWaitlist} extraLinks={extraLinks} />
                   }
                 >
-                  {/* Same route tree as AuthAdminRouter in AuthRouter.tsx */}
+                  {extraLinks.map((link) => (
+                    <Route key={link.to} path={link.to} element={<h1>{link.label}</h1>} />
+                  ))}
                   <Route
                     path="/admin/users"
                     element={
@@ -113,8 +117,8 @@ export const WithAiUsage: Story = {
   },
 };
 
-export const WithSidecarLinks: Story = {
+export const WithModuleLinks: Story = {
   args: {
-    extraLinks: [{ label: "Billing", to: "/admin/billing" }],
+    extraLinks: [{ label: "Billing", to: "/admin/billing", icon: <CreditCard /> }],
   },
 };
