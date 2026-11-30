@@ -18,7 +18,7 @@ If sending fails, keep the message and retry. Retrying the same message after a 
 
 ## Files and languages
 
-After sending the first message, select the paperclip in the reply box, drop files onto it, or paste a screenshot. Review the filenames and remove any you don't want to share. Select **Send** when the upload finishes. You can send files on their own or with a message. The default limit is five files per message and 10 MiB per file. JPEG, PNG, WebP, PDF and plain-text/log files are supported. Open an attachment in a message to download it. A redacted message or attachment is no longer available.
+After sending the first message, select the paperclip in the reply box, drop files onto it, or paste a screenshot. Review the filenames and remove any you don't want to share. If a file fails to upload, select **Retry** beside its name or **Dismiss** to leave it out. Files that already uploaded stay attached. Select **Send** when the files are ready. You can send files on their own or with a message. The default limit is five files per message and 10 MiB per file. JPEG, PNG, WebP, PDF and plain-text/log files are supported. Open an attachment in a message to download it. A redacted message or attachment is no longer available.
 
 Open **Conversation details** and choose a **Support language** from the list. Your choice applies immediately. Select **Automatic** to use language detection and your app language again. The team may support message languages beyond those available for the application menus.
 

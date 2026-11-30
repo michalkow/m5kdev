@@ -26,18 +26,21 @@ Support grants default to ordinary Users reading/writing their own Cases and pla
 Mount the widget in the existing signed-in layout, under the app's Auth, tRPC/query, i18n, Router/nuqs and ServerEvent providers. Keep that shell mounted across navigation; do not create a second router or query provider just for Support.
 
 ```tsx
-import { Outlet } from "react-router";
+import { Outlet, useMatch } from "react-router";
 import { SupportWidget } from "@m5kdev/web-ui/modules/support/components/SupportWidget";
 
 export function SignedInLayout() {
+  const desk = useMatch("/admin/support");
   return (
     <>
       <Outlet />
-      <SupportWidget source="customer-web" />
+      <SupportWidget source="customer-web" hidden={!!desk} />
     </>
   );
 }
 ```
+
+The optional `hidden` prop hides the widget and pauses its queries on the desk. Its drafts and staged files stay available when the user returns.
 
 In the app's existing protected route tree, extend its existing admin router call:
 

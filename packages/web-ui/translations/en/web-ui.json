@@ -658,6 +658,8 @@
       "notePlaceholder": "Write a note for your team…",
       "replyPlaceholder": "Write a reply…",
       "startPlaceholder": "Type your message…",
+      "uploadFailed": "Couldn’t upload {{name}}.",
+      "dismiss": "Dismiss",
       "removeFile": "Remove {{name}}",
       "uploading": "Uploading…",
       "saved": "Saved replies",

@@ -11,7 +11,7 @@ export function SupportOverview({
   const { t, i18n } = useTranslation("web-ui");
   const overview = state.overview;
   if (!overview)
-    return <p role="status">{t(state.error ? "support.failed" : "support.loading")}</p>;
+    return <p role="status">{t(state.overviewError ? "support.failed" : "support.loading")}</p>;
   const duration = (ms: number | null) =>
     ms === null
       ? t("support.overview.noSample")

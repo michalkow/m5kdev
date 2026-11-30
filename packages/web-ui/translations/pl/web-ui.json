@@ -658,6 +658,8 @@
       "notePlaceholder": "Napisz notatkę dla zespołu…",
       "replyPlaceholder": "Napisz odpowiedź…",
       "startPlaceholder": "Wpisz wiadomość…",
+      "uploadFailed": "Nie udało się przesłać pliku {{name}}.",
+      "dismiss": "Pomiń",
       "removeFile": "Usuń {{name}}",
       "uploading": "Przesyłanie…",
       "saved": "Zapisane odpowiedzi",

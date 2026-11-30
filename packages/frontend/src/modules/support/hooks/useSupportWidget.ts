@@ -3,7 +3,11 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
 import { useAppTRPC } from "../../app/hooks/useAppTrpc";
 import { useServerEventHandler } from "../../app/hooks/useServerEventHandler";
-export function useSupportWidget(options?: { isOpen: boolean; onClose: () => void }) {
+export function useSupportWidget(options?: {
+  isOpen: boolean;
+  enabled?: boolean;
+  onClose: () => void;
+}) {
   const isOpen = options?.isOpen;
   const onClose = options?.onClose;
   useEffect(() => {
@@ -19,7 +23,10 @@ export function useSupportWidget(options?: { isOpen: boolean; onClose: () => voi
   const trpc = useAppTRPC<SupportAppRouter>();
   const cache = useQueryClient();
   const unread = useQuery(
-    trpc.support.getUnreadCount.queryOptions({}, { refetchInterval: isOpen ? 10000 : false })
+    trpc.support.getUnreadCount.queryOptions(
+      {},
+      { enabled: options?.enabled, refetchInterval: isOpen ? 10000 : false }
+    )
   );
   useServerEventHandler({
     resource: "support.case",

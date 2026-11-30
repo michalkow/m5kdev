@@ -137,7 +137,7 @@ export function Layout() {
         }}
       />
       {/* m5k:support:start */}
-      {!supportDesk && <SupportWidget />}
+      <SupportWidget hidden={!!supportDesk} />
       {/* m5k:support:end */}
     </>
   );

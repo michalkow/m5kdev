@@ -10,7 +10,7 @@ Platform administrators open **Admin** from the signed-in user menu, then select
 The **Inbox** opens on unresolved, active conversations across the platform. Select a row to see the conversation beside the list. On a narrow screen the conversation fills the inbox. Use **Back to conversations** to return to the list.
 
 - Select **Open**, **Resolved**, or **All**. **All** includes snoozed conversations. Search by customer name, subject, or public message. Under **Filters**, choose a priority, who owes the next reply, or an assignee. Choices take effect immediately.
-- In **Reply**, write a message and select **Send** or press **Enter**. Use **Shift + Enter** for a new line. Attach files with the paperclip, drag and drop, or paste. Use **Private note** for staff-only messages and attachments. Each mode keeps its own text.
+- In **Reply**, write a message and select **Send** or press **Enter**. Use **Shift + Enter** for a new line. Attach files with the paperclip, drag and drop, or paste. Use **Private note** for staff-only messages and attachments. You can switch between Reply and Private note while composing. Each keeps its own text and files.
 - For proactive contact, choose **New conversation**, find the recipient by name or email, and send the first message. The conversation starts with human handling.
 - Select **Resolve** in the header when the work is finished. **Reopen** or a new customer reply returns the conversation to Open.
 

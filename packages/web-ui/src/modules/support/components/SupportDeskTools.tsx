@@ -144,6 +144,7 @@ export function SupportDeskTools({ state, admin }: { state: SupportState; admin:
                 <Button
                   size="sm"
                   key={tag.id}
+                  isDisabled={state.savingTags}
                   variant="secondary"
                   aria-pressed={current.tagIds.includes(tag.id)}
                   onPress={() =>

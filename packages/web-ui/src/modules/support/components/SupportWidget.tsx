@@ -4,15 +4,26 @@ import { useSupportWidget } from "@m5kdev/frontend/modules/support/hooks/useSupp
 import { ChevronDown, MessageCircle } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { useChatDrafts } from "./SupportComposer";
+import { useChatDrafts } from "../../../hooks/useChatDrafts";
 import { SupportPanelView } from "./SupportPanel";
 
-export function SupportWidget({ source = "web" }: { source?: string } = {}) {
+export function SupportWidget({
+  source = "web",
+  hidden = false,
+}: {
+  source?: string;
+  hidden?: boolean;
+} = {}) {
   const [open, setOpen] = useState(false);
-  const state = useSupport(false, open, { source });
+  const state = useSupport(false, open && !hidden, { source });
   const drafts = useChatDrafts();
   const { t } = useTranslation("web-ui");
-  const { unreadCount } = useSupportWidget({ isOpen: open, onClose: () => setOpen(false) });
+  const { unreadCount } = useSupportWidget({
+    isOpen: open && !hidden,
+    enabled: !hidden,
+    onClose: () => setOpen(false),
+  });
+  if (hidden) return null;
   return (
     <aside className="fixed bottom-4 end-4 z-40">
       <Popover isOpen={open} onOpenChange={setOpen}>

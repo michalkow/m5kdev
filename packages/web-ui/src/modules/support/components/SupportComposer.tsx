@@ -10,37 +10,9 @@ import {
 } from "lucide-react";
 import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { type ChatDraft, type ChatDrafts, freshChatDraft } from "../../../hooks/useChatDrafts";
 import type { SupportState } from "./SupportInbox";
 import { SupportPersonPicker } from "./SupportPersonPicker";
-
-export type ChatDraft = {
-  caseId: string | null;
-  reply: string;
-  note: string;
-  internal: boolean;
-  preview: boolean;
-  recipient: string;
-  recipientName: string;
-};
-const fresh = (caseId: string | null): ChatDraft => ({
-  caseId,
-  reply: "",
-  note: "",
-  internal: false,
-  preview: false,
-  recipient: "",
-  recipientName: "",
-});
-
-export function useChatDrafts() {
-  const [drafts, setDrafts] = useState<Record<string, ChatDraft>>({});
-  const update = (id: string | null, change: (current: ChatDraft) => ChatDraft) => {
-    const key = id ?? "new";
-    setDrafts((all) => ({ ...all, [key]: change(all[key] ?? fresh(id)) }));
-  };
-  return { drafts, update };
-}
-export type ChatDrafts = ReturnType<typeof useChatDrafts>;
 
 export function SupportComposer({
   state,
@@ -53,7 +25,7 @@ export function SupportComposer({
 }) {
   const { t } = useTranslation("web-ui");
   const id = state.selectedId;
-  const draft = drafts.drafts[id ?? "new"] ?? fresh(id);
+  const draft = drafts.drafts[id ?? "new"] ?? freshChatDraft(id);
   const change = (patch: Partial<ChatDraft>) =>
     drafts.update(id, (current) => ({ ...current, ...patch }));
   const picker = useRef<HTMLInputElement>(null);
@@ -62,24 +34,39 @@ export function SupportComposer({
   const internal = admin && !!state.selectedId && draft.internal;
   const field = internal ? "note" : "reply";
   const body = draft[field];
+  const mode = internal ? "internal" : "public";
+  const files = state.filesFor(mode);
+  const failures = state.failedUploadsFor(mode);
+  const upload = (selected: File[]) => {
+    if (!selected.length) return;
+    change({});
+    void state.uploadFiles(selected, mode);
+  };
   const canAttach = !!state.selectedId && !state.isPending;
   const submit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    const filesText = state.attachments.map((file) => file.name).join(", ");
+    const filesText = files.map((file) => file.name).join(", ");
     const text = body.trim() || filesText;
-    if (!text || state.isPending || (admin && !state.selectedId && !draft.recipient)) return;
+    if (
+      failures.length ||
+      !text ||
+      state.isPending ||
+      (admin && !state.selectedId && !draft.recipient)
+    )
+      return;
     const submitted = draft;
-    const sent = state.selectedId
-      ? await state.sendMessage(text, internal ? "internal" : "public", !internal && draft.preview)
-      : await state.createCase(undefined, text, admin ? draft.recipient : undefined);
-    if (sent) {
-      drafts.update(id, (current) =>
-        current === submitted
+    const confirmed = () => {
+      drafts.update(id, (current) => {
+        if (current !== submitted) return current;
+        return id
           ? { ...current, [field]: "", internal: false, preview: false }
-          : current
-      );
-      area.current?.focus();
-    }
+          : freshChatDraft(null);
+      });
+    };
+    const sent = id
+      ? await state.sendMessage(text, mode, !internal && draft.preview, confirmed)
+      : await state.createCase(undefined, text, admin ? draft.recipient : undefined, confirmed);
+    if (sent) area.current?.focus();
   };
   return (
     <form
@@ -95,7 +82,7 @@ export function SupportComposer({
         if (!e.dataTransfer.files.length) return;
         e.preventDefault();
         setDragging(false);
-        if (canAttach) void state.uploadFiles(Array.from(e.dataTransfer.files));
+        if (canAttach) upload(Array.from(e.dataTransfer.files));
       }}
       onSubmit={submit}
       className="shrink-0 border-t border-border/70 bg-surface p-3 sm:p-4"
@@ -122,7 +109,7 @@ export function SupportComposer({
                 size="sm"
                 variant={internal === note ? "secondary" : "tertiary"}
                 aria-pressed={internal === note}
-                isDisabled={state.isPending || !!state.attachments.length}
+                isDisabled={state.isPending}
                 onPress={() => change({ internal: note })}
               >
                 {note ? <LockKeyhole size={13} /> : <MessageCircle size={13} />}
@@ -149,7 +136,7 @@ export function SupportComposer({
           onPaste={(e) => {
             if (canAttach && e.clipboardData.files.length) {
               e.preventDefault();
-              void state.uploadFiles(Array.from(e.clipboardData.files));
+              upload(Array.from(e.clipboardData.files));
             }
           }}
           onKeyDown={(e) => {
@@ -160,9 +147,9 @@ export function SupportComposer({
           }}
           className="block min-h-16 w-full resize-none rounded-none border-0 bg-transparent px-3 py-2.5 text-sm shadow-none outline-none focus-visible:outline-none"
         />
-        {state.attachments.length > 0 && (
+        {files.length > 0 && (
           <ul className="flex flex-wrap gap-1 px-3 pb-2">
-            {state.attachments.map((file) => (
+            {files.map((file) => (
               <li
                 key={file.id}
                 className="flex max-w-full items-center gap-1 rounded-lg bg-default px-2 text-xs"
@@ -176,7 +163,10 @@ export function SupportComposer({
                   className="size-6"
                   aria-label={t("support.chat.removeFile", { name: file.name })}
                   isDisabled={state.isPending}
-                  onPress={() => state.removeAttachment(file.id)}
+                  onPress={() => {
+                    change({});
+                    state.removeAttachment(file.id, mode);
+                  }}
                 >
                   <X size={12} />
                 </Button>
@@ -184,6 +174,35 @@ export function SupportComposer({
             ))}
           </ul>
         )}
+        {failures.map((entry) => (
+          <div key={entry.key} role="alert" className="flex items-center gap-1 px-3 pb-2 text-xs">
+            <span className="min-w-0 flex-1 break-words">
+              {t("support.chat.uploadFailed", { name: entry.file.name })}
+            </span>
+            <Button
+              size="sm"
+              variant="secondary"
+              isDisabled={state.isPending}
+              onPress={() => {
+                change({});
+                void state.retryUpload(entry, mode);
+              }}
+            >
+              {t("support.retry")}
+            </Button>
+            <Button
+              size="sm"
+              variant="tertiary"
+              isDisabled={state.isPending}
+              onPress={() => {
+                change({});
+                state.dismissUpload(entry.key, mode);
+              }}
+            >
+              {t("support.chat.dismiss")}
+            </Button>
+          </div>
+        ))}
         <div className="flex flex-wrap items-center gap-1 px-2 pb-2">
           {state.selectedId && (
             <>
@@ -194,7 +213,7 @@ export function SupportComposer({
                 multiple
                 accept="image/jpeg,image/png,image/webp,application/pdf,text/plain,.log"
                 onChange={(e) => {
-                  void state.uploadFiles(Array.from(e.target.files ?? []));
+                  upload(Array.from(e.target.files ?? []));
                   e.target.value = "";
                 }}
               />
@@ -251,7 +270,8 @@ export function SupportComposer({
             aria-label={t(internal ? "support.addNote" : "support.send")}
             isDisabled={
               state.isPending ||
-              (!body.trim() && !state.attachments.length) ||
+              failures.length > 0 ||
+              (!body.trim() && !files.length) ||
               (admin && !state.selectedId && !draft.recipient)
             }
           >

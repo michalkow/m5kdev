@@ -14,8 +14,9 @@ import {
 } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { type ChatDrafts, useChatDrafts } from "../../../hooks/useChatDrafts";
 import { SupportCatalog } from "./SupportCatalog";
-import { type ChatDrafts, SupportComposer, useChatDrafts } from "./SupportComposer";
+import { SupportComposer } from "./SupportComposer";
 import { SupportDeskTools } from "./SupportDeskTools";
 import { SupportInbox, type SupportState } from "./SupportInbox";
 import { SupportMessageList } from "./SupportMessageList";
@@ -48,6 +49,7 @@ function Transcript({ state, admin }: { state: SupportState; admin: boolean }) {
   }, [page, state.isHistory]);
 
   const acknowledged = useRef(new Set<string>());
+  const inFlight = useRef(new Set<string>());
   const latestMarkRead = useRef(state.markRead);
   useLayoutEffect(() => {
     latestMarkRead.current = state.markRead;
@@ -59,10 +61,18 @@ function Transcript({ state, admin }: { state: SupportState; admin: boolean }) {
     let timer: ReturnType<typeof setTimeout>;
     const flush = () => {
       if (document.visibilityState !== "visible" || !visible.size) return;
-      const ids = new Set(visible);
+      const ids = new Set(
+        [...visible].filter((id) => !inFlight.current.has(id) && !acknowledged.current.has(id))
+      );
       visible.clear();
-      for (const id of ids) acknowledged.current.add(id);
-      latestMarkRead.current(ids);
+      if (!ids.size) return;
+      for (const id of ids) inFlight.current.add(id);
+      void latestMarkRead.current(ids).then((accepted) => {
+        for (const id of ids) {
+          inFlight.current.delete(id);
+          if (accepted) acknowledged.current.add(id);
+        }
+      });
     };
     const observer = new IntersectionObserver(
       (entries) => {
@@ -186,10 +196,10 @@ export function SupportPanelView({
   const current = state.transcript?.case;
   const item = state.cases.find((c) => c.id === state.selectedId);
   const open = (id: string | null, creating = false) => {
+    setSection("inbox");
     if (id !== null && id === state.selectedId) return;
     setNewChat(creating);
     setDetails(false);
-    setSection("inbox");
     setOpenedName(state.cases.find((c) => c.id === id)?.requesterName ?? "");
     state.selectCase(id);
   };
@@ -211,28 +221,7 @@ export function SupportPanelView({
       className="flex shrink-0 items-center justify-between gap-2 border-b border-danger/25 bg-danger/10 px-4 py-2 text-xs"
     >
       {t("support.failed")}
-      <Button
-        size="sm"
-        variant="tertiary"
-        onPress={async () => {
-          const command = await state.retry();
-          if (!command) return;
-          if (command.kind === "send") {
-            const input = command.input;
-            const field = input.visibility === "internal" ? "note" : "reply";
-            drafts.update(input.id, (d) =>
-              d[field].trim() === input.body ? { ...d, [field]: "" } : d
-            );
-          } else {
-            const input = command.input;
-            drafts.update(null, (d) =>
-              d.reply.trim() === input.body && (!admin || d.recipient === input.userId)
-                ? { ...d, reply: "" }
-                : d
-            );
-          }
-        }}
-      >
+      <Button size="sm" variant="tertiary" onPress={() => void state.retry()}>
         {t("support.retry")}
       </Button>
     </div>
