@@ -228,6 +228,9 @@ catalogs:
     '@tanstack/react-table':
       specifier: 8.21.2
       version: 8.21.2
+    '@total-typescript/shoehorn':
+      specifier: 0.1.2
+      version: 0.1.2
     '@trpc/client':
       specifier: 11.4.3
       version: 11.4.3
@@ -2168,6 +2171,9 @@ importers:
       '@storybook/react-vite':
         specifier: 'catalog:'
         version: 10.3.5(esbuild@0.28.1)(react-dom@19.2.3(react@19.2.3))(react@19.2.3)(rollup@4.62.2)(storybook@10.3.5(@testing-library/dom@10.4.1)(prettier@3.9.5)(react@19.2.3))(typescript@6.0.3)(vite@7.0.4(@types/node@26.1.1)(jiti@2.7.0)(lightningcss@1.32.0)(terser@5.49.0)(tsx@4.23.1)(yaml@2.9.0))(webpack@5.108.4(esbuild@0.28.1)(lightningcss@1.32.0)(postcss@8.5.19))
+      '@total-typescript/shoehorn':
+        specifier: 'catalog:'
+        version: 0.1.2
       '@tailwindcss/vite':
         specifier: 'catalog:'
         version: 4.1.17(vite@7.0.4(@types/node@26.1.1)(jiti@2.7.0)(lightningcss@1.32.0)(terser@5.49.0)(tsx@4.23.1)(yaml@2.9.0))
@@ -8839,6 +8845,9 @@ packages:
   '@tootallnate/once@2.0.1':
     resolution: {integrity: sha512-HqmEUIGRJ5fSXchkVgR5F7qn48bDBzv0kWj/Kfu5e6uci4UlEeng4331LnBkWffb++Ei3FOVLxo8JJWMFBDMeQ==}
     engines: {node: '>= 10'}
+
+  '@total-typescript/shoehorn@0.1.2':
+    resolution: {integrity: sha512-p7nNZbOZIofpDNyP0u1BctFbjxD44Qc+oO5jufgQdFdGIXJLc33QRloJpq7k5T59CTgLWfQSUxsuqLcmeurYRw==}
 
   '@trpc/client@11.4.3':
     resolution: {integrity: sha512-i2suttUCfColktXT8bqex5kHW5jpT15nwUh0hGSDiW1keN621kSUQKcLJ095blqQAUgB+lsmgSqSMmB4L9shQQ==}
@@ -27554,6 +27563,8 @@ snapshots:
 
   '@tootallnate/once@2.0.1':
     optional: true
+
+  '@total-typescript/shoehorn@0.1.2': {}
 
   '@trpc/client@11.4.3(@trpc/server@11.4.3(typescript@6.0.3))(typescript@6.0.3)':
     dependencies:
