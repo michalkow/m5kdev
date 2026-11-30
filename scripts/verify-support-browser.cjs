@@ -84,6 +84,15 @@ async function main() {
   await expect(widgetMessage).toHaveValue("Widget draft across desk navigation");
   await staffWidget.getByRole("button", { name: "Close support" }).click();
   await admin.locator('a[href="/admin/support"]').click();
+  await admin.getByRole("button", { name: "Settings", exact: true }).click();
+  const days = admin.getByRole("spinbutton", { name: "Days of inactivity before resolution" });
+  await days.fill("9");
+  await days
+    .locator("xpath=ancestor::form")
+    .getByRole("button", { name: "Save", exact: true })
+    .click();
+  await expect.poll(async () => (await staff.call("getSettings")).inactivityDays).toBe(9);
+  await admin.getByRole("button", { name: "Inbox", exact: true }).click();
   await admin.getByRole("button", { name: new RegExp(title) }).click();
 
   await expect(admin.getByRole("button", { name: "Open", exact: true })).toHaveAttribute(
@@ -145,6 +154,7 @@ async function main() {
       border: getComputedStyle(field.parentElement).borderColor,
     };
   });
+  await dialog.screenshot({ path: "/tmp/m5kdev-support-execution/focused-widget.png" });
   await composer.blur();
   await expect
     .poll(() => composer.evaluate((field) => getComputedStyle(field.parentElement).borderColor))
