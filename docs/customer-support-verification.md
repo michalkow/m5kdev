@@ -94,3 +94,9 @@ In another terminal run `node scripts/verify-support-browser.cjs` with Chrome in
 ## Practical limits
 
 Synthetic providers prove orchestration, authorization, persistence and UI behavior. They do not measure a hosted model's answer quality or translation quality. Overview statistics describe retained data and expose a partial cohort when capped; no SLA or active work-time measurement is claimed. Email ingestion, a React Native widget, WebSockets and the other agreed deferrals remain outside this release.
+
+## Council prerequisites (2026-11-30)
+
+The previous hosted backend check exposed four hand-written Users fixtures missing `lifecycle_version` (Auth Organization creation, Billing, Notification and MCP). Those fixtures now derive the Users table from the actual Drizzle model while preserving their other explicit constraints. The four directly failing suites passed all 169 tests before council review. Backend types and build passed.
+
+All 115 backend suites passed across local synthetic runs. The initial monolithic Node24/macOS process exited with native SIGSEGV after 61 passing suites; its successful suite results were retained and the remaining 54 suites passed in three fresh groups of18. This is complete suite coverage, not a claim that the monolithic local process completed. No hosted provider or production telemetry was enabled. The branch also incorporates the current main commit before review.

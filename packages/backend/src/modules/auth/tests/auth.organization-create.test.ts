@@ -5,7 +5,8 @@ import { eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/node-postgres";
 import type { Pool } from "pg";
 import { resolveOrganizationActor } from "../../../base/base.actor";
-import { createTestPool, prepareTestSchema } from "../../../test/postgresql";
+import { prepareExperienceTables } from "../../../test/experience.fixtures";
+import { createTestPool } from "../../../test/postgresql";
 import * as auth from "../auth.db";
 import { invitationSchemas, organizationSchemas } from "../auth.dto";
 import { AuthOrganizationRepository } from "../auth.repository";
@@ -16,28 +17,7 @@ import {
 } from "../auth.utils";
 
 async function createTables(client: Pool): Promise<void> {
-  const namespace = await prepareTestSchema(client);
-  await client.query(`
-    CREATE TABLE "${namespace}".users (
-      id TEXT PRIMARY KEY NOT NULL,
-      name TEXT NOT NULL,
-      email TEXT NOT NULL UNIQUE,
-      email_verified BOOLEAN NOT NULL,
-      image TEXT,
-      created_at TIMESTAMPTZ NOT NULL,
-      updated_at TIMESTAMPTZ NOT NULL,
-      role TEXT,
-      banned BOOLEAN,
-      ban_reason TEXT,
-      ban_expires TIMESTAMPTZ,
-      preferences JSONB DEFAULT '{}',
-      metadata JSONB DEFAULT '{}',
-      onboarding INTEGER,
-      flags TEXT[] DEFAULT '{}',
-      locale TEXT,
-      closed_at TIMESTAMPTZ
-    );
-  `);
+  const namespace = await prepareExperienceTables(client, { users: auth.users });
   await client.query(`
     CREATE TABLE "${namespace}".organizations (
       id TEXT PRIMARY KEY NOT NULL,

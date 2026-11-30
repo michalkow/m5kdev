@@ -1,6 +1,7 @@
 import { drizzle } from "drizzle-orm/node-postgres";
 import type { Pool } from "pg";
-import { createTestPool, prepareTestSchema } from "../../../test/postgresql";
+import { prepareExperienceTables } from "../../../test/experience.fixtures";
+import { createTestPool } from "../../../test/postgresql";
 import * as authTables from "../../auth/auth.db";
 import { AuthOrganizationRepository, AuthUserRepository } from "../../auth/auth.repository";
 import { mcpAllowlistEntries } from "../mcp.db";
@@ -23,28 +24,7 @@ export const mcpTestSchema = {
 };
 
 export async function createMcpTables(client: Pool): Promise<void> {
-  const namespace = await prepareTestSchema(client);
-  await client.query(`
-    CREATE TABLE "${namespace}".users (
-      id TEXT PRIMARY KEY NOT NULL,
-      name TEXT NOT NULL,
-      email TEXT NOT NULL UNIQUE,
-      email_verified BOOLEAN NOT NULL,
-      image TEXT,
-      created_at TIMESTAMPTZ NOT NULL,
-      updated_at TIMESTAMPTZ NOT NULL,
-      role TEXT,
-      banned BOOLEAN,
-      ban_reason TEXT,
-      ban_expires TIMESTAMPTZ,
-      preferences JSONB DEFAULT '{}',
-      metadata JSONB DEFAULT '{}',
-      onboarding INTEGER,
-      flags TEXT[] DEFAULT '{}',
-      locale TEXT,
-      closed_at TIMESTAMPTZ
-    );
-  `);
+  const namespace = await prepareExperienceTables(client, { users: authTables.users });
   await client.query(`
     CREATE TABLE "${namespace}".organizations (
       id TEXT PRIMARY KEY NOT NULL,
