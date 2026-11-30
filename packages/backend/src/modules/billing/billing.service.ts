@@ -1213,6 +1213,17 @@ export class BillingService extends BasePermissionService<
       );
     }
 
+    // Stripe delivers account-wide events, including Customers owned by other apps.
+    const organization = await this.repository.billing.getOrganizationByCustomerId(customerId);
+    if (organization.isErr()) return err(organization.error);
+    if (!organization.value) {
+      this.logger.debug(
+        { eventId: event.id, eventType: event.type, customerId },
+        "Ignoring Stripe event for a Customer not linked to this environment"
+      );
+      return ok(false);
+    }
+
     const result = await this.syncStripeData({ customerId, eventType: event.type });
     if (result.isErr()) return err(result.error);
 
