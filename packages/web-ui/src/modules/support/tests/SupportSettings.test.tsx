@@ -30,7 +30,10 @@ async function mount(enabled = false, savedBudget?: typeof budget) {
   const host = document.createElement("div");
   document.body.append(host);
   const root = createRoot(host);
-  const saveSettings = jest.fn(async (input: unknown) => supportSaveSettingsSchema.parse(input));
+  const saveSettings = jest.fn(async (input: unknown) => {
+    const parsed = supportSaveSettingsSchema.parse(input);
+    return { ...parsed, version: parsed.expectedVersion + 1, locales: ["en"], workingLocale: "en" };
+  });
   const render = async (version: number) =>
     act(async () => {
       root.render(
@@ -58,12 +61,14 @@ async function mount(enabled = false, savedBudget?: typeof budget) {
   const form = host.querySelector("form");
   if (!form) throw new Error("Settings form missing");
   const input = (name: string) => {
-    const element = form.querySelector<HTMLInputElement>(`input[name="${name}"]`);
+    const element = host.querySelector<HTMLInputElement>(`input[name="${name}"]`);
     if (!element) throw new Error(`Missing ${name}`);
     return element;
   };
   return {
-    form,
+    get form() {
+      return host.querySelector("form")!;
+    },
     host,
     input,
     saveSettings,
@@ -224,6 +229,75 @@ it("keeps one settings section after saving successive revisions", async () => {
       expect(view.host.querySelectorAll('input[name="calendarEnabled"]')).toHaveLength(1);
       expect(view.host.querySelectorAll("form")).toHaveLength(3);
     }
+  } finally {
+    await view.dispose();
+  }
+});
+
+it("retains an unsaved general draft after a calendar save and revision refresh", async () => {
+  const view = await mount();
+  try {
+    const input = view.input("replyExpectation");
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(
+      input,
+      "My unsaved reply promise"
+    );
+    await act(async () => input.dispatchEvent(new Event("input", { bubbles: true })));
+    await act(async () => view.host.querySelectorAll("form")[2].requestSubmit());
+    await view.refresh(1);
+    expect(view.input("replyExpectation").value).toBe("My unsaved reply promise");
+    expect(view.saveSettings.mock.calls[0][0]).toMatchObject({
+      replyExpectation: "We reply within one working day.",
+    });
+  } finally {
+    await view.dispose();
+  }
+});
+
+it("uses the accepted calendar revision while retaining an unsaved calendar draft", async () => {
+  const view = await mount();
+  try {
+    const calendarForm = view.host.querySelectorAll("form")[2];
+    const zone = calendarForm.querySelector<HTMLInputElement>('input[name="timeZone"]')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(zone, "UTC");
+      zone.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => view.form.requestSubmit());
+    await view.refresh(1);
+    expect(calendarForm.querySelector<HTMLInputElement>('input[name="timeZone"]')!.value).toBe(
+      "UTC"
+    );
+    await act(async () => calendarForm.requestSubmit());
+    expect(view.saveSettings.mock.calls[1][0]).toMatchObject({
+      expectedVersion: 1,
+      calendar: { timeZone: "UTC" },
+    });
+  } finally {
+    await view.dispose();
+  }
+});
+
+it("retains entered values after a failed save and allows a retry", async () => {
+  const view = await mount();
+  try {
+    view.saveSettings.mockRejectedValueOnce(new Error("Unavailable"));
+    await act(async () => {
+      const input = view.input("replyExpectation");
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(
+        input,
+        "Keep me"
+      );
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => view.form.requestSubmit());
+    expect(view.host.querySelector('[role="alert"]')!.textContent).toBe("Unavailable");
+    expect(view.input("replyExpectation").value).toBe("Keep me");
+    await act(async () => view.form.requestSubmit());
+    expect(view.saveSettings.mock.calls[1][0]).toMatchObject({
+      expectedVersion: 0,
+      replyExpectation: "Keep me",
+    });
   } finally {
     await view.dispose();
   }

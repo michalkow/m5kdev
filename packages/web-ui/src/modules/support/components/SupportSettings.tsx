@@ -4,6 +4,7 @@ import {
   supportInactivityDaysSchema,
 } from "@m5kdev/commons/modules/support/support.schema";
 import type { useSupport } from "@m5kdev/frontend/modules/support/hooks/useSupport";
+import { useSupportSettingsEditor } from "@m5kdev/frontend/modules/support/hooks/useSupportSettingsEditor";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { SupportCalendarSettings } from "./SupportCalendarSettings";
@@ -20,7 +21,8 @@ const limits = [
 ] as const;
 export function SupportSettings({ state }: { state: State }) {
   const { t } = useTranslation("web-ui");
-  const settings = state.settings;
+  const editor = useSupportSettingsEditor(state.settings, state.saveSettings);
+  const settings = editor.accepted;
   if (!settings)
     return state.isSettingsLoading ? (
       <Skeleton className="h-24 w-full rounded-lg" aria-label={t("support.loading")} />
@@ -38,15 +40,13 @@ export function SupportSettings({ state }: { state: State }) {
       return { enabled, ...(enabled ? { budget: values } : {}) };
     };
     try {
-      await state.saveSettings({
-        expectedVersion: settings.version,
+      await editor.saveGeneral({
         nativeLocales: data.getAll("nativeLocales").map(String),
         fallbackLocale: String(data.get("fallbackLocale") ?? ""),
         translation: feature("translation"),
         ai: feature("ai"),
         inactivityDays: Number(data.get("inactivityDays")),
         csatEnabled: data.get("csatEnabled") === "true",
-        calendar: settings.calendar,
         replyExpectation: String(data.get("replyExpectation") ?? ""),
       });
     } catch {
@@ -59,66 +59,76 @@ export function SupportSettings({ state }: { state: State }) {
       <p className="my-2 text-xs text-muted">
         {t("support.settings.appLocales", { locales: settings.locales.join(", ") })}
       </p>
-      <Form key={`settings-${settings.version}`} onSubmit={submit} className="grid gap-3">
-        <fieldset>
-          <legend className="mb-2 text-sm font-medium">{t("support.settings.native")}</legend>
-          <div className="flex flex-wrap gap-2">
-            {settings.locales.map((locale) => (
-              <label
-                key={locale}
-                className="flex items-center gap-2 rounded-lg border border-border px-3 py-2 text-sm"
-              >
-                <input
-                  type="checkbox"
-                  name="nativeLocales"
-                  value={locale}
-                  defaultChecked={settings.nativeLocales.includes(locale)}
-                />
-                {locale}
-              </label>
-            ))}
-          </div>
-        </fieldset>
-        <label className="grid gap-1 text-sm font-medium">
-          {t("support.settings.fallback")}
-          <select
-            className="rounded-lg border border-border bg-surface p-2"
-            name="fallbackLocale"
-            defaultValue={settings.fallbackLocale}
+      <div onChange={() => editor.edit("general")} onInput={() => editor.edit("general")}>
+        <Form onSubmit={submit} className="grid gap-3">
+          <fieldset>
+            <legend className="mb-2 text-sm font-medium">{t("support.settings.native")}</legend>
+            <div className="flex flex-wrap gap-2">
+              {settings.locales.map((locale) => (
+                <label
+                  key={locale}
+                  className="flex items-center gap-2 rounded-lg border border-border px-3 py-2 text-sm"
+                >
+                  <input
+                    type="checkbox"
+                    name="nativeLocales"
+                    value={locale}
+                    defaultChecked={settings.nativeLocales.includes(locale)}
+                  />
+                  {locale}
+                </label>
+              ))}
+            </div>
+          </fieldset>
+          <label className="grid gap-1 text-sm font-medium">
+            {t("support.settings.fallback")}
+            <select
+              className="rounded-lg border border-border bg-surface p-2"
+              name="fallbackLocale"
+              defaultValue={settings.fallbackLocale}
+            >
+              {settings.locales.map((locale) => (
+                <option key={locale}>{locale}</option>
+              ))}
+            </select>
+          </label>
+          <TextField
+            name="inactivityDays"
+            defaultValue={String(settings.inactivityDays)}
+            isRequired
           >
-            {settings.locales.map((locale) => (
-              <option key={locale}>{locale}</option>
-            ))}
-          </select>
-        </label>
-        <TextField name="inactivityDays" defaultValue={String(settings.inactivityDays)} isRequired>
-          <Label>{t("support.settings.inactivityDays")}</Label>
-          <Input
-            type="number"
-            min={supportInactivityDaysSchema.minValue ?? undefined}
-            max={supportInactivityDaysSchema.maxValue ?? undefined}
-            step={1}
-          />
-        </TextField>
-        <TextField name="replyExpectation" defaultValue={settings.replyExpectation} maxLength={500}>
-          <Label>{t("support.settings.expectation")}</Label>
-          <Input />
-        </TextField>
-        <Checkbox name="csatEnabled" value="true" defaultSelected={settings.csatEnabled}>
-          <Checkbox.Content>
-            <Checkbox.Control>
-              <Checkbox.Indicator />
-            </Checkbox.Control>
-            {t("support.csat.enable")}
-          </Checkbox.Content>
-        </Checkbox>
-        {(["translation", "ai"] as const).map((kind) => (
-          <SupportFeatureSettings key={kind} kind={kind} settings={settings[kind]} />
-        ))}
-        <Button type="submit" size="sm">
-          {t("support.save")}
-        </Button>
-      </Form>
+            <Label>{t("support.settings.inactivityDays")}</Label>
+            <Input
+              type="number"
+              min={supportInactivityDaysSchema.minValue ?? undefined}
+              max={supportInactivityDaysSchema.maxValue ?? undefined}
+              step={1}
+            />
+          </TextField>
+          <TextField
+            name="replyExpectation"
+            defaultValue={settings.replyExpectation}
+            maxLength={500}
+          >
+            <Label>{t("support.settings.expectation")}</Label>
+            <Input />
+          </TextField>
+          <Checkbox name="csatEnabled" value="true" defaultSelected={settings.csatEnabled}>
+            <Checkbox.Content>
+              <Checkbox.Control>
+                <Checkbox.Indicator />
+              </Checkbox.Control>
+              {t("support.csat.enable")}
+            </Checkbox.Content>
+          </Checkbox>
+          {(["translation", "ai"] as const).map((kind) => (
+            <SupportFeatureSettings key={kind} kind={kind} settings={settings[kind]} />
+          ))}
+          <Button type="submit" size="sm" isDisabled={editor.isSaving} isPending={editor.isSaving}>
+            {t("support.save")}
+          </Button>
+        </Form>
+      </div>
       <Form
         className="mt-3 flex items-end gap-2"
         onSubmit={(event) => {
@@ -144,7 +154,8 @@ export function SupportSettings({ state }: { state: State }) {
           {t("support.save")}
         </Button>
       </Form>
-      <SupportCalendarSettings key={`calendar-${settings.version}`} state={state} />
+      {editor.error && <p role="alert">{editor.error}</p>}
+      <SupportCalendarSettings state={state} editor={editor} />
       <section className="mt-3 grid gap-2" aria-label={t("support.documentation.title")}>
         <TextField name="manifest">
           <Label>{t("support.documentation.upload")}</Label>
