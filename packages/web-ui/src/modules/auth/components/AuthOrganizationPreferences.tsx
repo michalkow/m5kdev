@@ -3,7 +3,7 @@ import type { BackendTRPCRouter } from "@m5kdev/backend/types";
 import { useAppTRPC } from "@m5kdev/frontend/modules/app/hooks/useAppTrpc";
 import { useSession } from "@m5kdev/frontend/modules/auth/hooks/useSession";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { type ReactElement, useMemo } from "react";
+import { type ReactElement, type ReactNode, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import type { z } from "zod";
 import { AuthCloseOrganizationDangerZone } from "./AuthCloseOrganizationDangerZone";
@@ -25,6 +25,8 @@ type AuthOrganizationPreferenceLabels = PreferenceEditorLabels & {
 export interface AuthOrganizationPreferencesProps<S extends z.ZodObject<z.ZodRawShape>>
   extends AuthOrganizationProfileProps {
   schema: S;
+  children?: ReactNode;
+  showPreferences?: boolean;
   controls: ControlsFor<z.infer<S>>;
   onInvalidateScopedQueries?: () => void | Promise<void>;
 }
@@ -32,6 +34,8 @@ export interface AuthOrganizationPreferencesProps<S extends z.ZodObject<z.ZodRaw
 export function AuthOrganizationPreferences<S extends z.ZodObject<z.ZodRawShape>>({
   schema,
   controls,
+  children,
+  showPreferences = true,
   onInvalidateScopedQueries,
   ...profileProps
 }: AuthOrganizationPreferencesProps<S>): ReactElement {
@@ -60,7 +64,7 @@ export function AuthOrganizationPreferences<S extends z.ZodObject<z.ZodRawShape>
       { organizationId: activeOrganizationId || undefined },
       {
         placeholderData: () => undefined,
-        enabled: Boolean(activeOrganizationId),
+        enabled: showPreferences && Boolean(activeOrganizationId),
       }
     )
   );
@@ -86,20 +90,23 @@ export function AuthOrganizationPreferences<S extends z.ZodObject<z.ZodRawShape>
     <div className="container py-10 px-4">
       <div className="flex flex-col gap-8">
         <AuthOrganizationProfile {...profileProps} />
-        <AuthUtilityPreferencesEditor
-          schema={schema}
-          controls={controls}
-          values={preferences}
-          isLoading={isPreferencesLoading}
-          isPending={isSetPreferencesPending}
-          labels={resolvedLabels}
-          updateValues={(values, options) =>
-            setPreferences(
-              { ...values, organizationId: activeOrganizationId ?? undefined },
-              options
-            )
-          }
-        />
+        {showPreferences ? (
+          <AuthUtilityPreferencesEditor
+            schema={schema}
+            controls={controls}
+            values={preferences}
+            isLoading={isPreferencesLoading}
+            isPending={isSetPreferencesPending}
+            labels={resolvedLabels}
+            updateValues={(values, options) =>
+              setPreferences(
+                { ...values, organizationId: activeOrganizationId ?? undefined },
+                options
+              )
+            }
+          />
+        ) : null}
+        {children}
         <AuthCloseOrganizationDangerZone />
       </div>
     </div>

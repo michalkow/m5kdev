@@ -3,19 +3,28 @@ import type { BackendTRPCRouter } from "@m5kdev/backend/types";
 import { useAppTRPC } from "@m5kdev/frontend/modules/app/hooks/useAppTrpc";
 import { useQuery } from "@tanstack/react-query";
 import { useQueryState } from "nuqs";
+import type { ReactElement, ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
+import type { BeforeSignUp } from "../auth.signup";
 import { AuthPublicProviders } from "./AuthPublicProviders";
 import { AuthPublicSignupForm } from "./AuthPublicSignupFormRoute";
 import { AuthPublicWaitlistCard } from "./AuthPublicWaitlistCard";
 import { AuthPublicWaitlistCodeValidation } from "./AuthPublicWaitlistCodeValidation";
 
-interface AuthPublicSignupRouteProps {
+export interface AuthPublicSignupRouteProps {
+  beforeSignUp?: BeforeSignUp;
+  children?: ReactNode;
   providers?: string[];
   waitlist?: boolean;
 }
 
-export function AuthPublicSignupRoute({ providers, waitlist = false }: AuthPublicSignupRouteProps) {
+export function AuthPublicSignupRoute({
+  providers,
+  waitlist = false,
+  beforeSignUp,
+  children,
+}: AuthPublicSignupRouteProps): ReactElement {
   const { t } = useTranslation("web-ui");
 
   const [experienceFlow] = useQueryState("experienceFlow");
@@ -105,6 +114,7 @@ export function AuthPublicSignupRoute({ providers, waitlist = false }: AuthPubli
                 trialPriceId={trialPriceId}
                 experienceFlow={experienceFlow}
                 requestSignUp
+                beforeSignUp={beforeSignUp}
               />
               <AuthPublicSignupForm
                 code={code}
@@ -113,7 +123,10 @@ export function AuthPublicSignupRoute({ providers, waitlist = false }: AuthPubli
                 waitlist={hasWaitlist}
                 trialPriceId={trialPriceId}
                 experienceFlow={experienceFlow}
-              />
+                beforeSignUp={beforeSignUp}
+              >
+                {children}
+              </AuthPublicSignupForm>
             </div>
           </Card.Content>
         </Card>

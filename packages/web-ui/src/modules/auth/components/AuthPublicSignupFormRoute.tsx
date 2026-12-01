@@ -4,9 +4,11 @@ import { USER_PRICE_ID_HEADER } from "@m5kdev/commons/modules/auth/auth.constant
 import { useAppConfig } from "@m5kdev/frontend/modules/app/hooks/useAppConfig";
 import { useAuthClient } from "@m5kdev/frontend/modules/auth/hooks/useAuthClient";
 import { useSession } from "@m5kdev/frontend/modules/auth/hooks/useSession";
+import type { ReactNode } from "react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router";
+import type { BeforeSignUp } from "../auth.signup";
 import { createUserLocaleHeaders } from "../utils/authLocale";
 
 function getEmailProviderUrl(email: string): string | null {
@@ -49,6 +51,8 @@ export function AuthPublicSignupForm({
   waitlist,
   trialPriceId,
   experienceFlow,
+  beforeSignUp,
+  children,
 }: {
   code?: string | null;
   invitation?: string | null;
@@ -56,6 +60,8 @@ export function AuthPublicSignupForm({
   waitlist?: boolean;
   trialPriceId?: string | null;
   experienceFlow?: string | null;
+  beforeSignUp?: BeforeSignUp;
+  children?: ReactNode;
 }) {
   const { t } = useTranslation();
   const authClient = useAuthClient();
@@ -66,7 +72,7 @@ export function AuthPublicSignupForm({
   const navigate = useNavigate();
   const emailLocked = !!email;
 
-  const onSubmit = (e: React.FormEvent<HTMLFormElement>) => {
+  const onSubmit = async (e: React.FormEvent<HTMLFormElement>): Promise<void> => {
     e.preventDefault();
     const formData = new FormData(e.currentTarget);
     const submittedEmail = formData.get("signup-email") as string;
@@ -74,6 +80,20 @@ export function AuthPublicSignupForm({
 
     setStatus("busy");
     setUserEmail(submittedEmail);
+    let prepared: Awaited<ReturnType<BeforeSignUp>> | undefined;
+    try {
+      prepared = await beforeSignUp?.("email");
+    } catch (error) {
+      toast.danger(t("web-ui:auth.errors.server"), {
+        description: error instanceof Error ? error.message : undefined,
+      });
+      setStatus("start");
+      return;
+    }
+    if (prepared === false) {
+      setStatus("start");
+      return;
+    }
 
     authClient.signUp
       .email(
@@ -85,6 +105,7 @@ export function AuthPublicSignupForm({
         },
         {
           headers: {
+            ...prepared?.headers,
             "Waitlist-Invitation-Code": code || "",
             "Organization-Invitation-Code": invitation || "",
             ...(experienceFlow ? { [EXPERIENCE_FLOW_HEADER]: experienceFlow } : {}),
@@ -193,6 +214,7 @@ export function AuthPublicSignupForm({
           <FieldError />
         </TextField>
       </div>
+      {children}
       <Button type="submit" className="w-full" variant="primary" isDisabled={status === "busy"}>
         {status === "busy" ? t("web-ui:auth.signup.signingUp") : t("web-ui:auth.signup.button")}
       </Button>

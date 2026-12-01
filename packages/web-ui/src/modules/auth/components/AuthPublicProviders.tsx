@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { GoogleIcon } from "../../../icons/GoogleIcon";
 import { LinkedInIcon } from "../../../icons/LinkedInIcon";
 import { MicrosoftIcon } from "../../../icons/MicrosoftIcon";
+import type { BeforeSignUp } from "../auth.signup";
 import { useAuthPublicSignIn } from "../hooks/useAuthPublicSignIn";
 import { resolvePublicLocale } from "../utils/authLocale";
 import { AuthPublicLastUsedBadge } from "./AuthPublicLastUsedBadge";
@@ -17,6 +18,7 @@ export function AuthPublicProviders({
   returnTo = "/",
   trialPriceId,
   experienceFlow,
+  beforeSignUp,
 }: {
   providers?: string[];
   code?: string | null;
@@ -26,6 +28,7 @@ export function AuthPublicProviders({
   invitation?: string | null;
   trialPriceId?: string | null;
   experienceFlow?: string | null;
+  beforeSignUp?: BeforeSignUp;
 }) {
   const { t } = useTranslation();
   const { locales } = useAppConfig();
@@ -37,7 +40,7 @@ export function AuthPublicProviders({
     ...(trialPriceId ? { userPriceId: trialPriceId } : {}),
   };
 
-  const signIn = useAuthPublicSignIn({ returnTo, requestSignUp, additionalData });
+  const signIn = useAuthPublicSignIn({ returnTo, requestSignUp, additionalData, beforeSignUp });
   if (!providers || providers.length === 0) return null;
 
   return (
