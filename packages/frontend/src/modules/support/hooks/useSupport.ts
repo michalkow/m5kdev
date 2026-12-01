@@ -398,6 +398,10 @@ export function useSupport(
     },
     settings: settings.data,
     saveSettings: settingsSave.mutateAsync,
+    refreshSettings: async () => {
+      const result = await settings.refetch({ throwOnError: true });
+      return result.data;
+    },
     setWorkingLocale: working.mutate,
     setLanguage: (locale: string | null) => {
       if (selectedId) language.mutate({ id: selectedId, locale });

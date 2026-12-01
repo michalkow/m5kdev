@@ -26,14 +26,32 @@ const calendar = {
   holidays: ["2026-12-25"],
 };
 
-async function mount(enabled = false, savedBudget?: typeof budget) {
+async function mount(enabled = false, savedBudget?: typeof budget, workingLocale = "en") {
   const host = document.createElement("div");
   document.body.append(host);
   const root = createRoot(host);
   const saveSettings = jest.fn(async (input: unknown) => {
     const parsed = supportSaveSettingsSchema.parse(input);
-    return { ...parsed, version: parsed.expectedVersion + 1, locales: ["en"], workingLocale: "en" };
+    return {
+      ...parsed,
+      version: parsed.expectedVersion + 1,
+      locales: workingLocale === "en" ? ["en"] : ["en", workingLocale],
+      workingLocale: "en",
+    };
   });
+  const refreshSettings = jest.fn(async () => ({
+    version: 5,
+    locales: ["en"],
+    nativeLocales: ["en"],
+    fallbackLocale: "en",
+    workingLocale: "en",
+    translation: { enabled: false },
+    ai: { enabled: false },
+    inactivityDays: 20,
+    csatEnabled: false,
+    calendar,
+    replyExpectation: "A newer saved promise",
+  }));
   const render = async (version: number) =>
     act(async () => {
       root.render(
@@ -41,10 +59,10 @@ async function mount(enabled = false, savedBudget?: typeof budget) {
           state={fromPartial({
             settings: {
               version,
-              locales: ["en"],
+              locales: workingLocale === "en" ? ["en"] : ["en", workingLocale],
               nativeLocales: ["en"],
               fallbackLocale: "en",
-              workingLocale: "en",
+              workingLocale,
               translation: { enabled, budget: savedBudget },
               ai: { enabled, budget: savedBudget },
               inactivityDays: 12,
@@ -53,6 +71,7 @@ async function mount(enabled = false, savedBudget?: typeof budget) {
               replyExpectation: "We reply within one working day.",
             },
             saveSettings,
+            refreshSettings,
           })}
         />
       );
@@ -67,11 +86,14 @@ async function mount(enabled = false, savedBudget?: typeof budget) {
   };
   return {
     get form() {
-      return host.querySelector("form")!;
+      const form = host.querySelector("form");
+      if (!form) throw new Error("Settings form missing");
+      return form;
     },
     host,
     input,
     saveSettings,
+    refreshSettings,
     refresh: render,
     dispose: async () => {
       await act(async () => root.unmount());
@@ -238,10 +260,7 @@ it("retains an unsaved general draft after a calendar save and revision refresh"
   const view = await mount();
   try {
     const input = view.input("replyExpectation");
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(
-      input,
-      "My unsaved reply promise"
-    );
+    setInput(input, "My unsaved reply promise");
     await act(async () => input.dispatchEvent(new Event("input", { bubbles: true })));
     await act(async () => view.host.querySelectorAll("form")[2].requestSubmit());
     await view.refresh(1);
@@ -258,14 +277,15 @@ it("uses the accepted calendar revision while retaining an unsaved calendar draf
   const view = await mount();
   try {
     const calendarForm = view.host.querySelectorAll("form")[2];
-    const zone = calendarForm.querySelector<HTMLInputElement>('input[name="timeZone"]')!;
+    const zone = calendarForm.querySelector<HTMLInputElement>('input[name="timeZone"]');
+    if (!zone) throw new Error("Missing time zone");
     await act(async () => {
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(zone, "UTC");
+      setInput(zone, "UTC");
       zone.dispatchEvent(new Event("input", { bubbles: true }));
     });
     await act(async () => view.form.requestSubmit());
     await view.refresh(1);
-    expect(calendarForm.querySelector<HTMLInputElement>('input[name="timeZone"]')!.value).toBe(
+    expect(calendarForm.querySelector<HTMLInputElement>('input[name="timeZone"]')?.value).toBe(
       "UTC"
     );
     await act(async () => calendarForm.requestSubmit());
@@ -284,20 +304,170 @@ it("retains entered values after a failed save and allows a retry", async () => 
     view.saveSettings.mockRejectedValueOnce(new Error("Unavailable"));
     await act(async () => {
       const input = view.input("replyExpectation");
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(
-        input,
-        "Keep me"
-      );
+      setInput(input, "Keep me");
       input.dispatchEvent(new Event("input", { bubbles: true }));
     });
     await act(async () => view.form.requestSubmit());
-    expect(view.host.querySelector('[role="alert"]')!.textContent).toBe("Unavailable");
+    expect(view.host.querySelector('[role="alert"]')?.textContent).toBe("Unavailable");
     expect(view.input("replyExpectation").value).toBe("Keep me");
     await act(async () => view.form.requestSubmit());
     expect(view.saveSettings.mock.calls[1][0]).toMatchObject({
       expectedVersion: 0,
       replyExpectation: "Keep me",
     });
+  } finally {
+    await view.dispose();
+  }
+});
+
+it("retains drafts on conflict and requires explicit refresh and reconciliation before retry", async () => {
+  const view = await mount();
+  try {
+    view.saveSettings.mockRejectedValueOnce(
+      Object.assign(new Error("Changed elsewhere"), { data: { code: "CONFLICT" } })
+    );
+    await act(async () => view.form.requestSubmit());
+    expect(view.host.textContent).toContain("support.settings.loadCurrent");
+    expect(view.host.querySelector<HTMLButtonElement>('button[type="submit"]')?.disabled).toBe(
+      true
+    );
+  } finally {
+    await view.dispose();
+  }
+});
+
+function setInput(input: HTMLInputElement, value: string) {
+  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+  if (!setter) throw new Error("Input value setter missing");
+  setter.call(input, value);
+}
+
+function press(host: HTMLElement, label: string) {
+  const button = [...host.querySelectorAll("button")].find((item) => item.textContent === label);
+  if (!button) throw new Error(`Missing ${label}`);
+  button.click();
+}
+
+it("loads current settings then explicitly keeps edits before saving the refreshed revision", async () => {
+  const view = await mount();
+  try {
+    view.saveSettings.mockRejectedValueOnce(
+      Object.assign(new Error("Stale"), { data: { code: "CONFLICT" } })
+    );
+    await act(async () => {
+      setInput(view.input("replyExpectation"), "My draft");
+      view.input("replyExpectation").dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => view.form.requestSubmit());
+    await act(async () => view.form.requestSubmit());
+    expect(view.saveSettings).toHaveBeenCalledTimes(1);
+    await act(async () => press(view.host, "support.settings.loadCurrent"));
+    expect(view.host.textContent).toContain("A newer saved promise");
+    expect(view.input("replyExpectation").value).toBe("My draft");
+    await act(async () => view.form.requestSubmit());
+    expect(view.saveSettings).toHaveBeenCalledTimes(1);
+    await act(async () => press(view.host, "support.settings.keepEdits"));
+    await act(async () => view.form.requestSubmit());
+    expect(view.saveSettings.mock.calls[1][0]).toMatchObject({
+      expectedVersion: 5,
+      replyExpectation: "My draft",
+    });
+  } finally {
+    await view.dispose();
+  }
+});
+
+it("retains drafts through a failed refresh then lets the admin discard them explicitly", async () => {
+  const view = await mount();
+  try {
+    view.saveSettings.mockRejectedValueOnce(
+      Object.assign(new Error("Stale"), { data: { code: "CONFLICT" } })
+    );
+    await act(async () => view.form.requestSubmit());
+    view.refreshSettings.mockRejectedValueOnce(new Error("Cannot refresh"));
+    await act(async () => press(view.host, "support.settings.loadCurrent"));
+    expect(view.host.querySelector('[role="alert"]')?.textContent).toBe("Cannot refresh");
+    expect(view.input("replyExpectation").value).toBe("We reply within one working day.");
+    await act(async () => press(view.host, "support.settings.loadCurrent"));
+    await act(async () => press(view.host, "support.settings.discardEdits"));
+    expect(view.input("replyExpectation").value).toBe("A newer saved promise");
+    expect(view.host.querySelectorAll('input[name="ai.enabled"]')).toHaveLength(1);
+    await act(async () => view.form.requestSubmit());
+    expect(view.saveSettings.mock.calls[1][0]).toMatchObject({
+      expectedVersion: 5,
+      replyExpectation: "A newer saved promise",
+      inactivityDays: 20,
+    });
+  } finally {
+    await view.dispose();
+  }
+});
+
+it("blocks duplicate and other-section saves while a save is pending", async () => {
+  const view = await mount();
+  try {
+    let release: (() => void) | undefined;
+    const pending = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const normalSave = view.saveSettings.getMockImplementation();
+    if (!normalSave) throw new Error("Save implementation missing");
+    view.saveSettings.mockImplementationOnce(async (input) => {
+      await pending;
+      return normalSave(input);
+    });
+    await act(async () => view.form.requestSubmit());
+    await act(async () => {
+      view.form.requestSubmit();
+      view.host.querySelectorAll("form")[2].requestSubmit();
+    });
+    expect(view.saveSettings).toHaveBeenCalledTimes(1);
+    expect(
+      [...view.host.querySelectorAll<HTMLButtonElement>("button")].filter(
+        (button) => button.getAttribute("aria-disabled") === "true"
+      )
+    ).toHaveLength(2);
+    await act(async () => release?.());
+    await act(async () => view.host.querySelectorAll("form")[2].requestSubmit());
+    expect(view.saveSettings.mock.calls[1][0]).toMatchObject({ expectedVersion: 1 });
+  } finally {
+    await view.dispose();
+  }
+});
+
+it("preserves another admin's general settings when retrying calendar and rejects a later conflict", async () => {
+  const view = await mount();
+  try {
+    const conflict = Object.assign(new Error("Stale"), { data: { code: "CONFLICT" } });
+    view.saveSettings.mockRejectedValueOnce(conflict);
+    await act(async () => view.host.querySelectorAll("form")[2].requestSubmit());
+    await act(async () => press(view.host, "support.settings.loadCurrent"));
+    await act(async () => press(view.host, "support.settings.keepEdits"));
+    view.saveSettings.mockRejectedValueOnce(conflict);
+    await act(async () => view.host.querySelectorAll("form")[2].requestSubmit());
+    expect(view.saveSettings.mock.calls[1][0]).toMatchObject({
+      expectedVersion: 5,
+      inactivityDays: 20,
+      replyExpectation: "A newer saved promise",
+    });
+    expect(view.host.textContent).toContain("support.settings.loadCurrent");
+    await act(async () => view.host.querySelectorAll("form")[2].requestSubmit());
+    expect(view.saveSettings).toHaveBeenCalledTimes(2);
+  } finally {
+    await view.dispose();
+  }
+});
+
+it("keeps the admin working language separate from the fallback locale after saves", async () => {
+  const view = await mount(false, undefined, "pl");
+  try {
+    const selectedLocale = () =>
+      view.host.querySelector<HTMLSelectElement>('select[name="locale"]')?.value;
+    expect(selectedLocale()).toBe("pl");
+    await act(async () => view.form.requestSubmit());
+    expect(view.saveSettings.mock.calls[0][0]).toMatchObject({ fallbackLocale: "en" });
+    await view.refresh(1);
+    expect(selectedLocale()).toBe("pl");
   } finally {
     await view.dispose();
   }

@@ -47,7 +47,7 @@ export function SupportCalendarSettings({
     }
   };
   return (
-    <div onChange={() => editor.edit("calendar")} onInput={() => editor.edit("calendar")}>
+    <div>
       <Form onSubmit={submit} className="mt-3 grid gap-2 rounded-lg border border-border p-3">
         <h4>{t("support.hours.settings")}</h4>
         <Checkbox name="calendarEnabled" value="true" defaultSelected={Boolean(settings.calendar)}>
@@ -90,7 +90,6 @@ export function SupportCalendarSettings({
               size="sm"
               variant="tertiary"
               onPress={() => {
-                editor.edit("calendar");
                 setWindows((current) => current.filter((item) => item.key !== window.key));
               }}
             >
@@ -102,7 +101,6 @@ export function SupportCalendarSettings({
           size="sm"
           variant="tertiary"
           onPress={() => {
-            editor.edit("calendar");
             setWindows((current) => [
               ...current,
               { day: 1, opens: "09:00", closes: "17:00", key: crypto.randomUUID() },
@@ -115,7 +113,12 @@ export function SupportCalendarSettings({
           <Label>{t("support.hours.holidays")}</Label>
           <TextArea rows={2} />
         </TextField>
-        <Button size="sm" type="submit" isDisabled={editor.isSaving} isPending={editor.isSaving}>
+        <Button
+          size="sm"
+          type="submit"
+          isDisabled={editor.isSaving || editor.reconciliation !== "editing"}
+          isPending={editor.isSaving}
+        >
           {t("support.save")}
         </Button>
       </Form>
