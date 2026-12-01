@@ -525,7 +525,7 @@ describe("WorkflowRegistry", () => {
       };
       failed(job, error);
       expect(captures).toEqual([]);
-      failed({ ...job, attemptsMade: 2 }, error);
+      failed({ ...job, attemptsMade: 2, finishedOn: 1796151600000 }, error);
       expect(captures).toEqual([
         {
           error: expect.any(Error),
@@ -596,7 +596,7 @@ describe("WorkflowRegistry", () => {
         await processor(job).catch((error) => {
           attemptError = error;
         });
-        failed({ ...job, attemptsMade: 2 }, attemptError);
+        failed({ ...job, attemptsMade: 2, finishedOn: 1796151600000 }, attemptError);
         expect(captures).toEqual([
           {
             error:
@@ -617,6 +617,39 @@ describe("WorkflowRegistry", () => {
       }
     }
   );
+
+  it("reports a job that BullMQ finished before exhausting its configured attempts", async (): Promise<void> => {
+    const previousReporter = globalThis.m5ErrorReporter;
+    const captureException = jest.fn().mockReturnValue("early-terminal-event");
+    setErrorReporter({ captureException });
+    try {
+      const registry = new WorkflowRegistry(mockService as WorkflowService);
+      registry.register(createMockDefinition("import"), async () => {});
+      await registry.start();
+      const failed = mockWorkerOn.mock.calls.find(([event]) => event === "failed")?.[1];
+      failed(
+        {
+          id: "job-early",
+          name: "import",
+          data: {},
+          opts: { attempts: 3 },
+          attemptsMade: 1,
+          finishedOn: 1796151600000,
+        },
+        new Error("terminal failure")
+      );
+      expect(captureException).toHaveBeenCalledTimes(1);
+      expect(captureException).toHaveBeenCalledWith(
+        expect.any(ServerError),
+        expect.objectContaining({
+          context: expect.objectContaining({ jobId: "job-early", attemptsMade: 1 }),
+        })
+      );
+      await registry.stop();
+    } finally {
+      setErrorReporter(previousReporter);
+    }
+  });
 
   describe("stop()", () => {
     it("delegates worker shutdown to WorkflowService.closeWorkers", async () => {

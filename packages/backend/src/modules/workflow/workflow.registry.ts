@@ -371,8 +371,9 @@ export class WorkflowRegistry {
       attemptsMade: job?.attemptsMade,
     };
 
-    const maxAttempts = job?.opts?.attempts ?? 1;
-    const isFinalAttempt = !job || (job.attemptsMade ?? 0) >= maxAttempts;
+    // BullMQ sets finishedOn after moving to failed, including unrecoverable,
+    // discarded and backoff=-1 jobs. Retried jobs have no finish timestamp.
+    const isFinalAttempt = !job || job.finishedOn != null;
     if (!isFinalAttempt) {
       this.logger.warn(
         { ...context, err: error },

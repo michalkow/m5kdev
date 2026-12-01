@@ -56,7 +56,7 @@ describe("workflow exception delivery", (): void => {
             listeners.get("failed")(job, error);
             await client.flush();
             const beforeTerminal = events.length;
-            listeners.get("failed")({ ...job, attemptsMade: 2 }, error);
+            listeners.get("failed")({ ...job, attemptsMade: 2, finishedOn: Date.now() }, error);
             await shutdownPosthog();
             await registry.stop();
             console.log(JSON.stringify({ beforeTerminal, events }));
