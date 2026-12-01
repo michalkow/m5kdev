@@ -13,41 +13,139 @@ export function SupportCalendarSettings({
   state: State;
   editor?: ReturnType<typeof useSupportSettingsEditor>;
 }) {
+  if (sharedEditor) return <SupportCalendarForm editor={sharedEditor} />;
+  return <StandaloneSupportCalendar state={state} />;
+}
+function StandaloneSupportCalendar({ state }: { state: State }) {
+  const [reset, setReset] = useState<{
+    generation: number;
+    snapshot?: NonNullable<State["settings"]>;
+    draft?: NonNullable<State["settings"]>;
+  }>({ generation: 0 });
+  return (
+    <StandaloneCalendarEditor
+      key={reset.generation}
+      state={state}
+      snapshot={reset.snapshot}
+      draft={reset.draft}
+      onReset={(snapshot, draft) =>
+        setReset((previous) => ({ generation: previous.generation + 1, snapshot, draft }))
+      }
+    />
+  );
+}
+function StandaloneCalendarEditor({
+  state,
+  snapshot,
+  draft,
+  onReset,
+}: {
+  state: State;
+  snapshot?: NonNullable<State["settings"]>;
+  draft?: NonNullable<State["settings"]>;
+  onReset: (
+    snapshot: NonNullable<State["settings"]>,
+    draft?: NonNullable<State["settings"]>
+  ) => void;
+}) {
   const { t } = useTranslation("web-ui");
-  const standaloneEditor = useSupportSettingsEditor(state.settings, state.saveSettings);
-  const editor = sharedEditor ?? standaloneEditor;
-  const settings = editor.accepted;
+  const editor = useSupportSettingsEditor(
+    snapshot ?? state.settings,
+    state.saveSettings,
+    state.refreshSettings,
+    draft
+  );
+  return (
+    <section>
+      <SupportCalendarForm editor={editor} />
+      {editor.error && <p role="alert">{editor.error}</p>}
+      {editor.reconciliation === "conflict" && (
+        <>
+          <p>{t("support.settings.conflict")}</p>
+          <Button
+            isDisabled={editor.isSaving}
+            isPending={editor.isSaving}
+            onPress={() => {
+              void editor.refresh();
+            }}
+          >
+            {t("support.settings.loadCurrent")}
+          </Button>
+        </>
+      )}
+      {editor.reconciliation === "review" && (
+        <>
+          <p>{t("support.settings.review")}</p>
+          <dl>
+            <dt>{t("support.hours.timeZone")}</dt>
+            <dd>{editor.accepted?.calendar?.timeZone}</dd>
+            <dt>{t("support.hours.settings")}</dt>
+            <dd>
+              {editor.accepted?.calendar?.weekly
+                .map(
+                  (window) => `${t(`support.day.${window.day}`)} ${window.opens}–${window.closes}`
+                )
+                .join(", ")}
+            </dd>
+            <dt>{t("support.hours.holidays")}</dt>
+            <dd>{editor.accepted?.calendar?.holidays.join(", ")}</dd>
+          </dl>
+          <Button
+            onPress={() => {
+              if (editor.accepted) onReset(editor.accepted, editor.getDraftSettings());
+            }}
+          >
+            {t("support.settings.keepEdits")}
+          </Button>
+          <Button
+            onPress={() => {
+              if (editor.accepted) onReset(editor.accepted);
+            }}
+          >
+            {t("support.settings.discardEdits")}
+          </Button>
+        </>
+      )}
+    </section>
+  );
+}
+function SupportCalendarForm({ editor }: { editor: ReturnType<typeof useSupportSettingsEditor> }) {
+  const { t } = useTranslation("web-ui");
+  const settings = editor.draftSettings;
   const [windows, setWindows] = useState(
     () =>
       settings?.calendar?.weekly.map((window) => ({ ...window, key: crypto.randomUUID() })) ?? []
   );
   if (!settings) return null;
+  const readCalendar = (data: FormData) =>
+    data.get("calendarEnabled") === "true"
+      ? {
+          timeZone: String(data.get("timeZone") ?? ""),
+          weekly: windows.map((_window, index) => ({
+            day: Number(data.get(`day.${index}`)),
+            opens: String(data.get(`opens.${index}`) ?? ""),
+            closes: String(data.get(`closes.${index}`) ?? ""),
+          })),
+          holidays: String(data.get("holidays") ?? "")
+            .split(/\s+/)
+            .filter(Boolean),
+        }
+      : null;
   const submit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    const data = new FormData(event.currentTarget);
-    const enabled = data.get("calendarEnabled") === "true";
-    try {
-      await editor.saveCalendar(
-        enabled
-          ? {
-              timeZone: String(data.get("timeZone") ?? ""),
-              weekly: windows.map((_window, index) => ({
-                day: Number(data.get(`day.${index}`)),
-                opens: String(data.get(`opens.${index}`) ?? ""),
-                closes: String(data.get(`closes.${index}`) ?? ""),
-              })),
-              holidays: String(data.get("holidays") ?? "")
-                .split(/\s+/)
-                .filter(Boolean),
-            }
-          : null
-      );
-    } catch {
-      /* Hook displays validation or revision error. */
-    }
+    await editor.saveCalendar(readCalendar(new FormData(event.currentTarget)));
   };
   return (
-    <div>
+    <div
+      onInput={(event) => {
+        const form = event.currentTarget.querySelector("form");
+        if (form) editor.editCalendar(readCalendar(new FormData(form)));
+      }}
+      onChange={(event) => {
+        const form = event.currentTarget.querySelector("form");
+        if (form) editor.editCalendar(readCalendar(new FormData(form)));
+      }}
+    >
       <Form onSubmit={submit} className="mt-3 grid gap-2 rounded-lg border border-border p-3">
         <h4>{t("support.hours.settings")}</h4>
         <Checkbox name="calendarEnabled" value="true" defaultSelected={Boolean(settings.calendar)}>
@@ -90,6 +188,14 @@ export function SupportCalendarSettings({
               size="sm"
               variant="tertiary"
               onPress={() => {
+                const currentCalendar = editor.getDraftSettings()?.calendar;
+                if (currentCalendar)
+                  editor.editCalendar({
+                    ...currentCalendar,
+                    weekly: currentCalendar.weekly.filter(
+                      (_item, currentIndex) => currentIndex !== index
+                    ),
+                  });
                 setWindows((current) => current.filter((item) => item.key !== window.key));
               }}
             >
@@ -101,6 +207,12 @@ export function SupportCalendarSettings({
           size="sm"
           variant="tertiary"
           onPress={() => {
+            const currentCalendar = editor.getDraftSettings()?.calendar;
+            if (currentCalendar)
+              editor.editCalendar({
+                ...currentCalendar,
+                weekly: [...currentCalendar.weekly, { day: 1, opens: "09:00", closes: "17:00" }],
+              });
             setWindows((current) => [
               ...current,
               { day: 1, opens: "09:00", closes: "17:00", key: crypto.randomUUID() },

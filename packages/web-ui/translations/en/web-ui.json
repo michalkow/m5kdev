@@ -563,7 +563,7 @@
       "timeoutMs": "Timeout (ms)",
       "conflict": "These settings changed since you started editing. Your entries are retained. Load the current settings before deciding how to continue.",
       "loadCurrent": "Load current settings",
-      "review": "Review the current saved settings below. Keep your entries to save a section over these values, or discard all entries and start from the current settings. Nothing is saved automatically.",
+      "review": "Review the current saved settings below. Keep your edits to retain changed fields and load current values for unchanged fields, or discard all entries and start from the current settings. Nothing is saved automatically.",
       "keepEdits": "Keep my edits",
       "discardEdits": "Discard my edits",
       "currentSaved": "Current saved settings",

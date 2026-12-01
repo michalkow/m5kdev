@@ -10,9 +10,14 @@ type General = Omit<Input, "calendar" | "expectedVersion">;
 export function useSupportSettingsEditor(
   settings: Settings | undefined,
   save: Support["saveSettings"],
-  refresh?: Support["refreshSettings"]
+  refresh?: Support["refreshSettings"],
+  initialDraft?: Settings
 ) {
   const accepted = useRef(settings);
+  const drafts = useRef<{ general?: General; calendar?: Input["calendar"] }>({
+    general: initialDraft ? generalSettings(initialDraft) : undefined,
+    calendar: initialDraft?.calendar,
+  });
   const [reconciliation, setReconciliation] = useState<"editing" | "conflict" | "review">(
     "editing"
   );
@@ -28,12 +33,30 @@ export function useSupportSettingsEditor(
   const submit = async (patch: General | { calendar: Input["calendar"] }) => {
     const current = accepted.current;
     if (!current || busy.current || reconciliation !== "editing") return false;
+    if ("calendar" in patch) drafts.current.calendar = patch.calendar;
+    else drafts.current.general = patch;
     busy.current = true;
     setSaving(true);
     setError(null);
     try {
       const saved = await save({ ...current, ...patch, expectedVersion: current.version });
       accepted.current = { ...saved, workingLocale: current.workingLocale };
+      if ("calendar" in patch && drafts.current.calendar === patch.calendar)
+        drafts.current.calendar = undefined;
+      if (!("calendar" in patch) && drafts.current.general === patch)
+        drafts.current.general = undefined;
+      if (drafts.current.general)
+        drafts.current.general = rebaseGeneral(
+          generalSettings(current),
+          drafts.current.general,
+          generalSettings(saved)
+        );
+      if (drafts.current.calendar !== undefined)
+        drafts.current.calendar = rebaseCalendar(
+          current.calendar,
+          drafts.current.calendar,
+          saved.calendar
+        );
       return true;
     } catch (failure) {
       if (
@@ -53,8 +76,24 @@ export function useSupportSettingsEditor(
       setSaving(false);
     }
   };
+  const getDraftSettings = () =>
+    accepted.current
+      ? {
+          ...accepted.current,
+          ...drafts.current.general,
+          ...(drafts.current.calendar !== undefined ? { calendar: drafts.current.calendar } : {}),
+        }
+      : undefined;
   return {
     reconciliation,
+    draftSettings: getDraftSettings(),
+    getDraftSettings,
+    editGeneral: (draft: General) => {
+      drafts.current.general = draft;
+    },
+    editCalendar: (draft: Input["calendar"]) => {
+      drafts.current.calendar = draft;
+    },
     refresh: async () => {
       if (!refresh || busy.current) return false;
       busy.current = true;
@@ -63,6 +102,19 @@ export function useSupportSettingsEditor(
       try {
         const latest = await refresh();
         if (!latest) return false;
+        const previous = accepted.current;
+        if (previous && drafts.current.general)
+          drafts.current.general = rebaseGeneral(
+            generalSettings(previous),
+            drafts.current.general,
+            generalSettings(latest)
+          );
+        if (previous && drafts.current.calendar !== undefined)
+          drafts.current.calendar = rebaseCalendar(
+            previous.calendar,
+            drafts.current.calendar,
+            latest.calendar
+          );
         accepted.current = latest;
         setReconciliation("review");
         return true;
@@ -84,4 +136,69 @@ export function useSupportSettingsEditor(
     saveGeneral: (input: General) => submit(input),
     saveCalendar: (calendar: Input["calendar"]) => submit({ calendar }),
   };
+}
+
+function generalSettings(settings: Settings): General {
+  const {
+    nativeLocales,
+    fallbackLocale,
+    translation,
+    ai,
+    inactivityDays,
+    csatEnabled,
+    replyExpectation,
+  } = settings;
+  return {
+    nativeLocales,
+    fallbackLocale,
+    translation,
+    ai,
+    inactivityDays,
+    csatEnabled,
+    replyExpectation,
+  };
+}
+const changed = (before: unknown, after: unknown) =>
+  JSON.stringify(before) !== JSON.stringify(after);
+function rebaseGeneral(base: General, draft: General, saved: General): General {
+  let result = { ...saved };
+  for (const key of [
+    "nativeLocales",
+    "fallbackLocale",
+    "inactivityDays",
+    "csatEnabled",
+    "replyExpectation",
+  ] as const)
+    if (changed(base[key], draft[key])) result = { ...result, [key]: draft[key] };
+  for (const key of ["ai", "translation"] as const) {
+    const feature = draft[key];
+    if (base[key].enabled !== feature.enabled) result[key] = feature;
+    else if (feature.budget && base[key].budget && saved[key].budget) {
+      let budget = { ...saved[key].budget };
+      for (const limit of [
+        "monthlyCalls",
+        "dailyUserCalls",
+        "maxInputCharacters",
+        "maxOutputCharacters",
+        "concurrency",
+        "attempts",
+        "timeoutMs",
+      ] as const)
+        if (feature.budget[limit] !== base[key].budget[limit])
+          budget = { ...budget, [limit]: feature.budget[limit] };
+      result[key] = { ...saved[key], budget };
+    } else if (changed(base[key], feature)) result[key] = feature;
+  }
+  return result;
+}
+function rebaseCalendar(
+  base: Input["calendar"],
+  draft: Input["calendar"],
+  saved: Input["calendar"]
+): Input["calendar"] {
+  if (!base || !draft || !saved) return changed(base, draft) ? draft : saved;
+  let result = { ...saved };
+  for (const key of ["timeZone", "weekly", "holidays"] as const)
+    if (changed(base[key], draft[key])) result = { ...result, [key]: draft[key] };
+  return result;
 }

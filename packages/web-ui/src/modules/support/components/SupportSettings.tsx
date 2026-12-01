@@ -23,14 +23,16 @@ export function SupportSettings({ state }: { state: State }) {
   const [reset, setReset] = useState<{
     generation: number;
     snapshot?: NonNullable<State["settings"]>;
+    draft?: NonNullable<State["settings"]>;
   }>({ generation: 0 });
   return (
     <SupportSettingsForm
       key={reset.generation}
       state={state}
       initialSettings={reset.snapshot}
-      onDiscard={(snapshot) =>
-        setReset((current) => ({ generation: current.generation + 1, snapshot }))
+      initialDraft={reset.draft}
+      onDiscard={(snapshot, draft) =>
+        setReset((current) => ({ generation: current.generation + 1, snapshot, draft }))
       }
     />
   );
@@ -39,11 +41,16 @@ export function SupportSettings({ state }: { state: State }) {
 function SupportSettingsForm({
   state,
   initialSettings,
+  initialDraft,
   onDiscard,
 }: {
   state: State;
   initialSettings?: NonNullable<State["settings"]>;
-  onDiscard: (snapshot: NonNullable<State["settings"]>) => void;
+  initialDraft?: NonNullable<State["settings"]>;
+  onDiscard: (
+    snapshot: NonNullable<State["settings"]>,
+    draft?: NonNullable<State["settings"]>
+  ) => void;
 }) {
   const { t } = useTranslation("web-ui");
   const editor = useSupportSettingsEditor(
@@ -51,18 +58,17 @@ function SupportSettingsForm({
       ? state.settings
       : initialSettings,
     state.saveSettings,
-    state.refreshSettings
+    state.refreshSettings,
+    initialDraft
   );
-  const settings = editor.accepted;
+  const settings = editor.draftSettings;
   if (!settings)
     return state.isSettingsLoading ? (
       <Skeleton className="h-24 w-full rounded-lg" aria-label={t("support.loading")} />
     ) : (
       <p role="status">{t("support.failed")}</p>
     );
-  const submit = async (event: React.FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    const data = new FormData(event.currentTarget);
+  const readGeneral = (data: FormData) => {
     const feature = (kind: "translation" | "ai") => {
       const enabled = data.get(`${kind}.enabled`) === "true";
       const values = Object.fromEntries(
@@ -70,16 +76,22 @@ function SupportSettingsForm({
       ) as Record<(typeof limits)[number], number>;
       return { enabled, ...(enabled ? { budget: values } : {}) };
     };
+    return {
+      nativeLocales: data.getAll("nativeLocales").map(String),
+      fallbackLocale: String(data.get("fallbackLocale") ?? ""),
+      translation: feature("translation"),
+      ai: feature("ai"),
+      inactivityDays: Number(data.get("inactivityDays")),
+      csatEnabled: data.get("csatEnabled") === "true",
+      replyExpectation: String(data.get("replyExpectation") ?? ""),
+    };
+  };
+  const submit = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const data = new FormData(event.currentTarget);
+
     try {
-      await editor.saveGeneral({
-        nativeLocales: data.getAll("nativeLocales").map(String),
-        fallbackLocale: String(data.get("fallbackLocale") ?? ""),
-        translation: feature("translation"),
-        ai: feature("ai"),
-        inactivityDays: Number(data.get("inactivityDays")),
-        csatEnabled: data.get("csatEnabled") === "true",
-        replyExpectation: String(data.get("replyExpectation") ?? ""),
-      });
+      await editor.saveGeneral(readGeneral(data));
     } catch {
       /* The query hook exposes the mutation error. */
     }
@@ -90,7 +102,16 @@ function SupportSettingsForm({
       <p className="my-2 text-xs text-muted">
         {t("support.settings.appLocales", { locales: settings.locales.join(", ") })}
       </p>
-      <div>
+      <div
+        onInput={(event) => {
+          const form = event.currentTarget.querySelector("form");
+          if (form) editor.editGeneral(readGeneral(new FormData(form)));
+        }}
+        onChange={(event) => {
+          const form = event.currentTarget.querySelector("form");
+          if (form) editor.editGeneral(readGeneral(new FormData(form)));
+        }}
+      >
         <Form onSubmit={submit} className="grid gap-3">
           <fieldset>
             <legend className="mb-2 text-sm font-medium">{t("support.settings.native")}</legend>
@@ -208,10 +229,20 @@ function SupportSettingsForm({
       {editor.reconciliation === "review" && (
         <section className="my-3 grid gap-2">
           <p>{t("support.settings.review")}</p>
-          <SupportSavedSettings settings={settings} />
+          <SupportSavedSettings settings={editor.accepted ?? settings} />
           <div className="flex gap-2">
-            <Button onPress={editor.keepEdits}>{t("support.settings.keepEdits")}</Button>
-            <Button onPress={() => onDiscard(settings)}>
+            <Button
+              onPress={() => {
+                if (editor.accepted) onDiscard(editor.accepted, editor.getDraftSettings());
+              }}
+            >
+              {t("support.settings.keepEdits")}
+            </Button>
+            <Button
+              onPress={() => {
+                if (editor.accepted) onDiscard(editor.accepted);
+              }}
+            >
               {t("support.settings.discardEdits")}
             </Button>
           </div>

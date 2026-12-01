@@ -4,6 +4,7 @@ import { supportSaveSettingsSchema } from "@m5kdev/commons/modules/support/suppo
 import { fromPartial } from "@total-typescript/shoehorn";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
+import { SupportCalendarSettings } from "../components/SupportCalendarSettings";
 import { SupportSettings } from "../components/SupportSettings";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
@@ -26,7 +27,12 @@ const calendar = {
   holidays: ["2026-12-25"],
 };
 
-async function mount(enabled = false, savedBudget?: typeof budget, workingLocale = "en") {
+async function mount(
+  enabled = false,
+  savedBudget?: typeof budget,
+  workingLocale = "en",
+  standalone = false
+) {
   const host = document.createElement("div");
   document.body.append(host);
   const root = createRoot(host);
@@ -52,10 +58,11 @@ async function mount(enabled = false, savedBudget?: typeof budget, workingLocale
     calendar,
     replyExpectation: "A newer saved promise",
   }));
+  const SettingsView = standalone ? SupportCalendarSettings : SupportSettings;
   const render = async (version: number) =>
     act(async () => {
       root.render(
-        <SupportSettings
+        <SettingsView
           state={fromPartial({
             settings: {
               version,
@@ -367,10 +374,12 @@ it("loads current settings then explicitly keeps edits before saving the refresh
     await act(async () => view.form.requestSubmit());
     expect(view.saveSettings).toHaveBeenCalledTimes(1);
     await act(async () => press(view.host, "support.settings.keepEdits"));
+    expect(view.input("inactivityDays").value).toBe("20");
     await act(async () => view.form.requestSubmit());
     expect(view.saveSettings.mock.calls[1][0]).toMatchObject({
       expectedVersion: 5,
       replyExpectation: "My draft",
+      inactivityDays: 20,
     });
   } finally {
     await view.dispose();
@@ -468,6 +477,140 @@ it("keeps the admin working language separate from the fallback locale after sav
     expect(view.saveSettings.mock.calls[0][0]).toMatchObject({ fallbackLocale: "en" });
     await view.refresh(1);
     expect(selectedLocale()).toBe("pl");
+  } finally {
+    await view.dispose();
+  }
+});
+
+it.each(["general-first", "calendar-first"])(
+  "rebases untouched calendar fields and clean general fields (%s)",
+  async (order) => {
+    const view = await mount();
+    try {
+      const latest = await view.refreshSettings();
+      view.refreshSettings.mockResolvedValue({
+        ...latest,
+        calendar: { ...calendar, holidays: ["2026-12-31"] },
+      });
+      await act(async () => {
+        setInput(view.input("replyExpectation"), "My draft");
+        view.input("replyExpectation").dispatchEvent(new Event("input", { bubbles: true }));
+        setInput(view.input("timeZone"), "UTC");
+        view.input("timeZone").dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      view.saveSettings.mockRejectedValueOnce(
+        Object.assign(new Error("Stale"), { data: { code: "CONFLICT" } })
+      );
+      await act(async () => view.form.requestSubmit());
+      await act(async () => press(view.host, "support.settings.loadCurrent"));
+      await act(async () => press(view.host, "support.settings.keepEdits"));
+      expect(view.input("inactivityDays").value).toBe("20");
+      expect(view.input("timeZone").value).toBe("UTC");
+      expect(view.host.querySelector<HTMLTextAreaElement>('textarea[name="holidays"]')?.value).toBe(
+        "2026-12-31"
+      );
+      const saveGeneral = () => view.form.requestSubmit();
+      const saveCalendar = () => view.host.querySelectorAll("form")[2].requestSubmit();
+      await act(async () => (order === "general-first" ? saveGeneral() : saveCalendar()));
+      await act(async () => (order === "general-first" ? saveCalendar() : saveGeneral()));
+      expect(view.saveSettings.mock.calls[2][0]).toMatchObject({
+        expectedVersion: 6,
+        inactivityDays: 20,
+        replyExpectation: "My draft",
+        calendar: { timeZone: "UTC", holidays: ["2026-12-31"] },
+      });
+    } finally {
+      await view.dispose();
+    }
+  }
+);
+
+it("updates a clean calendar after reconciling a general draft", async () => {
+  const view = await mount();
+  try {
+    const latest = await view.refreshSettings();
+    view.refreshSettings.mockResolvedValue({
+      ...latest,
+      calendar: { ...calendar, timeZone: "UTC" },
+    });
+    await act(async () => {
+      setInput(view.input("replyExpectation"), "My draft");
+      view.input("replyExpectation").dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    view.saveSettings.mockRejectedValueOnce(
+      Object.assign(new Error("Stale"), { data: { code: "CONFLICT" } })
+    );
+    await act(async () => view.form.requestSubmit());
+    await act(async () => press(view.host, "support.settings.loadCurrent"));
+    await act(async () => press(view.host, "support.settings.keepEdits"));
+    expect(view.input("timeZone").value).toBe("UTC");
+    await act(async () => view.host.querySelectorAll("form")[2].requestSubmit());
+    expect(view.saveSettings.mock.calls[1][0]).toMatchObject({
+      replyExpectation: "A newer saved promise",
+      calendar: { timeZone: "UTC" },
+    });
+  } finally {
+    await view.dispose();
+  }
+});
+
+it("lets standalone SupportCalendarSettings recover from a conflict", async () => {
+  const view = await mount(false, undefined, "en", true);
+  try {
+    view.saveSettings.mockRejectedValueOnce(
+      Object.assign(new Error("Stale"), { data: { code: "CONFLICT" } })
+    );
+    await act(async () => {
+      setInput(view.input("timeZone"), "UTC");
+      view.input("timeZone").dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => view.form.requestSubmit());
+    expect(view.host.querySelector('[role="alert"]')?.textContent).toBe("Stale");
+    await act(async () => press(view.host, "support.settings.loadCurrent"));
+    await act(async () => press(view.host, "support.settings.keepEdits"));
+    expect(view.input("timeZone").value).toBe("UTC");
+    await act(async () => view.form.requestSubmit());
+    expect(view.saveSettings.mock.calls[1][0]).toMatchObject({
+      expectedVersion: 5,
+      inactivityDays: 20,
+      calendar: { timeZone: "UTC" },
+    });
+  } finally {
+    await view.dispose();
+  }
+});
+
+it("retains an edit made during a pending save through another section's later conflict", async () => {
+  const view = await mount();
+  try {
+    let release: (() => void) | undefined;
+    const pending = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const normalSave = view.saveSettings.getMockImplementation();
+    if (!normalSave) throw new Error("Save implementation missing");
+    view.saveSettings.mockImplementationOnce(async (input) => {
+      await pending;
+      return normalSave(input);
+    });
+    await act(async () => {
+      setInput(view.input("replyExpectation"), "Submitted promise");
+      view.input("replyExpectation").dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => view.form.requestSubmit());
+    await act(async () => {
+      setInput(view.input("replyExpectation"), "Still unsaved promise");
+      view.input("replyExpectation").dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => release?.());
+    view.saveSettings.mockRejectedValueOnce(
+      Object.assign(new Error("Stale"), { data: { code: "CONFLICT" } })
+    );
+    await act(async () => view.host.querySelectorAll("form")[2].requestSubmit());
+    await act(async () => press(view.host, "support.settings.loadCurrent"));
+    await act(async () => press(view.host, "support.settings.keepEdits"));
+    expect(view.input("replyExpectation").value).toBe("Still unsaved promise");
+    expect(view.input("inactivityDays").value).toBe("20");
   } finally {
     await view.dispose();
   }
