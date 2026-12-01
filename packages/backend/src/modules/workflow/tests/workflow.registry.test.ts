@@ -543,7 +543,7 @@ describe("WorkflowRegistry", () => {
     }
   });
 
-  it("reports a handler ServerError only after the terminal attempt", async () => {
+  it.each(["BAD_REQUEST", "INTERNAL_SERVER_ERROR"] as const)("reports a handler %s only after the terminal attempt", async (code) => {
     const previousReporter = globalThis.m5ErrorReporter;
     const captures: Array<{ error: unknown; properties: unknown }> = [];
     const silentLog = { error() {}, warn() {}, debug() {} };
@@ -557,7 +557,7 @@ describe("WorkflowRegistry", () => {
       const registry = new WorkflowRegistry(mockService as WorkflowService);
       registry.register(createMockDefinition("import"), async () => {
         const error = new ServerError({
-          code: "INTERNAL_SERVER_ERROR",
+          code,
           layer: "service",
           layerName: "Import",
           message: "import failed",
@@ -597,15 +597,15 @@ describe("WorkflowRegistry", () => {
       failed({ ...job, attemptsMade: 2 }, attemptError);
       expect(captures).toEqual([
         {
-          error: attemptError,
+          error: code === "INTERNAL_SERVER_ERROR" ? attemptError : expect.objectContaining({ cause: attemptError }),
           properties: expect.objectContaining({
             "user.id": "metadata-user",
-            layer: "service",
+            layer: code === "INTERNAL_SERVER_ERROR" ? "service" : "workflow",
             context: expect.objectContaining({ jobId: "job-1", attemptsMade: 2 }),
           }),
         },
       ]);
-      expect(attemptError).toMatchObject({ logged: true });
+      if (code === "INTERNAL_SERVER_ERROR") expect(attemptError).toMatchObject({ logged: true });
       await registry.stop();
     } finally {
       setErrorReporter(previousReporter);
