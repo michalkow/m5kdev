@@ -50,6 +50,7 @@ import {
   resolveAuthExperience,
   validateAuthTransport,
 } from "./auth.experience";
+import { createMcpExperiencePlugin } from "./auth.mcp-experience";
 import { createMcpOAuthPlugins } from "./auth.mcp-plugins";
 import * as oauth from "./auth.oauth.db";
 import {
@@ -108,6 +109,8 @@ export type CreateBetterAuthConfigParams = {
   /** When set, Auth registers jwt + mcp + CIMD. Omit so apps without McpModule stay off MCP OAuth. */
   mcp?: {
     resource: string;
+    /** Keep canonical issuer/resource while selecting entered browser presentation. */
+    presentation?: "default" | "entered";
   };
   hooks?: {
     onError?: (error: unknown) => void;
@@ -240,6 +243,10 @@ export function createBetterAuth<
   const apiUrl = presentation.urls.api;
   const experienceRegistry = presentation.experienceRegistry;
   const multiExperience = experienceRegistry?.strict === true;
+  if (mcp?.presentation === "entered" && (!experienceRegistry || !experienceFlows))
+    throw new Error(
+      "Entered MCP presentation requires an Experience registry and stable flow signer"
+    );
   if (
     multiExperience &&
     new Set(
@@ -801,6 +808,9 @@ export function createBetterAuth<
     },
     plugins: [
       ...(options?.plugins ?? []),
+      ...(mcp?.presentation === "entered" && experienceRegistry && experienceFlows
+        ? [createMcpExperiencePlugin(experienceRegistry, experienceFlows)]
+        : []),
       ...(multiExperience
         ? [
             experienceAuthPlugin(experienceRegistry, experienceFlows, {

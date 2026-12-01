@@ -356,3 +356,21 @@ Single-Experience shorthand keeps raw outstanding links. Strict adoption uses th
 explicit bounded legacy policy described in the repository's
 `docs/experience-adoption.md`; missing proof is never a general default-brand
 fallback. See [Email](/modules/email) for sender/template precedence.
+
+## MCP browser presentation
+
+MCP keeps its canonical issuer, resource and key URLs when several Experiences
+share native authentication. By default its login and consent screens use the
+default Experience. To retain the entered Experience through that browser flow,
+pass `mcp: { resource, presentation: "entered" }` to `createBetterAuth` and supply
+the same deployment registry and stable `ExperienceFlowSigner` used by the app.
+Missing registry/signing configuration fails at composition.
+
+The framework binds a host-only, HttpOnly presentation cookie to the authorize
+parameters for ten minutes. Browser continuations on a shared API can recover
+that signed presentation without an Origin header. Tampered, expired and
+wrong-Experience proofs fail; independent authorize flows use independent
+cookies. This selects login/consent branding only: app-owned principal approval,
+Organization allowlists, token authority and content authorization remain
+mandatory. After publication, apps with a copied presentation plugin should
+remove it when enabling this option; do not install both implementations.

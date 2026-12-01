@@ -1,10 +1,12 @@
 import { createPublicKey, generateKeyPairSync, sign, verify } from "node:crypto";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
+import { hashPassword } from "better-auth/crypto";
 import { drizzle } from "drizzle-orm/node-postgres";
 import express from "express";
 import { ok } from "neverthrow";
 import { ExperienceRegistry } from "../../../experience";
+import { ExperienceFlowSigner } from "../../../experience-flows";
 import { experienceConfig, prepareExperienceTables } from "../../../test/experience.fixtures";
 import { createTestPool } from "../../../test/postgresql";
 import * as authTables from "../../auth/auth.db";
@@ -21,11 +23,24 @@ async function fixture(
     staticBaseURL?: string;
     registryOnly?: boolean;
     resource?: string;
+    presentation?: "entered" | "default";
+    sharedApi?: boolean;
   } = {}
 ) {
   const client = createTestPool();
   const schema = { ...authTables, ...oauthTables };
   await prepareExperienceTables(client, schema);
+  const selectedConfig = options.sharedApi
+    ? {
+        ...experienceConfig,
+        definitions: Object.fromEntries(
+          Object.entries(experienceConfig.definitions).map(([id, definition]) => [
+            id,
+            { ...definition, apiOrigin: "https://shared-api.example.test" },
+          ])
+        ),
+      }
+    : experienceConfig;
   const auth = createBetterAuth({
     orm: drizzle(client, { schema }),
     schema,
@@ -38,7 +53,7 @@ async function fixture(
           },
         }
       : {
-          experienceRegistry: new ExperienceRegistry(experienceConfig),
+          experienceRegistry: new ExperienceRegistry(selectedConfig),
           ...(!options.registryOnly
             ? {
                 urls: {
@@ -48,7 +63,11 @@ async function fixture(
               }
             : {}),
         },
-    mcp: { resource: options.resource ?? RESOURCE },
+    mcp: { resource: options.resource ?? RESOURCE, presentation: options.presentation },
+    experienceFlows: new ExperienceFlowSigner(
+      new ExperienceRegistry(selectedConfig),
+      "mcp-experience-secret-at-least-thirty-two-characters"
+    ),
     options: {
       secret: "mcp-experience-secret-at-least-thirty-two-characters",
       rateLimit: { enabled: false },
@@ -56,7 +75,52 @@ async function fixture(
     },
   });
   await auth.$context;
-  return { auth, close: () => client.end() };
+  return {
+    auth,
+    close: () => client.end(),
+    signIn: async () => {
+      const orm = drizzle(client, { schema });
+      await orm
+        .insert(authTables.users)
+        .values({
+          id: "presentation-user",
+          name: "Presentation User",
+          email: "presentation@example.test",
+          emailVerified: true,
+          role: "user",
+        });
+      await orm
+        .insert(authTables.accounts)
+        .values({
+          id: "presentation-credentials",
+          accountId: "presentation-user",
+          providerId: "credential",
+          userId: "presentation-user",
+          password: await hashPassword("Presentation-Password-123"),
+        });
+      return auth.handler(
+        new Request("https://horeka.example.test/api/auth/sign-in/email", {
+          method: "POST",
+          headers: { "content-type": "application/json", origin: "https://horeka.example.test" },
+          body: JSON.stringify({
+            email: "presentation@example.test",
+            password: "Presentation-Password-123",
+          }),
+        })
+      );
+    },
+    registerClient: async () => {
+      await drizzle(client, { schema })
+        .insert(oauthTables.oauthClients)
+        .values({
+          clientId: "presentation-client",
+          redirectUris: ["http://localhost/callback"],
+          grantTypes: ["authorization_code"],
+          responseTypes: ["code"],
+          tokenEndpointAuthMethod: "none",
+        });
+    },
+  };
 }
 
 async function protectedServer(
@@ -414,4 +478,132 @@ describe("canonical MCP identity with dynamic auth domains", () => {
       }
     }
   );
+});
+
+it.each(["default", "entered"] as const)(
+  "keeps %s MCP presentation without changing the canonical issuer",
+  async (presentation) => {
+    const f = await fixture({ presentation });
+    try {
+      await f.registerClient();
+      const query = new URLSearchParams({
+        client_id: "presentation-client",
+        redirect_uri: "http://localhost/callback",
+        response_type: "code",
+        state: "original",
+        code_challenge: "a".repeat(43),
+        code_challenge_method: "S256",
+        scope: "openid",
+      });
+      const url = `https://horeka.example.test/api/auth/oauth2/authorize?${query}`;
+      const response = await f.auth.handler(new Request(url));
+      const destination = response.headers.get("location") ?? (await response.json()).url;
+      expect(new URL(destination).origin).toBe(
+        presentation === "entered" ? "https://horeka.example.test" : "https://radar.example.test"
+      );
+      expect(new URL(destination).pathname).toBe("/login");
+      if (presentation === "entered") {
+        const cookie = response.headers
+          .getSetCookie()
+          .find((value) => value.startsWith("m5kdev_mcp_presentation_"));
+        expect(cookie).toContain("HttpOnly");
+        const pair = cookie?.split(";")[0] ?? "";
+        expect((await f.auth.handler(new Request(url, { headers: { cookie: pair } }))).status).toBe(
+          response.status
+        );
+        const altered = pair.slice(0, -1) + (pair.endsWith("a") ? "b" : "a");
+        expect(
+          (await f.auth.handler(new Request(url, { headers: { cookie: altered } }))).status
+        ).toBe(400);
+        expect(
+          (
+            await f.auth.handler(
+              new Request(url.replace("horeka.example.test", "radar.example.test"), {
+                headers: { cookie: pair },
+              })
+            )
+          ).status
+        ).toBe(400);
+        const second = await f.auth.handler(
+          new Request(url.replace("state=original", "state=second"))
+        );
+        const secondPair =
+          second.headers
+            .getSetCookie()
+            .find((value) => value.startsWith("m5kdev_mcp_presentation_"))
+            ?.split(";")[0] ?? "";
+        expect(secondPair.split("=")[0]).not.toBe(pair.split("=")[0]);
+        const crossed = `${secondPair.split("=")[0]}=${pair.slice(pair.indexOf("=") + 1)}`;
+        expect(
+          (
+            await f.auth.handler(
+              new Request(url.replace("state=original", "state=second"), {
+                headers: { cookie: crossed },
+              })
+            )
+          ).status
+        ).toBe(400);
+        const clock = jest.spyOn(Date, "now").mockReturnValue(Date.now() + 601_000);
+        try {
+          expect(
+            (await f.auth.handler(new Request(url, { headers: { cookie: pair } }))).status
+          ).toBe(400);
+        } finally {
+          clock.mockRestore();
+        }
+        const signedIn = await f.signIn();
+        expect(signedIn.status).toBe(200);
+        const sessionCookie = signedIn.headers
+          .getSetCookie()
+          .map((value) => value.split(";")[0])
+          .join("; ");
+        const consent = await f.auth.handler(
+          new Request(url, { headers: { cookie: `${pair}; ${sessionCookie}` } })
+        );
+        const consentUrl = consent.headers.get("location") ?? (await consent.json()).url;
+        expect(new URL(consentUrl).origin).toBe("https://horeka.example.test");
+        expect(new URL(consentUrl).pathname).toBe("/consent");
+      }
+      const discovery = await f.auth.handler(
+        new Request("https://horeka.example.test/.well-known/oauth-authorization-server/api/auth")
+      );
+      expect(await discovery.json()).toMatchObject({ issuer: ISSUER });
+    } finally {
+      await f.close();
+    }
+  }
+);
+
+it("recovers entered presentation on a shared API navigation without an Origin", async () => {
+  const f = await fixture({ presentation: "entered", sharedApi: true });
+  try {
+    await f.registerClient();
+    const query = new URLSearchParams({
+      client_id: "presentation-client",
+      redirect_uri: "http://localhost/callback",
+      response_type: "code",
+      state: "shared",
+      code_challenge: "a".repeat(43),
+      code_challenge_method: "S256",
+      scope: "openid",
+    });
+    const url = `https://shared-api.example.test/api/auth/oauth2/authorize?${query}`;
+    const start = await f.auth.handler(
+      new Request(url, { headers: { origin: "https://horeka.example.test" } })
+    );
+    expect(new URL(start.headers.get("location") ?? (await start.json()).url).origin).toBe(
+      "https://horeka.example.test"
+    );
+    const cookie = start.headers
+      .getSetCookie()
+      .map((value) => value.split(";")[0])
+      .join("; ");
+    const resumed = await f.auth.handler(
+      new Request(url, { headers: { cookie, accept: "text/html" } })
+    );
+    const destination = resumed.headers.get("location") ?? (await resumed.json()).url;
+    expect(new URL(destination).origin).toBe("https://horeka.example.test");
+  } finally {
+    await f.close();
+  }
 });
