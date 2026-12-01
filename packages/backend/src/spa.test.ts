@@ -102,6 +102,9 @@ it("serves one branded artifact and public bootstrap per approved authority", as
       expect((await visit("one.example", route)).status).toBe(404);
     for (const index of [
       "/index.html",
+      "/INDEX.HTML",
+      "/Index.html",
+      "/%49ndex.Html",
       "/%69ndex.html",
       "/nested/../index.html",
       "/%2e/index.html",

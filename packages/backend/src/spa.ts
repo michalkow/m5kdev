@@ -137,7 +137,7 @@ export function mountSpa(
         res.sendStatus(400);
         return;
       }
-      if (pathname !== "/index.html") return next();
+      if (pathname.toLowerCase() !== "/index.html") return next();
       if (!req.accepts("html")) {
         res.set("Cache-Control", "private, no-store").vary("Host").vary("Origin").sendStatus(406);
         return;

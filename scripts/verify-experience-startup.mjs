@@ -61,14 +61,14 @@ try {
   server = await new Promise((resolve) => {
     const listening = app.listen(0, "127.0.0.1", () => resolve(listening));
   });
-  const visit = (host, pathname) =>
+  const visit = (host, pathname, accept = "text/html") =>
     new Promise((resolve, reject) => {
       const req = request(
         {
           host: "127.0.0.1",
           port: server.address().port,
           path: pathname,
-          headers: { host, accept: "text/html" },
+          headers: { host, accept },
         },
         (res) => {
           const chunks = [];
@@ -133,6 +133,13 @@ try {
     await page.close();
   }
   assert.equal((await visit("one.example.test", "/asset.js")).body, "asset bytes");
+  for (const index of ["/index.html", "/INDEX.HTML", "/Index.html", "/%49ndex.Html"]) {
+    const document = await visit("one.example.test", index);
+    assert.equal(document.status, 200);
+    assert.match(document.body, /id="app-experience"/);
+    assert.equal(document.headers["cache-control"], "private, no-store");
+    assert.equal((await visit("one.example.test", index, "application/json")).status, 406);
+  }
   for (const reserved of [
     "/api/missing",
     "/trpc/missing",
@@ -146,6 +153,7 @@ try {
     results,
     reservedPaths: "404",
     unknownHost: "400",
+    indexAliases: "branded HTML or 406",
     artifacts: "built package exports",
     externalRequests: 0,
   };
