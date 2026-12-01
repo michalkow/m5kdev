@@ -1,74 +1,30 @@
-import { createContext, useContext, useEffect, useState } from "react";
+import type { ReactElement, ReactNode } from "react";
+import type { Theme } from "../appearance";
+import { useTheme as useStoredTheme } from "../hooks/useTheme";
+import { ThemeOptionsContext } from "../theme.context";
 
-type Theme = "dark" | "light" | "system";
-
-type ThemeProviderProps = {
-  children: React.ReactNode;
-  defaultTheme?: Theme;
-  storageKey?: string;
-};
-
-type ThemeProviderState = {
-  theme: Theme;
-  setTheme: (theme: Theme) => void;
-};
-
-const initialState: ThemeProviderState = {
-  theme: "dark",
-  setTheme: () => null,
-};
-
-const ThemeProviderContext = createContext<ThemeProviderState>(initialState);
+function ThemeSubscription({ children }: { children: ReactNode }): ReactElement {
+  useStoredTheme();
+  return <>{children}</>;
+}
 
 export function ThemeProvider({
   children,
   defaultTheme = "system",
-  storageKey = "vite-ui-theme",
-  ...props
-}: ThemeProviderProps) {
-  const [theme, setTheme] = useState<Theme>(defaultTheme);
-
-  useEffect(() => {
-    const savedTheme = localStorage.getItem(storageKey);
-    if (savedTheme) setTheme(savedTheme as Theme);
-  }, []);
-
-  useEffect(() => {
-    const root = window.document.documentElement;
-
-    root.classList.remove("light", "dark");
-
-    if (theme === "system") {
-      const systemTheme = window.matchMedia("(prefers-color-scheme: dark)").matches
-        ? "dark"
-        : "light";
-
-      root.classList.add(systemTheme);
-      return;
-    }
-
-    root.classList.add(theme);
-  }, [theme]);
-
-  const value = {
-    theme,
-    setTheme: (theme: Theme) => {
-      localStorage.setItem(storageKey, theme);
-      setTheme(theme);
-    },
-  };
-
+  storageKey = "theme",
+}: {
+  children: ReactNode;
+  defaultTheme?: Theme;
+  storageKey?: string;
+}): ReactElement {
   return (
-    <ThemeProviderContext.Provider {...props} value={value}>
-      {children}
-    </ThemeProviderContext.Provider>
+    <ThemeOptionsContext value={{ defaultTheme, storageKey }}>
+      <ThemeSubscription>{children}</ThemeSubscription>
+    </ThemeOptionsContext>
   );
 }
 
-export const useTheme = () => {
-  const context = useContext(ThemeProviderContext);
-
-  if (context === undefined) throw new Error("useTheme must be used within a ThemeProvider");
-
-  return context;
-};
+/** Retained public entry point; both hooks now use the same appearance store. */
+export function useTheme(): ReturnType<typeof useStoredTheme> {
+  return useStoredTheme();
+}

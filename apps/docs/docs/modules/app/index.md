@@ -142,3 +142,77 @@ already receives tRPC mutation results; those writes do not need an SSE. See
 - `AppSidebar` with `AppSidebarHeader`, `AppSidebarContent`,
   `AppSidebarInvites` (pending organization invitations), and `AppSidebarUser`
   (user menu).
+
+## Branded SPA documents
+
+Opt into a host-selected document when one compiled SPA serves multiple Experiences:
+
+```ts
+createBackendApp({
+  // Existing database and Experience registry configuration...
+  spa: {
+    root: "./client",
+    document: {
+      application: (experience) => publicProfiles[experience.id],
+    },
+    exclude: ["/custom-api"],
+  },
+});
+```
+
+The callback returns JSON-compatible **public** application data. Validate that
+configuration in your application; never return secrets, session or entitlement
+records. It cannot replace the trusted Experience descriptor. HTML receives
+escaped title, description, social metadata, icon and an `app-experience` JSON
+script. Both HTML and `GET /app/bootstrap` use `private, no-store` and vary by
+Host/Origin. The JSON endpoint remains available when the SPA build directory is
+absent, so a separate development frontend can use it. Existing `/app/experience`
+continues to return only the public identity descriptor.
+
+Before composing auth and query providers, call
+`loadExperienceBootstrap` from `@m5kdev/frontend/modules/app/experience`:
+
+```ts
+const bootstrap = await loadExperienceBootstrap({
+  parseApplication: (value) => applicationSchema.parse(value),
+  // url: "https://approved-api.example/app/bootstrap", // separate dev server
+});
+```
+
+It reads the embedded script first, otherwise fetches the JSON endpoint. Invalid
+JSON or configuration fails startup. An optional `expectedExperienceId` rejects
+a bootstrap for a different expected identity. Applications retain their own
+profile schema, feature catalog, routes and commercial policy. Never select
+identity or an API destination from URL query parameters.
+
+Without `spa.document`, existing static SPA behavior is preserved. With it,
+missing assets and reserved framework paths never fall back to HTML. Use
+`spa.exclude` for additional application HTTP prefixes. Set `metadata: false`
+inside `document` only when the application owns document metadata itself.
+
+## Appearance before first paint
+
+`createAppearanceScript` from `@m5kdev/web-ui/appearance` produces a standalone,
+blocking head script. Insert it before the app bundle, using your document's CSP
+nonce when required. For example, generate it with app-owned presentation:
+
+```ts
+const script = createAppearanceScript({
+  themeKey: "partner",
+  variables: { "--accent": "#ad44bb", "--brand-font": "Inter, sans-serif" },
+});
+```
+
+Serve approved font stylesheets from the application's head/CSS. The framework
+does not fetch font URLs or interpret product policies. `initializeAppearance`
+applies the same options directly when startup is controlled by application code.
+When no explicit `themeKey` is supplied, the generated script reads it from the
+embedded public Experience. Both use the same document-local appearance store as `useTheme` and
+`ThemeProvider`. Use one theme configuration per document.
+
+The default storage key is `theme`. Valid `light`, `dark` and `system` values from
+`vite-ui-theme` migrate on first use. A custom `ThemeProvider` storage key remains
+supported; supply the same key/default to the blocking script. Denied storage
+falls back to the configured default, while changes made in this document remain
+usable. System preference and cross-tab storage changes update the HTML class,
+`data-theme` and `color-scheme` together.

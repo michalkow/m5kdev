@@ -3,6 +3,7 @@ import type { Server } from "node:http";
 import path from "node:path";
 import { canonicalOriginSchema } from "@m5kdev/commons/modules/app/experience.schema";
 import { type BackendAppMetadata, resolvePresentationMetadata } from "./presentation";
+import { mountSpa, type SpaConfig } from "./spa";
 
 export type {
   BackendAppAuthoringMetadata,
@@ -377,9 +378,7 @@ export type BackendAppConfig = {
   cors?: (defaults: CorsOptions) => CorsOptions;
   json?: (defaults: JsonParserOptions) => JsonParserOptions;
   onShutdown?: () => void | Promise<void>;
-  spa?: {
-    root: string;
-  };
+  spa?: SpaConfig;
   documentation?: {
     /** Static Docusaurus build served publicly at /documentation. */
     root: string;
@@ -789,25 +788,6 @@ function applyProductDocumentation(options: {
   });
 }
 
-function applyBakedSpa(options: { expressApp: Express; spa: BackendAppConfig["spa"] }): void {
-  const { expressApp, spa } = options;
-  if (!spa?.root) {
-    return;
-  }
-  const root = path.resolve(spa.root);
-  if (!fs.existsSync(root) || !fs.statSync(root).isDirectory()) {
-    return;
-  }
-  expressApp.use(express.static(root));
-  expressApp.get("/{*splat}", (_req, res, next) => {
-    res.sendFile("index.html", { root }, (error) => {
-      if (error) {
-        next(error);
-      }
-    });
-  });
-}
-
 export function createBackendApp<const Modules extends readonly BackendAppModule[] = []>(
   config: BackendAppConfig,
   registeredModules = [] as unknown as Modules
@@ -1117,7 +1097,11 @@ export function createBackendApp<const Modules extends readonly BackendAppModule
     expressApp,
     documentation: config.documentation,
   });
-  applyBakedSpa({ expressApp, spa: config.spa });
+  if (config.spa)
+    mountSpa(expressApp, config.spa, [
+      config.trpc?.mountPath ?? "/trpc",
+      auth?.options.basePath ?? "/api/auth",
+    ]);
   expressApp.use(handleHTTPBoundaryError);
 
   if (workflowRuntime) {

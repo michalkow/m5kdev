@@ -356,3 +356,60 @@ Single-Experience shorthand keeps raw outstanding links. Strict adoption uses th
 explicit bounded legacy policy described in the repository's
 `docs/experience-adoption.md`; missing proof is never a general default-brand
 fallback. See [Email](/modules/email) for sender/template precedence.
+
+## MCP browser presentation
+
+MCP keeps its canonical issuer, resource and key URLs when several Experiences
+share native authentication. By default its login and consent screens use the
+default Experience. To retain the entered Experience through that browser flow,
+pass `mcp: { resource, presentation: "entered" }` to `createBetterAuth` and supply
+the same deployment registry and stable `ExperienceFlowSigner` used by the app.
+Missing registry/signing configuration fails at composition.
+
+The framework binds a host-only, HttpOnly presentation cookie to the authorize
+parameters for ten minutes. Browser continuations on a shared API can recover
+that signed presentation without an Origin header. Tampered, expired and
+wrong-Experience proofs fail; independent authorize flows use independent
+cookies. This selects login/consent branding only: app-owned principal approval,
+Organization allowlists, token authority and content authorization remain
+mandatory. After publication, apps with a copied presentation plugin should
+remove it when enabling this option; do not install both implementations.
+
+## Extending account screens
+
+`AuthPublicRouter` accepts `loginElement`, `signupElement` and `consentElement`.
+A supplied element replaces that screen's route; do not register a competing
+route next to the factory. Omitted elements retain the existing screens.
+`termsOfServiceUrl` and `privacyPolicyUrl` configure the default login footer.
+
+Use `signupProps` to extend the existing signup screen rather than copying its
+invitation, waitlist and continuation orchestration:
+
+```tsx
+AuthPublicRouter({
+  header: brandName,
+  providers: ["google"],
+  termsOfServiceUrl: "/tos",
+  privacyPolicyUrl: "/privacy",
+  signupProps: {
+    children: <AppTermsCheckbox />,
+    beforeSignUp: (method) => termsAccepted
+      ? { headers: { "X-App-Terms-Version": termsVersion },
+          additionalData: { appTermsVersion: termsVersion } }
+      : false,
+  },
+});
+```
+
+`beforeSignUp` runs for email and social signup initiation. Return `false` to
+cancel or an object to proceed. Email uses its headers; social signup uses its
+headers and additional data. Existing signed continuation, invitation, locale
+and trial fields retain precedence. Thrown/rejected hooks report the existing
+authentication error and do not initiate authentication. Legal wording, accepted
+versions, evidence and server enforcement belong to the app; the hook does not
+replace server checks. Standalone signup forms/providers also accept the hook.
+
+`AuthUserPreferences` and `AuthOrganizationPreferences` accept `children` for
+app-owned sections before the danger zone, and `showPreferences={false}` to hide
+and disable loading of their preference form. Profile and close behavior remain
+unchanged. Apps keep their schema, controls and ownership-specific composition.

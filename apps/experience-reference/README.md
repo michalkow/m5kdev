@@ -34,10 +34,24 @@ its SameSite API cookie while Origin selects presentation. This proves that
 supported shared-API topology; it does not promise cross-site cookie support or
 SSO between unrelated domains.
 
-`/supplied` embeds only the matching public descriptor as escaped JSON and mounts
-the same frontend/providers without another bootstrap fetch. All routes use the
-same asset root. The app owns routing; the framework does not turn capabilities
-into navigation or reset saved locale/preferences when an Organization changes.
+Every navigation, including `/supplied`, uses the Kernel's `spa.document`
+interface to embed the matching public identity and app-owned JSON configuration.
+The client validates it with `loadExperienceBootstrap` before mounting providers;
+no manual document injection or extra bootstrap fetch is needed. All routes use
+the same asset root. The app owns routing and commercial policy.
+
+For an independent startup check with no PostgreSQL/Redis, build commons,
+backend, frontend and web-ui, then run:
+
+```sh
+PLAYWRIGHT_CHANNEL=chrome node scripts/verify-experience-startup.mjs
+```
+
+This loads the built public exports, serves two approved hosts through one SPA,
+and executes the generated blocking appearance script in a real browser. It
+checks first-render appearance, embedded/fetched parity, assets, reserved paths
+and unknown hosts. All browser traffic is fulfilled from loopback output or
+aborted. The summary is saved under `/tmp/m5kdev-experience-startup` by default.
 
 Stripe's SDK uses its supported recording HTTP transport. Only the external API
 responses and external browser destination are simulated. Actual app service,

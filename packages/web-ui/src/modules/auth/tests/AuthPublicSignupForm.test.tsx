@@ -51,6 +51,9 @@ it("submits the invitation's opaque signed continuation with its original id bef
           invitation="invitation-id"
           email="invitee@example.test"
           experienceFlow="signed-proof"
+          beforeSignUp={() => ({
+            headers: { "X-App-Terms": "accepted", "X-M5kdev-Experience-Flow": "replace" },
+          })}
         />
       </MemoryRouter>
     </AppConfigProvider>
@@ -73,10 +76,43 @@ it("submits the invitation's opaque signed continuation with its original id bef
       {
         headers: expect.objectContaining({
           "Organization-Invitation-Code": "invitation-id",
+          "X-App-Terms": "accepted",
           "X-M5kdev-Experience-Flow": "signed-proof",
         }),
       }
     );
+  } finally {
+    data.mockRestore();
+  }
+});
+
+it("lets an app cancel email signup before authentication starts", async () => {
+  jest.mocked(authClient.signUp.email).mockClear();
+  const beforeSignUp = jest.fn((): false => false);
+  const html = renderToStaticMarkup(
+    <AppConfigProvider
+      config={{ appName: "One", appUrl: "https://one.example", serverUrl: "https://one.example" }}
+    >
+      <MemoryRouter>
+        <AuthPublicSignupForm beforeSignUp={beforeSignUp}>
+          <p>App terms</p>
+        </AuthPublicSignupForm>
+      </MemoryRouter>
+    </AppConfigProvider>
+  );
+  const data = jest.spyOn(globalThis, "FormData").mockImplementation(
+    () =>
+      new Map([
+        ["signup-email", "new@example.test"],
+        ["signup-password", "Password-123"],
+      ]) as unknown as FormData
+  );
+  try {
+    mockSubmit({ preventDefault() {}, currentTarget: {} } as FormEvent<HTMLFormElement>);
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(beforeSignUp).toHaveBeenCalledWith("email");
+    expect(authClient.signUp.email).not.toHaveBeenCalled();
+    expect(html).toContain("App terms");
   } finally {
     data.mockRestore();
   }

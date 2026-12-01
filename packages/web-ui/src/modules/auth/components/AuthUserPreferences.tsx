@@ -1,7 +1,7 @@
 import type { BackendTRPCRouter } from "@m5kdev/backend/types";
 import { useAppTRPC } from "@m5kdev/frontend/modules/app/hooks/useAppTrpc";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import type { ReactElement } from "react";
+import type { ReactElement, ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import type { z } from "zod";
 import { AuthCloseUserDangerZone } from "./AuthCloseUserDangerZone";
@@ -16,6 +16,8 @@ import { AuthUtilityThemePicker } from "./AuthUtilityThemePicker";
 
 export interface AuthUserPreferencesProps<S extends z.ZodObject<z.ZodRawShape>> {
   schema: S;
+  children?: ReactNode;
+  showPreferences?: boolean;
   controls: ControlsFor<z.infer<S>>;
   hideProfileEditor?: boolean;
   hideThemePicker?: boolean;
@@ -26,6 +28,8 @@ export interface AuthUserPreferencesProps<S extends z.ZodObject<z.ZodRawShape>> 
 export function AuthUserPreferences<S extends z.ZodObject<z.ZodRawShape>>({
   schema,
   controls,
+  children,
+  showPreferences = true,
   hideProfileEditor = false,
   hideThemePicker = false,
   hideLocalePicker = false,
@@ -35,7 +39,7 @@ export function AuthUserPreferences<S extends z.ZodObject<z.ZodRawShape>>({
   const trpc = useAppTRPC<BackendTRPCRouter>();
 
   const { data: preferences = {}, isLoading: isPreferencesLoading } = useQuery(
-    trpc.auth.getPreferences.queryOptions()
+    trpc.auth.getPreferences.queryOptions(undefined, { enabled: showPreferences })
   );
   const { mutate: setPreferences, isPending: isSetPreferencesPending } = useMutation(
     trpc.auth.setPreferences.mutationOptions()
@@ -55,15 +59,18 @@ export function AuthUserPreferences<S extends z.ZodObject<z.ZodRawShape>>({
         {!hideProfileEditor && <AuthUserProfileEditor />}
         {!hideThemePicker && <AuthUtilityThemePicker />}
         {!hideLocalePicker && <AuthUtilityLocalePicker onLocaleChange={onLocaleChange} />}
-        <AuthUtilityPreferencesEditor
-          schema={schema}
-          controls={controls}
-          values={preferences}
-          isLoading={isPreferencesLoading}
-          isPending={isSetPreferencesPending}
-          labels={labels}
-          updateValues={setPreferences}
-        />
+        {showPreferences ? (
+          <AuthUtilityPreferencesEditor
+            schema={schema}
+            controls={controls}
+            values={preferences}
+            isLoading={isPreferencesLoading}
+            isPending={isSetPreferencesPending}
+            labels={labels}
+            updateValues={setPreferences}
+          />
+        ) : null}
+        {children}
         <AuthCloseUserDangerZone />
       </div>
     </div>

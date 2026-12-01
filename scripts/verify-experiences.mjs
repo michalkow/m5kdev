@@ -17,6 +17,7 @@ run(["node", "scripts/check-experience-readers.mjs"]);
 if (!process.argv.includes("--built"))
   for (const name of ["commons", "backend", "frontend", "web-ui"])
     run(["pnpm", "--filter", `@m5kdev/${name}`, "build"]);
+run(["node", "scripts/verify-experience-startup.mjs"]);
 run([
   "pnpm",
   "--filter",

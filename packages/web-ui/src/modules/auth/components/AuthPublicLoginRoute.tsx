@@ -1,9 +1,18 @@
 import { Card } from "@heroui/react";
+import type { ReactElement } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 import { AuthPublicLoginForm } from "./AuthPublicLoginForm";
 
-export function AuthPublicLoginRoute({ providers }: { providers?: string[] }) {
+export function AuthPublicLoginRoute({
+  providers,
+  termsOfServiceUrl = "/terms-of-service",
+  privacyPolicyUrl = "/privacy-policy",
+}: {
+  providers?: string[];
+  termsOfServiceUrl?: string;
+  privacyPolicyUrl?: string;
+}): ReactElement {
   const { t } = useTranslation();
   return (
     <div className="flex flex-col gap-6">
@@ -22,9 +31,9 @@ export function AuthPublicLoginRoute({ providers }: { providers?: string[] }) {
       </Card>
       <div className="text-balance text-center text-xs text-muted-foreground [&_a]:underline [&_a]:underline-offset-4 [&_a]:hover:text-primary  ">
         {t("web-ui:common.byClickingContinue")}{" "}
-        <Link to="/terms-of-service">{t("web-ui:common.termsOfService")}</Link>{" "}
+        <Link to={termsOfServiceUrl}>{t("web-ui:common.termsOfService")}</Link>{" "}
         {t("web-ui:common.and")}{" "}
-        <Link to="/privacy-policy">{t("web-ui:common.privacyPolicy")}</Link>.
+        <Link to={privacyPolicyUrl}>{t("web-ui:common.privacyPolicy")}</Link>.
       </div>
     </div>
   );

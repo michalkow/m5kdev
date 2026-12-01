@@ -1,4 +1,4 @@
-import { readFile, rm } from "node:fs/promises";
+import { rm } from "node:fs/promises";
 import type { Server } from "node:http";
 import { request as httpRequest } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -434,7 +434,7 @@ export async function bootReference(topology: "local" | "shared") {
           from: "reference@example.test",
           outputDirectory: `${process.env.REFERENCE_ARTIFACT_ROOT ?? "/tmp/m5kdev-implement-88/99-artifacts"}/emails`,
         },
-        spa: { root: webRoot },
+        spa: { root: webRoot, document: { application: () => ({ home: "/" }) } },
         auth: {
           factory: ({ db, appConfig, experienceFlows, services }) =>
             createBetterAuth({
@@ -523,7 +523,7 @@ export async function bootReference(topology: "local" | "shared") {
           queues: { main: { concurrency: 2 } },
           defaultQueue: "main",
         }),
-        new ReferenceModule(await readFile(`${webRoot}/index.html`, "utf8")),
+        new ReferenceModule(),
       ] as const
     );
     shutdown = () => built.shutdown();
