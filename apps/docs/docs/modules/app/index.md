@@ -189,3 +189,29 @@ Without `spa.document`, existing static SPA behavior is preserved. With it,
 missing assets and reserved framework paths never fall back to HTML. Use
 `spa.exclude` for additional application HTTP prefixes. Set `metadata: false`
 inside `document` only when the application owns document metadata itself.
+
+## Appearance before first paint
+
+`createAppearanceScript` from `@m5kdev/web-ui/appearance` produces a standalone,
+blocking head script. Insert it before the app bundle, using your document's CSP
+nonce when required. For example, generate it with app-owned presentation:
+
+```ts
+const script = createAppearanceScript({
+  themeKey: "partner",
+  variables: { "--accent": "#ad44bb", "--brand-font": "Inter, sans-serif" },
+});
+```
+
+Serve approved font stylesheets from the application's head/CSS. The framework
+does not fetch font URLs or interpret product policies. `initializeAppearance`
+applies the same options directly when startup is controlled by application code.
+Both return/use the same document-local appearance store as `useTheme` and
+`ThemeProvider`. Use one theme configuration per document.
+
+The default storage key is `theme`. Valid `light`, `dark` and `system` values from
+`vite-ui-theme` migrate on first use. A custom `ThemeProvider` storage key remains
+supported; supply the same key/default to the blocking script. Denied storage
+falls back to the configured default, while changes made in this document remain
+usable. System preference and cross-tab storage changes update the HTML class,
+`data-theme` and `color-scheme` together.
