@@ -4,6 +4,7 @@ import {
   supportInactivityDaysSchema,
 } from "@m5kdev/commons/modules/support/support.schema";
 import type { useSupport } from "@m5kdev/frontend/modules/support/hooks/useSupport";
+import { useSupportSettingsEditor } from "@m5kdev/frontend/modules/support/hooks/useSupportSettingsEditor";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { SupportCalendarSettings } from "./SupportCalendarSettings";
@@ -19,17 +20,58 @@ const limits = [
   "timeoutMs",
 ] as const;
 export function SupportSettings({ state }: { state: State }) {
+  const [reset, setReset] = useState<{
+    generation: number;
+    snapshot?: NonNullable<State["settings"]>;
+    draft?: NonNullable<State["settings"]>;
+  }>({ generation: 0 });
+  return (
+    <SupportSettingsForm
+      key={reset.generation}
+      state={state}
+      initialSettings={reset.snapshot}
+      initialDraft={reset.draft}
+      onDiscard={(snapshot, draft) =>
+        setReset((current) => ({ generation: current.generation + 1, snapshot, draft }))
+      }
+    />
+  );
+}
+
+function SupportSettingsForm({
+  state,
+  initialSettings,
+  initialDraft,
+  onDiscard,
+}: {
+  state: State;
+  initialSettings?: NonNullable<State["settings"]>;
+  initialDraft?: NonNullable<State["settings"]>;
+  onDiscard: (
+    snapshot: NonNullable<State["settings"]>,
+    draft?: NonNullable<State["settings"]>
+  ) => void;
+}) {
   const { t } = useTranslation("web-ui");
-  const settings = state.settings;
+  const editor = useSupportSettingsEditor(
+    initialSettings
+      ? {
+          ...initialSettings,
+          workingLocale: state.settings?.workingLocale ?? initialSettings.workingLocale,
+        }
+      : state.settings,
+    state.saveSettings,
+    state.refreshSettings,
+    initialDraft
+  );
+  const settings = editor.draftSettings;
   if (!settings)
     return state.isSettingsLoading ? (
       <Skeleton className="h-24 w-full rounded-lg" aria-label={t("support.loading")} />
     ) : (
       <p role="status">{t("support.failed")}</p>
     );
-  const submit = async (event: React.FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    const data = new FormData(event.currentTarget);
+  const readGeneral = (data: FormData) => {
     const feature = (kind: "translation" | "ai") => {
       const enabled = data.get(`${kind}.enabled`) === "true";
       const values = Object.fromEntries(
@@ -37,18 +79,22 @@ export function SupportSettings({ state }: { state: State }) {
       ) as Record<(typeof limits)[number], number>;
       return { enabled, ...(enabled ? { budget: values } : {}) };
     };
+    return {
+      nativeLocales: data.getAll("nativeLocales").map(String),
+      fallbackLocale: String(data.get("fallbackLocale") ?? ""),
+      translation: feature("translation"),
+      ai: feature("ai"),
+      inactivityDays: Number(data.get("inactivityDays")),
+      csatEnabled: data.get("csatEnabled") === "true",
+      replyExpectation: String(data.get("replyExpectation") ?? ""),
+    };
+  };
+  const submit = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const data = new FormData(event.currentTarget);
+
     try {
-      await state.saveSettings({
-        expectedVersion: settings.version,
-        nativeLocales: data.getAll("nativeLocales").map(String),
-        fallbackLocale: String(data.get("fallbackLocale") ?? ""),
-        translation: feature("translation"),
-        ai: feature("ai"),
-        inactivityDays: Number(data.get("inactivityDays")),
-        csatEnabled: data.get("csatEnabled") === "true",
-        calendar: settings.calendar,
-        replyExpectation: String(data.get("replyExpectation") ?? ""),
-      });
+      await editor.saveGeneral(readGeneral(data));
     } catch {
       /* The query hook exposes the mutation error. */
     }
@@ -59,66 +105,92 @@ export function SupportSettings({ state }: { state: State }) {
       <p className="my-2 text-xs text-muted">
         {t("support.settings.appLocales", { locales: settings.locales.join(", ") })}
       </p>
-      <Form key={`settings-${settings.version}`} onSubmit={submit} className="grid gap-3">
-        <fieldset>
-          <legend className="mb-2 text-sm font-medium">{t("support.settings.native")}</legend>
-          <div className="flex flex-wrap gap-2">
-            {settings.locales.map((locale) => (
-              <label
-                key={locale}
-                className="flex items-center gap-2 rounded-lg border border-border px-3 py-2 text-sm"
+      <div
+        onInput={(event) => {
+          const form = event.currentTarget.querySelector("form");
+          if (form) editor.editGeneral(readGeneral(new FormData(form)));
+        }}
+        onChange={(event) => {
+          const form = event.currentTarget.querySelector("form");
+          if (form) editor.editGeneral(readGeneral(new FormData(form)));
+        }}
+      >
+        <Form onSubmit={submit} className="grid gap-3">
+          <fieldset disabled={editor.reconciliation !== "editing"} className="contents">
+            <fieldset>
+              <legend className="mb-2 text-sm font-medium">{t("support.settings.native")}</legend>
+              <div className="flex flex-wrap gap-2">
+                {settings.locales.map((locale) => (
+                  <label
+                    key={locale}
+                    className="flex items-center gap-2 rounded-lg border border-border px-3 py-2 text-sm"
+                  >
+                    <input
+                      type="checkbox"
+                      name="nativeLocales"
+                      value={locale}
+                      defaultChecked={settings.nativeLocales.includes(locale)}
+                    />
+                    {locale}
+                  </label>
+                ))}
+              </div>
+            </fieldset>
+            <label className="grid gap-1 text-sm font-medium">
+              {t("support.settings.fallback")}
+              <select
+                className="rounded-lg border border-border bg-surface p-2"
+                name="fallbackLocale"
+                defaultValue={settings.fallbackLocale}
               >
-                <input
-                  type="checkbox"
-                  name="nativeLocales"
-                  value={locale}
-                  defaultChecked={settings.nativeLocales.includes(locale)}
-                />
-                {locale}
-              </label>
+                {settings.locales.map((locale) => (
+                  <option key={locale}>{locale}</option>
+                ))}
+              </select>
+            </label>
+            <TextField
+              name="inactivityDays"
+              defaultValue={String(settings.inactivityDays)}
+              isRequired
+            >
+              <Label>{t("support.settings.inactivityDays")}</Label>
+              <Input
+                type="number"
+                min={supportInactivityDaysSchema.minValue ?? undefined}
+                max={supportInactivityDaysSchema.maxValue ?? undefined}
+                step={1}
+              />
+            </TextField>
+            <TextField
+              name="replyExpectation"
+              defaultValue={settings.replyExpectation}
+              maxLength={500}
+            >
+              <Label>{t("support.settings.expectation")}</Label>
+              <Input />
+            </TextField>
+            <Checkbox name="csatEnabled" value="true" defaultSelected={settings.csatEnabled}>
+              <Checkbox.Content>
+                <Checkbox.Control>
+                  <Checkbox.Indicator />
+                </Checkbox.Control>
+                {t("support.csat.enable")}
+              </Checkbox.Content>
+            </Checkbox>
+            {(["translation", "ai"] as const).map((kind) => (
+              <SupportFeatureSettings key={kind} kind={kind} settings={settings[kind]} />
             ))}
-          </div>
-        </fieldset>
-        <label className="grid gap-1 text-sm font-medium">
-          {t("support.settings.fallback")}
-          <select
-            className="rounded-lg border border-border bg-surface p-2"
-            name="fallbackLocale"
-            defaultValue={settings.fallbackLocale}
-          >
-            {settings.locales.map((locale) => (
-              <option key={locale}>{locale}</option>
-            ))}
-          </select>
-        </label>
-        <TextField name="inactivityDays" defaultValue={String(settings.inactivityDays)} isRequired>
-          <Label>{t("support.settings.inactivityDays")}</Label>
-          <Input
-            type="number"
-            min={supportInactivityDaysSchema.minValue ?? undefined}
-            max={supportInactivityDaysSchema.maxValue ?? undefined}
-            step={1}
-          />
-        </TextField>
-        <TextField name="replyExpectation" defaultValue={settings.replyExpectation} maxLength={500}>
-          <Label>{t("support.settings.expectation")}</Label>
-          <Input />
-        </TextField>
-        <Checkbox name="csatEnabled" value="true" defaultSelected={settings.csatEnabled}>
-          <Checkbox.Content>
-            <Checkbox.Control>
-              <Checkbox.Indicator />
-            </Checkbox.Control>
-            {t("support.csat.enable")}
-          </Checkbox.Content>
-        </Checkbox>
-        {(["translation", "ai"] as const).map((kind) => (
-          <SupportFeatureSettings key={kind} kind={kind} settings={settings[kind]} />
-        ))}
-        <Button type="submit" size="sm">
-          {t("support.save")}
-        </Button>
-      </Form>
+            <Button
+              type="submit"
+              size="sm"
+              isDisabled={editor.isSaving || editor.reconciliation !== "editing"}
+              isPending={editor.isSaving}
+            >
+              {t("support.save")}
+            </Button>
+          </fieldset>
+        </Form>
+      </div>
       <Form
         className="mt-3 flex items-end gap-2"
         onSubmit={(event) => {
@@ -144,7 +216,44 @@ export function SupportSettings({ state }: { state: State }) {
           {t("support.save")}
         </Button>
       </Form>
-      <SupportCalendarSettings key={`calendar-${settings.version}`} state={state} />
+      {editor.error && <p role="alert">{editor.error}</p>}
+      {editor.reconciliation === "conflict" && (
+        <section className="my-3 grid gap-2" role="status">
+          <p>{t("support.settings.conflict")}</p>
+          <Button
+            isDisabled={editor.isSaving}
+            isPending={editor.isSaving}
+            onPress={() => {
+              void editor.refresh();
+            }}
+          >
+            {t("support.settings.loadCurrent")}
+          </Button>
+        </section>
+      )}
+      {editor.reconciliation === "review" && (
+        <section className="my-3 grid gap-2">
+          <p>{t("support.settings.review")}</p>
+          <SupportSavedSettings settings={editor.accepted ?? settings} />
+          <div className="flex gap-2">
+            <Button
+              onPress={() => {
+                if (editor.accepted) onDiscard(editor.accepted, editor.getDraftSettings());
+              }}
+            >
+              {t("support.settings.keepEdits")}
+            </Button>
+            <Button
+              onPress={() => {
+                if (editor.accepted) onDiscard(editor.accepted);
+              }}
+            >
+              {t("support.settings.discardEdits")}
+            </Button>
+          </div>
+        </section>
+      )}
+      <SupportCalendarSettings state={state} editor={editor} />
       <section className="mt-3 grid gap-2" aria-label={t("support.documentation.title")}>
         <TextField name="manifest">
           <Label>{t("support.documentation.upload")}</Label>
@@ -224,5 +333,53 @@ function SupportFeatureSettings({
         </div>
       </details>
     </fieldset>
+  );
+}
+
+function SupportSavedSettings({ settings }: { settings: NonNullable<State["settings"]> }) {
+  const { t } = useTranslation("web-ui");
+  const enabled = (value: boolean) =>
+    t(value ? "support.settings.enabled" : "support.settings.disabled");
+  const rows = [
+    [t("support.settings.native"), settings.nativeLocales.join(", ")],
+    [t("support.settings.fallback"), settings.fallbackLocale],
+    [t("support.settings.inactivityDays"), settings.inactivityDays],
+    [t("support.settings.expectation"), settings.replyExpectation],
+    [t("support.csat.enable"), enabled(settings.csatEnabled)],
+    ...(["translation", "ai"] as const).flatMap((kind) => [
+      [t(`support.settings.${kind}`), enabled(settings[kind].enabled)],
+      ...(settings[kind].budget
+        ? limits.map((key) => [
+            `${t(`support.settings.${kind}`)} · ${t(`support.settings.${key}`)}`,
+            settings[kind].budget?.[key],
+          ])
+        : []),
+    ]),
+    [t("support.hours.enable"), enabled(Boolean(settings.calendar))],
+    ...(settings.calendar
+      ? [
+          [t("support.hours.timeZone"), settings.calendar.timeZone],
+          [
+            t("support.hours.settings"),
+            settings.calendar.weekly
+              .map((window) => `${t(`support.day.${window.day}`)} ${window.opens}–${window.closes}`)
+              .join(", "),
+          ],
+          [t("support.hours.holidays"), settings.calendar.holidays.join(", ")],
+        ]
+      : []),
+  ];
+  return (
+    <details open>
+      <summary>{t("support.settings.currentSaved")}</summary>
+      <dl className="grid gap-2 text-sm sm:grid-cols-2">
+        {rows.map(([label, value]) => (
+          <div key={label}>
+            <dt className="font-medium">{label}</dt>
+            <dd className="whitespace-pre-wrap break-words">{value}</dd>
+          </div>
+        ))}
+      </dl>
+    </details>
   );
 }
