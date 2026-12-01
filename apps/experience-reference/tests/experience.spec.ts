@@ -83,16 +83,13 @@ test("one compiled artifact preserves selected product before authentication and
       await held;
       await route.continue();
     });
-    const descriptorResponse = page.waitForResponse(
-      (response) => new URL(response.url()).pathname === "/app/experience"
-    );
-    await page.goto(`${app.origins[id]}/login`);
-    const response = await descriptorResponse;
+    const response = await page.goto(`${app.origins[id]}/login`);
+    const bootstrap = JSON.parse(await page.locator("#app-experience").textContent() ?? "{}");
     descriptors.push({
       entered: id,
-      value: await response.json(),
-      cacheControl: response.headers()["cache-control"],
-      vary: response.headers().vary,
+      value: bootstrap.experience,
+      cacheControl: response?.headers()["cache-control"],
+      vary: response?.headers().vary,
     });
     assets.push((await page.locator("script[src]").first().getAttribute("src")) ?? "");
     await expect(page.getByTestId("brand")).toHaveText(name);

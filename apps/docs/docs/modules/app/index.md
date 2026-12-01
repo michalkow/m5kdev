@@ -142,3 +142,50 @@ already receives tRPC mutation results; those writes do not need an SSE. See
 - `AppSidebar` with `AppSidebarHeader`, `AppSidebarContent`,
   `AppSidebarInvites` (pending organization invitations), and `AppSidebarUser`
   (user menu).
+
+## Branded SPA documents
+
+Opt into a host-selected document when one compiled SPA serves multiple Experiences:
+
+```ts
+createBackendApp({
+  // Existing database and Experience registry configuration...
+  spa: {
+    root: "./client",
+    document: {
+      application: (experience) => publicProfiles[experience.id],
+    },
+    exclude: ["/custom-api"],
+  },
+});
+```
+
+The callback returns JSON-compatible **public** application data. Validate that
+configuration in your application; never return secrets, session or entitlement
+records. It cannot replace the trusted Experience descriptor. HTML receives
+escaped title, description, social metadata, icon and an `app-experience` JSON
+script. Both HTML and `GET /app/bootstrap` use `private, no-store` and vary by
+Host/Origin. The JSON endpoint remains available when the SPA build directory is
+absent, so a separate development frontend can use it. Existing `/app/experience`
+continues to return only the public identity descriptor.
+
+Before composing auth and query providers, call
+`loadExperienceBootstrap` from `@m5kdev/frontend/modules/app/experience`:
+
+```ts
+const bootstrap = await loadExperienceBootstrap({
+  parseApplication: (value) => applicationSchema.parse(value),
+  // url: "https://approved-api.example/app/bootstrap", // separate dev server
+});
+```
+
+It reads the embedded script first, otherwise fetches the JSON endpoint. Invalid
+JSON or configuration fails startup. An optional `expectedExperienceId` rejects
+a bootstrap for a different expected identity. Applications retain their own
+profile schema, feature catalog, routes and commercial policy. Never select
+identity or an API destination from URL query parameters.
+
+Without `spa.document`, existing static SPA behavior is preserved. With it,
+missing assets and reserved framework paths never fall back to HTML. Use
+`spa.exclude` for additional application HTTP prefixes. Set `metadata: false`
+inside `document` only when the application owns document metadata itself.
