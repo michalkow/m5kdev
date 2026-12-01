@@ -17,6 +17,7 @@ function presentationFlow(request: Request): { token: string; cookie: string } {
       "client_id",
       "redirect_uri",
       "state",
+      "nonce",
       "code_challenge",
       "code_challenge_method",
       "response_type",

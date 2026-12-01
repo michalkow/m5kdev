@@ -1,5 +1,10 @@
-import { useContext, useSyncExternalStore } from "react";
-import { initializeAppearance, type ResolvedTheme, type Theme } from "../appearance";
+import { useCallback, useContext, useLayoutEffect, useSyncExternalStore } from "react";
+import {
+  getAppearanceStore,
+  initializeAppearance,
+  type ResolvedTheme,
+  type Theme,
+} from "../appearance";
 import { ThemeOptionsContext } from "../theme.context";
 
 export function setTheme(theme: Theme): void {
@@ -12,16 +17,38 @@ export function useTheme(): {
   setTheme: (theme: Theme) => void;
 } {
   const options = useContext(ThemeOptionsContext);
-  const store = typeof window === "undefined" ? undefined : initializeAppearance(options);
-  const theme = useSyncExternalStore(
-    store?.subscribe ?? (() => () => {}),
-    store?.getTheme ?? (() => options.defaultTheme ?? "system"),
-    () => options.defaultTheme ?? "system"
+  const { defaultTheme = "system" } = options;
+  useLayoutEffect(() => {
+    initializeAppearance(options);
+  }, [options]);
+  const subscribe = useCallback(
+    (listener: () => void) => initializeAppearance().subscribe(listener),
+    []
   );
-  const resolvedTheme = useSyncExternalStore<ResolvedTheme>(
-    store?.subscribe ?? (() => () => {}),
-    store?.getResolvedTheme ?? (() => "light"),
-    () => "light"
+  const readTheme = useCallback(
+    (): Theme => getAppearanceStore()?.getTheme() ?? defaultTheme,
+    [defaultTheme]
   );
-  return { theme, resolvedTheme, setTheme: store?.setTheme ?? setTheme };
+  const readResolvedTheme = useCallback((): ResolvedTheme => {
+    const store = getAppearanceStore();
+    if (store) return store.getResolvedTheme();
+    if (defaultTheme !== "system") return defaultTheme;
+    return typeof window !== "undefined" &&
+      window.matchMedia("(prefers-color-scheme: dark)").matches
+      ? "dark"
+      : "light";
+  }, [defaultTheme]);
+  const updateTheme = useCallback(
+    (next: Theme): void => {
+      initializeAppearance(options).setTheme(next);
+    },
+    [options]
+  );
+  const theme = useSyncExternalStore(subscribe, readTheme, () => defaultTheme);
+  const resolvedTheme = useSyncExternalStore(
+    subscribe,
+    readResolvedTheme,
+    (): ResolvedTheme => "light"
+  );
+  return { theme, resolvedTheme, setTheme: updateTheme };
 }

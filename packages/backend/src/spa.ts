@@ -7,7 +7,7 @@ import {
 } from "@m5kdev/commons/modules/app/experience.bootstrap";
 import { EXPERIENCE_BOOTSTRAP_ELEMENT } from "@m5kdev/commons/modules/app/experience.constants";
 import type { PublicExperience } from "@m5kdev/commons/modules/app/experience.schema";
-import express, { type Express } from "express";
+import express, { type Express, type NextFunction, type Response } from "express";
 import type { ExperienceRequest } from "./experience";
 
 export interface SpaConfig {
@@ -117,19 +117,38 @@ export function mountSpa(
   ];
   const router = express.Router();
   if (spa.document) {
-    router.get("/{*splat}", async (req: ExperienceRequest, res, next) => {
-      if (
-        !req.experience ||
-        !req.accepts("html") ||
-        (req.path !== "/index.html" && /\.[a-z0-9]+$/i.test(req.path))
-      )
-        return next();
+    const renderDocument = async (
+      req: ExperienceRequest,
+      res: Response,
+      next: NextFunction
+    ): Promise<void> => {
+      if (!req.experience) return next();
       const selected = await bootstrap(req.experience);
       const html = await fs.promises.readFile(path.join(root, "index.html"), "utf8");
       res.set("Cache-Control", "private, no-store").vary("Host").vary("Origin");
-      return res.type("html").send(documentHtml(html, selected, spa.document?.metadata !== false));
+      res.type("html").send(documentHtml(html, selected, spa.document?.metadata !== false));
+    };
+    router.use((req: ExperienceRequest, res, next) => {
+      if (req.method !== "GET" && req.method !== "HEAD") return next();
+      let pathname: string;
+      try {
+        pathname = path.posix.normalize(decodeURIComponent(req.path));
+      } catch {
+        res.sendStatus(400);
+        return;
+      }
+      if (pathname !== "/index.html") return next();
+      if (!req.accepts("html")) {
+        res.set("Cache-Control", "private, no-store").vary("Host").vary("Origin").sendStatus(406);
+        return;
+      }
+      return renderDocument(req, res, next);
     });
-    router.use(express.static(root, { index: false, extensions: false }));
+    router.use(express.static(root, { index: false, extensions: false, redirect: false }));
+    router.get("/{*splat}", async (req: ExperienceRequest, res, next) => {
+      if (!req.accepts("html") || /\.[a-z0-9]+$/i.test(req.path)) return next();
+      return renderDocument(req, res, next);
+    });
   } else {
     router.use(express.static(root));
     router.get("/{*splat}", (_req, res, next) =>

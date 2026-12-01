@@ -84,7 +84,7 @@ test("one compiled artifact preserves selected product before authentication and
       await route.continue();
     });
     const response = await page.goto(`${app.origins[id]}/login`);
-    const bootstrap = JSON.parse(await page.locator("#app-experience").textContent() ?? "{}");
+    const bootstrap = JSON.parse((await page.locator("#app-experience").textContent()) ?? "{}");
     descriptors.push({
       entered: id,
       value: bootstrap.experience,
@@ -1245,3 +1245,88 @@ test("compiled Notification worker preserves explicit and policy presentation an
       .where(eq(organizations.id, "org_unpaid"));
   }
 });
+
+for (const failure of ["http", "network", "json", "application"] as const) {
+  test(`compiled bootstrap ${failure} failures show a visible error without an unhandled rejection`, async ({
+    page,
+  }) => {
+    const errors: string[] = [];
+    const consoleErrors: string[] = [];
+    const failedRequests: string[] = [];
+    page.on("console", (message) => {
+      if (message.type() === "error") consoleErrors.push(message.text());
+    });
+    page.on("requestfailed", (request) =>
+      failedRequests.push(`${request.url()} ${request.failure()?.errorText}`)
+    );
+    page.on("pageerror", (error) => errors.push(error.message));
+    let release = (): void => {};
+    const pending = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    // A fulfilled document has no loopback address-space classification in Chrome.
+    // Fulfill its owned-origin assets too, so browser policy does not block the compiled module.
+    const approvedHosts = new Set(Object.values(app.origins).map((origin) => new URL(origin).host));
+    await page.route("**/*", async (route) => {
+      const upstream = new URL(route.request().url());
+      if (!approvedHosts.has(upstream.host)) return route.abort();
+      const authority = upstream.host;
+      upstream.hostname = "127.0.0.1";
+      const response = await route.fetch({
+        url: upstream.href,
+        headers: { ...route.request().headers(), host: authority },
+      });
+      if (route.request().resourceType() !== "document") return route.fulfill({ response });
+      const body = await response.text();
+      const pattern = /<script id="app-experience" type="application\/json">(.*?)<\/script>/;
+      const replacement =
+        failure === "http" || failure === "network"
+          ? ""
+          : failure === "json"
+            ? '<script id="app-experience" type="application/json">invalid JSON</script>'
+            : (body.match(pattern)?.[0].replace('"home":"/"', '"home":"/invalid"') ?? "");
+      await route.fulfill({ response, body: body.replace(pattern, () => replacement) });
+    });
+    if (failure === "http" || failure === "network") {
+      await page.route("**/app/bootstrap", async (route) => {
+        await pending;
+        if (failure === "network") await route.abort();
+        else await route.fulfill({ status: 503, body: "unavailable" });
+      });
+    }
+    try {
+      await page.goto(`${app.origins.alpha}/login`);
+      if (failure === "http" || failure === "network") {
+        await expect(page.getByRole("status")).toHaveText("Loading product");
+        release();
+      }
+      await expect(page.getByRole("alert")).toHaveText("Unable to load product");
+      await expect(page.getByTestId("brand")).toHaveCount(0);
+      expect(errors).toEqual([]);
+    } catch (error) {
+      await writeFile(
+        `${artifactRoot}/bootstrap-${failure}-diagnostics.json`,
+        JSON.stringify(
+          {
+            errors,
+            consoleErrors,
+            failedRequests,
+            ...(await page.evaluate(() => ({
+              body: document.body.innerText,
+              root: document.getElementById("root")?.innerHTML,
+              scripts: [...document.scripts].map((script) => ({
+                src: script.src,
+                type: script.type,
+              })),
+            }))),
+          },
+          null,
+          2
+        )
+      );
+      throw error;
+    } finally {
+      release();
+    }
+  });
+}

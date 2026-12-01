@@ -80,24 +80,20 @@ async function fixture(
     close: () => client.end(),
     signIn: async () => {
       const orm = drizzle(client, { schema });
-      await orm
-        .insert(authTables.users)
-        .values({
-          id: "presentation-user",
-          name: "Presentation User",
-          email: "presentation@example.test",
-          emailVerified: true,
-          role: "user",
-        });
-      await orm
-        .insert(authTables.accounts)
-        .values({
-          id: "presentation-credentials",
-          accountId: "presentation-user",
-          providerId: "credential",
-          userId: "presentation-user",
-          password: await hashPassword("Presentation-Password-123"),
-        });
+      await orm.insert(authTables.users).values({
+        id: "presentation-user",
+        name: "Presentation User",
+        email: "presentation@example.test",
+        emailVerified: true,
+        role: "user",
+      });
+      await orm.insert(authTables.accounts).values({
+        id: "presentation-credentials",
+        accountId: "presentation-user",
+        providerId: "credential",
+        userId: "presentation-user",
+        password: await hashPassword("Presentation-Password-123"),
+      });
       return auth.handler(
         new Request("https://horeka.example.test/api/auth/sign-in/email", {
           method: "POST",
@@ -491,6 +487,7 @@ it.each(["default", "entered"] as const)(
         redirect_uri: "http://localhost/callback",
         response_type: "code",
         state: "original",
+        nonce: "first-nonce",
         code_challenge: "a".repeat(43),
         code_challenge_method: "S256",
         scope: "openid",
@@ -543,6 +540,19 @@ it.each(["default", "entered"] as const)(
             )
           ).status
         ).toBe(400);
+        const nonceUrl = url.replace("nonce=first-nonce", "nonce=second-nonce");
+        const nonceStarted = await f.auth.handler(new Request(nonceUrl));
+        const noncePair =
+          nonceStarted.headers
+            .getSetCookie()
+            .find((value) => value.startsWith("m5kdev_mcp_presentation_"))
+            ?.split(";")[0] ?? "";
+        expect(noncePair.split("=")[0]).not.toBe(pair.split("=")[0]);
+        const nonceCrossed = `${noncePair.split("=")[0]}=${pair.slice(pair.indexOf("=") + 1)}`;
+        expect(
+          (await f.auth.handler(new Request(nonceUrl, { headers: { cookie: nonceCrossed } })))
+            .status
+        ).toBe(400);
         const clock = jest.spyOn(Date, "now").mockReturnValue(Date.now() + 601_000);
         try {
           expect(
@@ -558,7 +568,10 @@ it.each(["default", "entered"] as const)(
           .map((value) => value.split(";")[0])
           .join("; ");
         const consent = await f.auth.handler(
-          new Request(url, { headers: { cookie: `${pair}; ${sessionCookie}` } })
+          new Request(
+            `https://horeka.example.test/api/auth/oauth2/authorize${new URL(destination).search}`,
+            { headers: { cookie: `${pair}; ${sessionCookie}` } }
+          )
         );
         const consentUrl = consent.headers.get("location") ?? (await consent.json()).url;
         expect(new URL(consentUrl).origin).toBe("https://horeka.example.test");

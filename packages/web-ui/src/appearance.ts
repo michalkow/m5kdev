@@ -17,6 +17,13 @@ export interface AppearanceStore {
   dispose: () => void;
 }
 
+/** Read existing document state without initializing listeners, storage or the DOM. */
+export function getAppearanceStore(): AppearanceStore | undefined {
+  return typeof window === "undefined"
+    ? undefined
+    : (window as Window & { __m5kdevAppearance?: AppearanceStore }).__m5kdevAppearance;
+}
+
 /** Self-contained so its built function body can also run as a blocking head script. */
 export function initializeAppearance(options: AppearanceOptions = {}): AppearanceStore {
   const browser = window as Window & { __m5kdevAppearance?: AppearanceStore };
@@ -108,7 +115,7 @@ export function initializeAppearance(options: AppearanceOptions = {}): Appearanc
         previous.defaultTheme !== configuration.defaultTheme
       )
         theme = read();
-      apply();
+      notify();
     },
     dispose: () => {
       media.removeEventListener("change", systemChanged);

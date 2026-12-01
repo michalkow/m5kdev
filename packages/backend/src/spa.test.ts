@@ -13,6 +13,7 @@ it("serves one branded artifact and public bootstrap per approved authority", as
     '<html><head><title>Baked</title></head><body><main id="root"></main></body></html>'
   );
   await writeFile(path.join(root, "asset.js"), "asset bytes");
+  await writeFile(path.join(root, "download"), "extensionless asset");
   const registry = new ExperienceRegistry({
     defaultExperience: "one",
     brands: { one: { name: "One" }, two: { name: 'Two <safe> & "quoted"' } },
@@ -45,11 +46,12 @@ it("serves one branded artifact and public bootstrap per approved authority", as
   if (!address || typeof address === "string") throw new Error("Missing test port");
   const visit = (
     host: string,
-    pathname: string
+    pathname: string,
+    accept = "text/html"
   ): Promise<{ status: number; body: string; headers: import("node:http").IncomingHttpHeaders }> =>
     new Promise((resolve, reject) => {
       const req = request(
-        { host: "127.0.0.1", port: address.port, path: pathname, headers: { host } },
+        { host: "127.0.0.1", port: address.port, path: pathname, headers: { host, accept } },
         (res) => {
           const chunks: Buffer[] = [];
           res.on("data", (chunk: Buffer) => chunks.push(chunk));
@@ -87,6 +89,7 @@ it("serves one branded artifact and public bootstrap per approved authority", as
     );
     expect((await visit("unknown.example", "/")).status).toBe(400);
     expect((await visit("one.example", "/asset.js")).body).toBe("asset bytes");
+    expect((await visit("one.example", "/download")).body).toBe("extensionless asset");
     for (const route of [
       "/api/missing",
       "/trpc/missing",
@@ -97,7 +100,19 @@ it("serves one branded artifact and public bootstrap per approved authority", as
       "/missing.js",
     ])
       expect((await visit("one.example", route)).status).toBe(404);
-    expect((await visit("one.example", "/index.html")).body).toContain('id="app-experience"');
+    for (const index of [
+      "/index.html",
+      "/%69ndex.html",
+      "/nested/../index.html",
+      "/%2e/index.html",
+    ]) {
+      const page = await visit("one.example", index);
+      expect(page.status).toBe(200);
+      expect(page.body).toContain('id="app-experience"');
+      const unacceptable = await visit("one.example", index, "application/json");
+      expect(unacceptable.status).toBe(406);
+      expect(unacceptable.body).not.toContain("<title>Baked</title>");
+    }
   } finally {
     await new Promise<void>((resolve, reject) =>
       server.close((error) => (error ? reject(error) : resolve()))

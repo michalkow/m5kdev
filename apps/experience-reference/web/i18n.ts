@@ -36,3 +36,10 @@ export const initializeI18n = () =>
     },
     interpolation: { escapeValue: false },
   });
+
+/** The configured default text remains available if i18n initialization itself fails. */
+export function referenceMessage(key: "bootstrap" | "bootstrapError"): string {
+  return i18n.isInitialized
+    ? i18n.t(`reference:${key}`, { defaultValue: reference[key] })
+    : reference[key];
+}
