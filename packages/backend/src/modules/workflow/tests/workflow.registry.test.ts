@@ -543,74 +543,80 @@ describe("WorkflowRegistry", () => {
     }
   });
 
-  it.each(["BAD_REQUEST", "INTERNAL_SERVER_ERROR"] as const)("reports a handler %s only after the terminal attempt", async (code) => {
-    const previousReporter = globalThis.m5ErrorReporter;
-    const captures: Array<{ error: unknown; properties: unknown }> = [];
-    const silentLog = { error() {}, warn() {}, debug() {} };
-    setErrorReporter({
-      captureException(error, properties) {
-        captures.push({ error, properties });
-        return "job-event";
-      },
-    });
-    try {
-      const registry = new WorkflowRegistry(mockService as WorkflowService);
-      registry.register(createMockDefinition("import"), async () => {
-        const error = new ServerError({
-          code,
-          layer: "service",
-          layerName: "Import",
-          message: "import failed",
-        });
-        captureServerError(error, { logger: silentLog });
-        return {
-          isErr: () => true,
-          isOk: () => false,
-          error,
-        };
-      });
-      await registry.start();
-      const processor = expectCapturedProcessor(capturedProcessor);
-      const failed = mockWorkerOn.mock.calls.find(([event]) => event === "failed")?.[1];
-      const job = {
-        id: "job-1",
-        name: "import",
-        data: { userId: "user-1" },
-        opts: { attempts: 2, m5kdev: { userId: "metadata-user" } },
-        attemptsMade: 1,
-      };
-
-      let attemptError: unknown;
-      await processor(job).catch((error) => {
-        attemptError = error;
-      });
-      expect(attemptError).toBeInstanceOf(ServerError);
-      expect(attemptError).toMatchObject({ logged: false });
-      expect(captures).toEqual([]);
-      failed(job, attemptError);
-      expect(captures).toEqual([]);
-
-      job.attemptsMade = 2;
-      await processor(job).catch((error) => {
-        attemptError = error;
-      });
-      failed({ ...job, attemptsMade: 2 }, attemptError);
-      expect(captures).toEqual([
-        {
-          error: code === "INTERNAL_SERVER_ERROR" ? attemptError : expect.objectContaining({ cause: attemptError }),
-          properties: expect.objectContaining({
-            "user.id": "metadata-user",
-            layer: code === "INTERNAL_SERVER_ERROR" ? "service" : "workflow",
-            context: expect.objectContaining({ jobId: "job-1", attemptsMade: 2 }),
-          }),
+  it.each(["BAD_REQUEST", "INTERNAL_SERVER_ERROR"] as const)(
+    "reports a handler %s only after the terminal attempt",
+    async (code) => {
+      const previousReporter = globalThis.m5ErrorReporter;
+      const captures: Array<{ error: unknown; properties: unknown }> = [];
+      const silentLog = { error() {}, warn() {}, debug() {} };
+      setErrorReporter({
+        captureException(error, properties) {
+          captures.push({ error, properties });
+          return "job-event";
         },
-      ]);
-      if (code === "INTERNAL_SERVER_ERROR") expect(attemptError).toMatchObject({ logged: true });
-      await registry.stop();
-    } finally {
-      setErrorReporter(previousReporter);
+      });
+      try {
+        const registry = new WorkflowRegistry(mockService as WorkflowService);
+        registry.register(createMockDefinition("import"), async () => {
+          const error = new ServerError({
+            code,
+            layer: "service",
+            layerName: "Import",
+            message: "import failed",
+          });
+          captureServerError(error, { logger: silentLog });
+          return {
+            isErr: () => true,
+            isOk: () => false,
+            error,
+          };
+        });
+        await registry.start();
+        const processor = expectCapturedProcessor(capturedProcessor);
+        const failed = mockWorkerOn.mock.calls.find(([event]) => event === "failed")?.[1];
+        const job = {
+          id: "job-1",
+          name: "import",
+          data: { userId: "user-1" },
+          opts: { attempts: 2, m5kdev: { userId: "metadata-user" } },
+          attemptsMade: 1,
+        };
+
+        let attemptError: unknown;
+        await processor(job).catch((error) => {
+          attemptError = error;
+        });
+        expect(attemptError).toBeInstanceOf(ServerError);
+        expect(attemptError).toMatchObject({ logged: false });
+        expect(captures).toEqual([]);
+        failed(job, attemptError);
+        expect(captures).toEqual([]);
+
+        job.attemptsMade = 2;
+        await processor(job).catch((error) => {
+          attemptError = error;
+        });
+        failed({ ...job, attemptsMade: 2 }, attemptError);
+        expect(captures).toEqual([
+          {
+            error:
+              code === "INTERNAL_SERVER_ERROR"
+                ? attemptError
+                : expect.objectContaining({ cause: attemptError }),
+            properties: expect.objectContaining({
+              "user.id": "metadata-user",
+              layer: code === "INTERNAL_SERVER_ERROR" ? "service" : "workflow",
+              context: expect.objectContaining({ jobId: "job-1", attemptsMade: 2 }),
+            }),
+          },
+        ]);
+        if (code === "INTERNAL_SERVER_ERROR") expect(attemptError).toMatchObject({ logged: true });
+        await registry.stop();
+      } finally {
+        setErrorReporter(previousReporter);
+      }
     }
-  });
+  );
 
   describe("stop()", () => {
     it("delegates worker shutdown to WorkflowService.closeWorkers", async () => {
