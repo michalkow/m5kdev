@@ -1,3 +1,5 @@
+import { EXPERIENCE_BOOTSTRAP_ELEMENT } from "@m5kdev/commons/modules/app/experience.constants";
+
 export type Theme = "light" | "dark" | "system";
 export type ResolvedTheme = "light" | "dark";
 export interface AppearanceOptions {
@@ -124,5 +126,6 @@ export function initializeAppearance(options: AppearanceOptions = {}): Appearanc
 
 /** Place the result in a blocking head script; honor the application's CSP nonce policy. */
 export function createAppearanceScript(options: AppearanceOptions = {}): string {
-  return `;(${initializeAppearance.toString()})(${JSON.stringify(options).replaceAll("<", "\\u003c")});`;
+  const serialized = JSON.stringify(options).replaceAll("<", "\\u003c");
+  return `;(() => { const options = ${serialized}; const raw = document.getElementById(${JSON.stringify(EXPERIENCE_BOOTSTRAP_ELEMENT)})?.textContent; if (raw) { const bootstrap = JSON.parse(raw); const key = bootstrap.experience?.brand?.themeKey; if (options.themeKey === undefined && typeof key === "string") options.themeKey = key; } (${initializeAppearance.toString()})(options); })();`;
 }

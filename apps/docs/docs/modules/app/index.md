@@ -206,7 +206,8 @@ const script = createAppearanceScript({
 Serve approved font stylesheets from the application's head/CSS. The framework
 does not fetch font URLs or interpret product policies. `initializeAppearance`
 applies the same options directly when startup is controlled by application code.
-Both return/use the same document-local appearance store as `useTheme` and
+When no explicit `themeKey` is supplied, the generated script reads it from the
+embedded public Experience. Both use the same document-local appearance store as `useTheme` and
 `ThemeProvider`. Use one theme configuration per document.
 
 The default storage key is `theme`. Valid `light`, `dark` and `system` values from

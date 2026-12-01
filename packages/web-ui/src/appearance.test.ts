@@ -19,7 +19,17 @@ beforeEach(() => {
 });
 afterEach(() => {
   initializeAppearance().dispose();
+  document.getElementById("app-experience")?.remove();
   document.documentElement.removeAttribute("style");
+});
+it("selects the host's public theme key from the framework document bootstrap", () => {
+  const bootstrap = document.createElement("script");
+  bootstrap.id = "app-experience";
+  bootstrap.type = "application/json";
+  bootstrap.textContent = JSON.stringify({ experience: { brand: { themeKey: "host-selected" } } });
+  document.head.append(bootstrap);
+  Function(createAppearanceScript())();
+  expect(document.documentElement.dataset.brand).toBe("host-selected");
 });
 it("applies the legacy preference and app presentation through a standalone blocking script", () => {
   localStorage.setItem("vite-ui-theme", "light");
@@ -52,7 +62,9 @@ it("keeps a readable legacy preference when storage writes are denied", () => {
 });
 
 it("uses system appearance without storage and reacts to another tab", () => {
-  const denied = jest.spyOn(Storage.prototype, "getItem").mockImplementation(() => { throw new Error("denied"); });
+  const denied = jest.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
+    throw new Error("denied");
+  });
   const store = initializeAppearance();
   expect(store.getResolvedTheme()).toBe("dark");
   store.setTheme("light");

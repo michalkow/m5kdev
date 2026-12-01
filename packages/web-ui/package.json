@@ -320,6 +320,26 @@
         "types": "./dist/src/modules/support/components/*.d.ts",
         "default": "./dist/src/modules/support/components/*.js"
       }
+    },
+    "./appearance": {
+      "import": {
+        "types": "./dist/src/appearance.d.mts",
+        "default": "./dist/src/appearance.mjs"
+      },
+      "require": {
+        "types": "./dist/src/appearance.d.ts",
+        "default": "./dist/src/appearance.js"
+      }
+    },
+    "./modules/auth/auth.signup": {
+      "import": {
+        "types": "./dist/src/modules/auth/auth.signup.d.mts",
+        "default": "./dist/src/modules/auth/auth.signup.mjs"
+      },
+      "require": {
+        "types": "./dist/src/modules/auth/auth.signup.d.ts",
+        "default": "./dist/src/modules/auth/auth.signup.js"
+      }
     }
   }
 }
