@@ -54,9 +54,12 @@ function SupportSettingsForm({
 }) {
   const { t } = useTranslation("web-ui");
   const editor = useSupportSettingsEditor(
-    state.settings && (!initialSettings || state.settings.version >= initialSettings.version)
-      ? state.settings
-      : initialSettings,
+    initialSettings
+      ? {
+          ...initialSettings,
+          workingLocale: state.settings?.workingLocale ?? initialSettings.workingLocale,
+        }
+      : state.settings,
     state.saveSettings,
     state.refreshSettings,
     initialDraft
@@ -113,77 +116,79 @@ function SupportSettingsForm({
         }}
       >
         <Form onSubmit={submit} className="grid gap-3">
-          <fieldset>
-            <legend className="mb-2 text-sm font-medium">{t("support.settings.native")}</legend>
-            <div className="flex flex-wrap gap-2">
-              {settings.locales.map((locale) => (
-                <label
-                  key={locale}
-                  className="flex items-center gap-2 rounded-lg border border-border px-3 py-2 text-sm"
-                >
-                  <input
-                    type="checkbox"
-                    name="nativeLocales"
-                    value={locale}
-                    defaultChecked={settings.nativeLocales.includes(locale)}
-                  />
-                  {locale}
-                </label>
-              ))}
-            </div>
-          </fieldset>
-          <label className="grid gap-1 text-sm font-medium">
-            {t("support.settings.fallback")}
-            <select
-              className="rounded-lg border border-border bg-surface p-2"
-              name="fallbackLocale"
-              defaultValue={settings.fallbackLocale}
+          <fieldset disabled={editor.reconciliation !== "editing"} className="contents">
+            <fieldset>
+              <legend className="mb-2 text-sm font-medium">{t("support.settings.native")}</legend>
+              <div className="flex flex-wrap gap-2">
+                {settings.locales.map((locale) => (
+                  <label
+                    key={locale}
+                    className="flex items-center gap-2 rounded-lg border border-border px-3 py-2 text-sm"
+                  >
+                    <input
+                      type="checkbox"
+                      name="nativeLocales"
+                      value={locale}
+                      defaultChecked={settings.nativeLocales.includes(locale)}
+                    />
+                    {locale}
+                  </label>
+                ))}
+              </div>
+            </fieldset>
+            <label className="grid gap-1 text-sm font-medium">
+              {t("support.settings.fallback")}
+              <select
+                className="rounded-lg border border-border bg-surface p-2"
+                name="fallbackLocale"
+                defaultValue={settings.fallbackLocale}
+              >
+                {settings.locales.map((locale) => (
+                  <option key={locale}>{locale}</option>
+                ))}
+              </select>
+            </label>
+            <TextField
+              name="inactivityDays"
+              defaultValue={String(settings.inactivityDays)}
+              isRequired
             >
-              {settings.locales.map((locale) => (
-                <option key={locale}>{locale}</option>
-              ))}
-            </select>
-          </label>
-          <TextField
-            name="inactivityDays"
-            defaultValue={String(settings.inactivityDays)}
-            isRequired
-          >
-            <Label>{t("support.settings.inactivityDays")}</Label>
-            <Input
-              type="number"
-              min={supportInactivityDaysSchema.minValue ?? undefined}
-              max={supportInactivityDaysSchema.maxValue ?? undefined}
-              step={1}
-            />
-          </TextField>
-          <TextField
-            name="replyExpectation"
-            defaultValue={settings.replyExpectation}
-            maxLength={500}
-          >
-            <Label>{t("support.settings.expectation")}</Label>
-            <Input />
-          </TextField>
-          <Checkbox name="csatEnabled" value="true" defaultSelected={settings.csatEnabled}>
-            <Checkbox.Content>
-              <Checkbox.Control>
-                <Checkbox.Indicator />
-              </Checkbox.Control>
-              {t("support.csat.enable")}
-            </Checkbox.Content>
-          </Checkbox>
-          {(["translation", "ai"] as const).map((kind) => (
-            <SupportFeatureSettings key={kind} kind={kind} settings={settings[kind]} />
-          ))}
-          <Button
-            type="submit"
-            size="sm"
-            isDisabled={editor.isSaving || editor.reconciliation !== "editing"}
-            isPending={editor.isSaving}
-          >
-            {t("support.save")}
-          </Button>
+              <Label>{t("support.settings.inactivityDays")}</Label>
+              <Input
+                type="number"
+                min={supportInactivityDaysSchema.minValue ?? undefined}
+                max={supportInactivityDaysSchema.maxValue ?? undefined}
+                step={1}
+              />
+            </TextField>
+            <TextField
+              name="replyExpectation"
+              defaultValue={settings.replyExpectation}
+              maxLength={500}
+            >
+              <Label>{t("support.settings.expectation")}</Label>
+              <Input />
+            </TextField>
+            <Checkbox name="csatEnabled" value="true" defaultSelected={settings.csatEnabled}>
+              <Checkbox.Content>
+                <Checkbox.Control>
+                  <Checkbox.Indicator />
+                </Checkbox.Control>
+                {t("support.csat.enable")}
+              </Checkbox.Content>
+            </Checkbox>
+            {(["translation", "ai"] as const).map((kind) => (
+              <SupportFeatureSettings key={kind} kind={kind} settings={settings[kind]} />
+            ))}
+            <Button
+              type="submit"
+              size="sm"
+              isDisabled={editor.isSaving || editor.reconciliation !== "editing"}
+              isPending={editor.isSaving}
+            >
+              {t("support.save")}
+            </Button>
+          </fieldset>
         </Form>
       </div>
       <Form

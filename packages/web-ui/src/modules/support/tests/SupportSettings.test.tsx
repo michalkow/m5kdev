@@ -7,7 +7,14 @@ import { createRoot } from "react-dom/client";
 import { SupportCalendarSettings } from "../components/SupportCalendarSettings";
 import { SupportSettings } from "../components/SupportSettings";
 
-Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+Object.assign(globalThis, {
+  IS_REACT_ACT_ENVIRONMENT: true,
+  // jsdom omits CSS.escape, which React Aria uses when opening a real popover.
+  CSS: {
+    escape: (value: string) =>
+      Array.from(value, (character) => `\\${character.codePointAt(0)?.toString(16)} `).join(""),
+  },
+});
 jest.mock("react-i18next", () => ({
   useTranslation: () => ({ t: (key: string) => key }),
 }));
@@ -59,7 +66,7 @@ async function mount(
     replyExpectation: "A newer saved promise",
   }));
   const SettingsView = standalone ? SupportCalendarSettings : SupportSettings;
-  const render = async (version: number) =>
+  const render = async (version: number, currentWorkingLocale = workingLocale) =>
     act(async () => {
       root.render(
         <SettingsView
@@ -69,7 +76,7 @@ async function mount(
               locales: workingLocale === "en" ? ["en"] : ["en", workingLocale],
               nativeLocales: ["en"],
               fallbackLocale: "en",
-              workingLocale,
+              workingLocale: currentWorkingLocale,
               translation: { enabled, budget: savedBudget },
               ai: { enabled, budget: savedBudget },
               inactivityDays: 12,
@@ -611,6 +618,120 @@ it("retains an edit made during a pending save through another section's later c
     await act(async () => press(view.host, "support.settings.keepEdits"));
     expect(view.input("replyExpectation").value).toBe("Still unsaved promise");
     expect(view.input("inactivityDays").value).toBe("20");
+  } finally {
+    await view.dispose();
+  }
+});
+
+it("freezes native drafts during review so stale input cannot replace rebased fields", async () => {
+  const view = await mount();
+  try {
+    const latest = await view.refreshSettings();
+    view.refreshSettings.mockResolvedValue({
+      ...latest,
+      calendar: { ...calendar, holidays: ["2026-12-31"] },
+    });
+    await act(async () => {
+      setInput(view.input("replyExpectation"), "Before review");
+      view.input("replyExpectation").dispatchEvent(new Event("input", { bubbles: true }));
+      setInput(view.input("timeZone"), "UTC");
+      view.input("timeZone").dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    view.saveSettings.mockRejectedValueOnce(
+      Object.assign(new Error("Stale"), { data: { code: "CONFLICT" } })
+    );
+    await act(async () => view.form.requestSubmit());
+    await act(async () => press(view.host, "support.settings.loadCurrent"));
+    expect(view.input("replyExpectation").closest("fieldset")?.disabled).toBe(true);
+    expect(view.input("timeZone").closest("fieldset")?.disabled).toBe(true);
+    // Programmatic events can bypass native disabled controls; the hook must also reject them.
+    await act(async () => {
+      setInput(view.input("replyExpectation"), "During review");
+      view.input("replyExpectation").dispatchEvent(new Event("input", { bubbles: true }));
+      setInput(view.input("timeZone"), "America/New_York");
+      view.input("timeZone").dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => press(view.host, "support.settings.keepEdits"));
+    expect(view.input("replyExpectation").value).toBe("Before review");
+    expect(view.input("inactivityDays").value).toBe("20");
+    expect(view.input("timeZone").value).toBe("UTC");
+    expect(view.host.querySelector<HTMLTextAreaElement>('textarea[name="holidays"]')?.value).toBe(
+      "2026-12-31"
+    );
+  } finally {
+    await view.dispose();
+  }
+});
+
+it("pins the reviewed revision when a newer background snapshot arrives before keep", async () => {
+  const view = await mount();
+  try {
+    view.saveSettings.mockRejectedValueOnce(
+      Object.assign(new Error("Stale"), { data: { code: "CONFLICT" } })
+    );
+    await act(async () => view.form.requestSubmit());
+    await act(async () => press(view.host, "support.settings.loadCurrent"));
+    await view.refresh(6);
+    await act(async () => press(view.host, "support.settings.keepEdits"));
+    view.saveSettings.mockRejectedValueOnce(
+      Object.assign(new Error("Changed again"), { data: { code: "CONFLICT" } })
+    );
+    await act(async () => view.form.requestSubmit());
+    expect(view.saveSettings.mock.calls[1][0]).toMatchObject({
+      expectedVersion: 5,
+      inactivityDays: 20,
+    });
+    expect(view.host.textContent).toContain("support.settings.loadCurrent");
+  } finally {
+    await view.dispose();
+  }
+});
+
+it("retains a weekday selected through the visible dropdown across reconciliation", async () => {
+  const view = await mount();
+  try {
+    const trigger = view.host.querySelector<HTMLButtonElement>('button[aria-haspopup="listbox"]');
+    if (!trigger) throw new Error("Weekday dropdown missing");
+    await act(async () => trigger.click());
+    const option = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((item) =>
+      item.textContent?.includes("support.day.2")
+    );
+    if (!option) throw new Error("Tuesday option missing");
+    await act(async () => option.click());
+    expect(new FormData(view.host.querySelectorAll("form")[2]).get("day.0")).toBe("2");
+    view.saveSettings.mockRejectedValueOnce(
+      Object.assign(new Error("Stale"), { data: { code: "CONFLICT" } })
+    );
+    await act(async () => view.form.requestSubmit());
+    await act(async () => press(view.host, "support.settings.loadCurrent"));
+    await act(async () => press(view.host, "support.settings.keepEdits"));
+    expect(new FormData(view.host.querySelectorAll("form")[2]).get("day.0")).toBe("2");
+  } finally {
+    await view.dispose();
+  }
+});
+
+it("updates the personal working locale while keeping the reviewed configuration revision pinned", async () => {
+  const view = await mount(false, undefined, "pl");
+  try {
+    const latest = await view.refreshSettings();
+    view.refreshSettings.mockResolvedValue({
+      ...latest,
+      locales: ["en", "pl"],
+      workingLocale: "pl",
+    });
+    view.saveSettings.mockRejectedValueOnce(
+      Object.assign(new Error("Stale"), { data: { code: "CONFLICT" } })
+    );
+    await act(async () => view.form.requestSubmit());
+    await act(async () => press(view.host, "support.settings.loadCurrent"));
+    await act(async () => press(view.host, "support.settings.keepEdits"));
+    await view.refresh(6, "en");
+    await act(async () => view.form.requestSubmit());
+    expect(view.saveSettings.mock.calls[1][0]).toMatchObject({
+      expectedVersion: 5,
+      workingLocale: "en",
+    });
   } finally {
     await view.dispose();
   }

@@ -563,7 +563,7 @@
       "timeoutMs": "Limit czasu (ms)",
       "conflict": "Ustawienia zmieniły się od rozpoczęcia edycji. Twoje wpisy zostały zachowane. Wczytaj bieżące ustawienia, zanim zdecydujesz, jak kontynuować.",
       "loadCurrent": "Wczytaj bieżące ustawienia",
-      "review": "Sprawdź poniżej bieżące zapisane ustawienia. Zachowaj swoje zmiany, aby pozostawić zmienione pola i wczytać bieżące wartości pozostałych pól, lub odrzuć wszystkie wpisy i zacznij od bieżących ustawień. Nic nie jest zapisywane automatycznie.",
+      "review": "Sprawdź poniżej bieżące zapisane ustawienia. Zachowaj swoje zmiany, aby pozostawić zmienione pola i wczytać bieżące wartości pozostałych pól, lub odrzuć wszystkie wpisy i zacznij od bieżących ustawień. Nic nie jest zapisywane automatycznie. Edycja jest wstrzymana do momentu dokonania wyboru.",
       "keepEdits": "Zachowaj moje zmiany",
       "discardEdits": "Odrzuć moje zmiany",
       "currentSaved": "Bieżące zapisane ustawienia",

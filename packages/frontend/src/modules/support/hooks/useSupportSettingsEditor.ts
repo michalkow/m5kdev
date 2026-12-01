@@ -89,9 +89,11 @@ export function useSupportSettingsEditor(
     draftSettings: getDraftSettings(),
     getDraftSettings,
     editGeneral: (draft: General) => {
+      if (reconciliation !== "editing") return;
       drafts.current.general = draft;
     },
     editCalendar: (draft: Input["calendar"]) => {
+      if (reconciliation !== "editing") return;
       drafts.current.calendar = draft;
     },
     refresh: async () => {
