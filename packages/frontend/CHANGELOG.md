@@ -1,5 +1,26 @@
 # @m5kdev/frontend
 
+## 0.47.1
+
+### Patch Changes
+
+- 0515ea7: Support host-selected branded SPA documents and a validated embedded-or-fetched public application bootstrap, preserving native endpoints and safely handling direct index requests.
+
+  Share blocking appearance startup and theme persistence across framework theme entry points, including legacy preferences and browsers with restricted storage.
+
+  Allow MCP login and consent to retain the entered Experience through signed, nonce-bound presentation continuations without changing canonical token authority.
+
+  Add auth route replacements, cancellable email/social signup preparation, configurable legal links, and preference-screen content slots.
+
+  Expose the inventoried batch upload helper through a public frontend package export.
+
+- cb898f1: Preserve independent Support settings drafts across section saves and coordinate their accepted revision and pending state.
+
+  Resolve stale Support settings revisions through an explicit refresh and review while retaining edits, with a choice to keep or discard drafts before saving again.
+
+- Updated dependencies [0515ea7]
+  - @m5kdev/commons@0.47.1
+
 ## 0.47.0
 
 ### Patch Changes

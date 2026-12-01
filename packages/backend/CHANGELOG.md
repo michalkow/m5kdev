@@ -1,5 +1,23 @@
 # @m5kdev/backend
 
+## 0.47.1
+
+### Patch Changes
+
+- 0515ea7: Support host-selected branded SPA documents and a validated embedded-or-fetched public application bootstrap, preserving native endpoints and safely handling direct index requests.
+
+  Share blocking appearance startup and theme persistence across framework theme entry points, including legacy preferences and browsers with restricted storage.
+
+  Allow MCP login and consent to retain the entered Experience through signed, nonce-bound presentation continuations without changing canonical token authority.
+
+  Add auth route replacements, cancellable email/social signup preparation, configurable legal links, and preference-screen content slots.
+
+  Expose the inventoried batch upload helper through a public frontend package export.
+
+- Updated dependencies [0515ea7]
+  - @m5kdev/commons@0.47.1
+  - @m5kdev/config@0.47.1
+
 ## 0.47.0
 
 ### Minor Changes
