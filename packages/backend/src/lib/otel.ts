@@ -56,7 +56,9 @@ export function initTelemetry({
 }: TelemetryInitOptions): void {
   if (sdk || process.env.OTEL_SDK_DISABLED === "true") return;
 
-  const traceExporter = resolveTraceExporter(env);
+  // NodeSDK selects the exporter from the trace-specific endpoint and protocol.
+  const hasTraceEndpoint = Boolean(process.env.OTEL_EXPORTER_OTLP_TRACES_ENDPOINT);
+  const traceExporter = hasTraceEndpoint ? undefined : resolveTraceExporter(env);
   const hasOtlp = Boolean(process.env.OTEL_EXPORTER_OTLP_ENDPOINT);
   // Metrics-specific endpoint takes precedence over the shared OTLP base URL.
   const metricsEndpoint =
@@ -66,16 +68,19 @@ export function initTelemetry({
   const hasMetrics = Boolean(metricsEndpoint);
 
   // Metrics-only OTLP (no traces) must still start the SDK.
-  if (!traceExporter && !hasMetrics) return;
+  if (!traceExporter && !hasTraceEndpoint && !hasMetrics) return;
 
-  const otlpEndpoint = process.env.OTEL_EXPORTER_OTLP_ENDPOINT ?? "default";
+  const otlpEndpoint =
+    process.env.OTEL_EXPORTER_OTLP_TRACES_ENDPOINT ??
+    process.env.OTEL_EXPORTER_OTLP_ENDPOINT ??
+    "default";
 
   sdk = new NodeSDK({
     resource: createResource(serviceName),
     ...(traceExporter ? { traceExporter } : {}),
     ...(hasOtlp
       ? { logRecordProcessors: [new BatchLogRecordProcessor({ exporter: new OTLPLogExporter() })] }
-      : {}),
+      : { logRecordProcessors: [] }),
     ...(hasMetrics
       ? {
           metricReader: new PeriodicExportingMetricReader({
@@ -108,11 +113,12 @@ export function initTelemetry({
   });
 
   sdk.start();
-  const traceExporterKind = !traceExporter
-    ? "off"
-    : traceExporter instanceof ConsoleSpanExporter
-      ? "console"
-      : `otlp (${otlpEndpoint})`;
+  const traceExporterKind =
+    !traceExporter && !hasTraceEndpoint
+      ? "off"
+      : traceExporter instanceof ConsoleSpanExporter
+        ? "console"
+        : `otlp (${otlpEndpoint})`;
   const logsExporterKind = hasOtlp ? `otlp (${otlpEndpoint})` : "correlation-only";
   const metricsExporterKind = hasMetrics ? `otlp (${metricsEndpoint})` : "off";
   console.info(
