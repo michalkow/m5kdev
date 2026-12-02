@@ -525,7 +525,7 @@ describe("WorkflowRegistry", () => {
       };
       failed(job, error);
       expect(captures).toEqual([]);
-      failed({ ...job, attemptsMade: 2 }, error);
+      failed({ ...job, attemptsMade: 2, finishedOn: 1796151600000 }, error);
       expect(captures).toEqual([
         {
           error: expect.any(Error),
@@ -543,69 +543,108 @@ describe("WorkflowRegistry", () => {
     }
   });
 
-  it("reports a handler ServerError only after the terminal attempt", async () => {
+  it.each(["BAD_REQUEST", "INTERNAL_SERVER_ERROR"] as const)(
+    "reports a handler %s only after the terminal attempt",
+    async (code) => {
+      const previousReporter = globalThis.m5ErrorReporter;
+      const captures: Array<{ error: unknown; properties: unknown }> = [];
+      const silentLog = { error() {}, warn() {}, debug() {} };
+      setErrorReporter({
+        captureException(error, properties) {
+          captures.push({ error, properties });
+          return "job-event";
+        },
+      });
+      try {
+        const registry = new WorkflowRegistry(mockService as WorkflowService);
+        registry.register(createMockDefinition("import"), async () => {
+          const error = new ServerError({
+            code,
+            layer: "service",
+            layerName: "Import",
+            message: "import failed",
+          });
+          captureServerError(error, { logger: silentLog });
+          return {
+            isErr: () => true,
+            isOk: () => false,
+            error,
+          };
+        });
+        await registry.start();
+        const processor = expectCapturedProcessor(capturedProcessor);
+        const failed = mockWorkerOn.mock.calls.find(([event]) => event === "failed")?.[1];
+        const job = {
+          id: "job-1",
+          name: "import",
+          data: { userId: "user-1" },
+          opts: { attempts: 2, m5kdev: { userId: "metadata-user" } },
+          attemptsMade: 1,
+        };
+
+        let attemptError: unknown;
+        await processor(job).catch((error) => {
+          attemptError = error;
+        });
+        expect(attemptError).toBeInstanceOf(ServerError);
+        expect(attemptError).toMatchObject({ logged: false });
+        expect(captures).toEqual([]);
+        failed(job, attemptError);
+        expect(captures).toEqual([]);
+
+        job.attemptsMade = 2;
+        await processor(job).catch((error) => {
+          attemptError = error;
+        });
+        failed({ ...job, attemptsMade: 2, finishedOn: 1796151600000 }, attemptError);
+        expect(captures).toEqual([
+          {
+            error:
+              code === "INTERNAL_SERVER_ERROR"
+                ? attemptError
+                : expect.objectContaining({ cause: attemptError }),
+            properties: expect.objectContaining({
+              "user.id": "metadata-user",
+              layer: code === "INTERNAL_SERVER_ERROR" ? "service" : "workflow",
+              context: expect.objectContaining({ jobId: "job-1", attemptsMade: 2 }),
+            }),
+          },
+        ]);
+        if (code === "INTERNAL_SERVER_ERROR") expect(attemptError).toMatchObject({ logged: true });
+        await registry.stop();
+      } finally {
+        setErrorReporter(previousReporter);
+      }
+    }
+  );
+
+  it("reports a job that BullMQ finished before exhausting its configured attempts", async (): Promise<void> => {
     const previousReporter = globalThis.m5ErrorReporter;
-    const captures: Array<{ error: unknown; properties: unknown }> = [];
-    const silentLog = { error() {}, warn() {}, debug() {} };
-    setErrorReporter({
-      captureException(error, properties) {
-        captures.push({ error, properties });
-        return "job-event";
-      },
-    });
+    const captureException = jest.fn().mockReturnValue("early-terminal-event");
+    setErrorReporter({ captureException });
     try {
       const registry = new WorkflowRegistry(mockService as WorkflowService);
-      registry.register(createMockDefinition("import"), async () => {
-        const error = new ServerError({
-          code: "INTERNAL_SERVER_ERROR",
-          layer: "service",
-          layerName: "Import",
-          message: "import failed",
-        });
-        captureServerError(error, { logger: silentLog });
-        return {
-          isErr: () => true,
-          isOk: () => false,
-          error,
-        };
-      });
+      registry.register(createMockDefinition("import"), async () => {});
       await registry.start();
-      const processor = expectCapturedProcessor(capturedProcessor);
       const failed = mockWorkerOn.mock.calls.find(([event]) => event === "failed")?.[1];
-      const job = {
-        id: "job-1",
-        name: "import",
-        data: { userId: "user-1" },
-        opts: { attempts: 2, m5kdev: { userId: "metadata-user" } },
-        attemptsMade: 1,
-      };
-
-      let attemptError: unknown;
-      await processor(job).catch((error) => {
-        attemptError = error;
-      });
-      expect(attemptError).toBeInstanceOf(ServerError);
-      expect(attemptError).toMatchObject({ logged: false });
-      expect(captures).toEqual([]);
-      failed(job, attemptError);
-      expect(captures).toEqual([]);
-
-      job.attemptsMade = 2;
-      await processor(job).catch((error) => {
-        attemptError = error;
-      });
-      failed({ ...job, attemptsMade: 2 }, attemptError);
-      expect(captures).toEqual([
+      failed(
         {
-          error: attemptError,
-          properties: expect.objectContaining({
-            "user.id": "metadata-user",
-            layer: "service",
-            context: expect.objectContaining({ jobId: "job-1", attemptsMade: 2 }),
-          }),
+          id: "job-early",
+          name: "import",
+          data: {},
+          opts: { attempts: 3 },
+          attemptsMade: 1,
+          finishedOn: 1796151600000,
         },
-      ]);
-      expect(attemptError).toMatchObject({ logged: true });
+        new Error("terminal failure")
+      );
+      expect(captureException).toHaveBeenCalledTimes(1);
+      expect(captureException).toHaveBeenCalledWith(
+        expect.any(ServerError),
+        expect.objectContaining({
+          context: expect.objectContaining({ jobId: "job-early", attemptsMade: 1 }),
+        })
+      );
       await registry.stop();
     } finally {
       setErrorReporter(previousReporter);

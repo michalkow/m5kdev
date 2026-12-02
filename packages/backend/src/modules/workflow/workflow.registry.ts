@@ -361,7 +361,7 @@ export class WorkflowRegistry {
   /**
    * Terminal capture for background job failures — jobs never reach a request
    * boundary, so this is their only chance to be reported. Intermediate retry
-   * attempts only log a warn; the final attempt is captured (PostHog for 5xx).
+   * attempts only log a warn; every final failure is reported to PostHog.
    */
   private captureJobFailure(queueName: string, job: Job | undefined, error: Error): void {
     const context = {
@@ -371,8 +371,9 @@ export class WorkflowRegistry {
       attemptsMade: job?.attemptsMade,
     };
 
-    const maxAttempts = job?.opts?.attempts ?? 1;
-    const isFinalAttempt = !job || (job.attemptsMade ?? 0) >= maxAttempts;
+    // BullMQ sets finishedOn after moving to failed, including unrecoverable,
+    // discarded and backoff=-1 jobs. Retried jobs have no finish timestamp.
+    const isFinalAttempt = !job || job.finishedOn != null;
     if (!isFinalAttempt) {
       this.logger.warn(
         { ...context, err: error },
@@ -381,7 +382,7 @@ export class WorkflowRegistry {
       return;
     }
 
-    if (error instanceof ServerError) {
+    if (error instanceof ServerError && error.is5xxError()) {
       error.addContext(context);
       if (error.logged) {
         // captured at creation — echo with job context so the failure is traceable
@@ -404,7 +405,10 @@ export class WorkflowRegistry {
       ServerError.fromUnknown("INTERNAL_SERVER_ERROR", error, {
         layer: "workflow",
         layerName: "WorkflowRegistry",
-        context,
+        context: {
+          ...(error instanceof ServerError ? error.context : {}),
+          ...context,
+        },
       }),
       { logger: this.logger }
     );
