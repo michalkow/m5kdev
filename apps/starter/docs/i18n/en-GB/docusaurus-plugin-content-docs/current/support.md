@@ -28,7 +28,7 @@ When translation is enabled, a reply shows the exact translated text that was de
 
 When enabled, the **AI assistant** can answer from the application's published help. Its complete answers include source links. It cannot change your account or take other actions for you. Select **Talk to a person** whenever you want a human; unfinished AI replies will stop. Human support hours and an expected reply message may appear above your requests. Messages stay queued outside those hours, while enabled AI may still answer.
 
-If the assistant cannot find a supported answer, your request goes to a support team member. A notice below the messages explains who will reply. Further messages go to that person; sending another message does not restart the AI assistant. The support team can explicitly enable AI help again for that request.
+If the assistant cannot find a supported answer or cannot finish answering, it sends a message explaining that it cannot help and that a support team member will contact you here. Your request stays open and goes to human support. A notice below the messages also explains who will reply. Further messages go to that person; sending another message does not restart the AI assistant. The support team can explicitly enable AI help again for that request.
 
 ## Resolve and rate
 

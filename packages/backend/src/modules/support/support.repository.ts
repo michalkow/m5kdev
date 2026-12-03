@@ -574,8 +574,12 @@ export class SupportRepository extends BaseRepository<Orm, Schema, Record<string
     );
   }
   async saveSettings(
-    input: Omit<typeof supportSettings.$inferInsert.config, "inactivityDays"> & {
+    input: Omit<
+      typeof supportSettings.$inferInsert.config,
+      "inactivityDays" | "aiHandoffMessages"
+    > & {
       inactivityDays?: number;
+      aiHandoffMessages?: Record<string, string>;
     },
     expectedVersion: number,
     tx: SupportTransaction
@@ -590,6 +594,7 @@ export class SupportRepository extends BaseRepository<Orm, Schema, Record<string
       ...input,
       inactivityDays:
         input.inactivityDays ?? current?.config.inactivityDays ?? DEFAULT_SUPPORT_INACTIVITY_DAYS,
+      aiHandoffMessages: input.aiHandoffMessages ?? current?.config.aiHandoffMessages ?? {},
     };
     const row = current
       ? (

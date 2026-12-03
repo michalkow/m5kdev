@@ -299,7 +299,8 @@ it("hands off when the queued AI question is redacted", async () => {
     const after = await support.getCase({ id: row.id }, ctx());
     if (after.isErr()) throw after.error;
     expect(after.value.case.handling).toBe("human");
-    expect(after.value.messages).toHaveLength(1);
+    expect(after.value.messages).toHaveLength(2);
+    expect(after.value.messages[1].authorKind).toBe("system");
   } finally {
     await pool.end();
   }
@@ -462,7 +463,8 @@ it("suppresses in-flight output and hands off after the active documentation ori
     if (completed.isErr()) throw completed.error;
     const view = await support.getCase({ id: row.id }, ctx());
     if (view.isErr()) throw view.error;
-    expect(view.value.messages).toHaveLength(1);
+    expect(view.value.messages).toHaveLength(2);
+    expect(view.value.messages[1].authorKind).toBe("system");
     expect(view.value.case.handling).toBe("human");
   } finally {
     release();

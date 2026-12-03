@@ -4,7 +4,7 @@ import type { useSupport } from "./useSupport";
 type Support = ReturnType<typeof useSupport>;
 type Settings = NonNullable<Support["settings"]>;
 type Input = Parameters<Support["saveSettings"]>[0];
-type General = Omit<Input, "calendar" | "expectedVersion">;
+type General = Omit<Settings, "calendar" | "version" | "locales" | "workingLocale">;
 
 /** Coordinates the two native form drafts against one accepted revision. */
 export function useSupportSettingsEditor(
@@ -149,6 +149,7 @@ function generalSettings(settings: Settings): General {
     inactivityDays,
     csatEnabled,
     replyExpectation,
+    aiHandoffMessages,
   } = settings;
   return {
     nativeLocales,
@@ -158,6 +159,7 @@ function generalSettings(settings: Settings): General {
     inactivityDays,
     csatEnabled,
     replyExpectation,
+    aiHandoffMessages,
   };
 }
 const changed = (before: unknown, after: unknown) =>
@@ -172,6 +174,17 @@ function rebaseGeneral(base: General, draft: General, saved: General): General {
     "replyExpectation",
   ] as const)
     if (changed(base[key], draft[key])) result = { ...result, [key]: draft[key] };
+  const messages = { ...saved.aiHandoffMessages };
+  for (const locale of new Set([
+    ...Object.keys(base.aiHandoffMessages),
+    ...Object.keys(draft.aiHandoffMessages),
+  ])) {
+    if (base.aiHandoffMessages[locale] === draft.aiHandoffMessages[locale]) continue;
+    const body = draft.aiHandoffMessages[locale];
+    if (body === undefined) delete messages[locale];
+    else messages[locale] = body;
+  }
+  result.aiHandoffMessages = messages;
   for (const key of ["ai", "translation"] as const) {
     const feature = draft[key];
     if (base[key].enabled !== feature.enabled) result[key] = feature;
