@@ -42,13 +42,14 @@ it("keeps forged results and unsearched documents outside the agent's evidence",
 });
 
 it("does not authorize a citation when its tool output exceeds the input allowance", async () => {
-  const { tools, sources } = createSupportDocumentationTools({
+  const execution = createSupportDocumentationTools({
     documents: [document],
     signal: AbortSignal.timeout(1000),
     maxCharacters: 1,
     validateContext: async () => true,
   });
-  await expect(tools.search("pracownik")).rejects.toThrow("ai-input-too-large");
-  expect(sources.size).toBe(0);
-  expect(await tools.read("employee")).toBeNull();
+  await expect(execution.tools.search("pracownik")).rejects.toThrow("ai-input-too-large");
+  expect(execution.failure).toBe("ai-input-too-large");
+  expect(execution.sources.size).toBe(0);
+  await expect(execution.tools.read("employee")).rejects.toThrow("ai-input-too-large");
 });

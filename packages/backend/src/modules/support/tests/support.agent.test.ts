@@ -14,6 +14,24 @@ it.each([
     question: "Jak dodać pracowników?",
     query: "zaproszenie pracownika",
     title: "Zespół",
+    text: "Dodaj pracownika. ".repeat(200),
+    daily: 5,
+    invalidCitation: false,
+    toolFailure: true,
+  },
+  ...["takeover", "redaction", "withdrawal"].map((invalidate) => ({
+    question: "Jak dodać pracowników?",
+    query: "zaproszenie pracownika",
+    title: "Zespół",
+    text: "Dodaj pracownika.",
+    daily: 5,
+    invalidCitation: false,
+    invalidate,
+  })),
+  {
+    question: "Jak dodać pracowników?",
+    query: "zaproszenie pracownika",
+    title: "Zespół",
     text: "Otwórz Pracownicy i wybierz Dodaj pracownika.",
     daily: 5,
     invalidCitation: false,
@@ -54,7 +72,9 @@ it.each([
     });
     const staff = ctx("staff", "admin");
     const searched: string[] = [];
-    const support = new SupportService(
+    let caseId = "";
+    let additionalRequestAfterInvalidation = false;
+    const support: SupportService = new SupportService(
       { support: new SupportRepository({ orm, schema }) },
       {},
       undefined,
@@ -80,8 +100,32 @@ it.each([
             expect(await documentation.search(question)).toEqual([]);
             await reserveStep();
             const [result] = await documentation.search(scenario.query);
-            const doc = await documentation.read(result.documentId);
-            expect(doc?.text).toBe(scenario.text);
+            const doc = await documentation.read(result.documentId).catch((error) => {
+              if (!scenario.toolFailure) throw error;
+              return null;
+            });
+            if (!scenario.toolFailure) expect(doc?.text).toBe(scenario.text);
+            if (scenario.invalidate === "takeover")
+              (await support.requestHuman({ id: caseId }, ctx("user")))._unsafeUnwrap();
+            if (scenario.invalidate === "redaction") {
+              const view = (await support.getCase({ id: caseId }, ctx("user")))._unsafeUnwrap();
+              (
+                await support.redactMessage(
+                  { id: caseId, messageId: view.messages[0].id, reason: "Private" },
+                  staff
+                )
+              )._unsafeUnwrap();
+            }
+            if (scenario.invalidate === "withdrawal")
+              (await support.withdrawDocumentation({ version: "docs" }, staff))._unsafeUnwrap();
+            if (scenario.invalidate || scenario.toolFailure) {
+              try {
+                await reserveStep();
+                additionalRequestAfterInvalidation = true;
+              } catch {
+                /* Mastra can consume a tool failure and continue. */
+              }
+            }
             return {
               supported: true,
               text: scenario.text,
@@ -143,7 +187,7 @@ it.each([
                 concurrency: 1,
                 attempts: 1,
                 timeoutMs: 5000,
-                maxInputCharacters: 10000,
+                maxInputCharacters: scenario.toolFailure ? 2500 : 10000,
                 maxOutputCharacters: 10000,
               },
             },
@@ -157,9 +201,16 @@ it.each([
           ctx("user")
         )
       )._unsafeUnwrap();
+      caseId = request.id;
       (await support.processWork())._unsafeUnwrap();
       const view = (await support.getCase({ id: request.id }, ctx("user")))._unsafeUnwrap();
-      if (scenario.daily === 1 || scenario.invalidCitation) {
+      if (
+        scenario.daily === 1 ||
+        scenario.invalidCitation ||
+        scenario.invalidate ||
+        scenario.toolFailure
+      ) {
+        expect(additionalRequestAfterInvalidation).toBe(false);
         expect(view.case.handling).toBe("human");
         expect(view.messages).toHaveLength(1);
         (

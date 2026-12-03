@@ -1854,7 +1854,7 @@ export class SupportService extends BasePermissionService<
     .handle(async ({ input, ctx }) => {
       if (ctx.actor.userRole !== "admin")
         return this.error("FORBIDDEN", "Documentation management requires platform administration");
-      const staged = await this.stageManifest(input.manifest);
+      const staged = await this.stageManifest({ manifest: input.manifest, retryIndexing: true });
       if (staged.isErr()) return err(staged.error);
       if (this.dispatchWork)
         void this.dispatchWork().catch(() =>
@@ -1862,7 +1862,13 @@ export class SupportService extends BasePermissionService<
         );
       return this.repository.support.corpusList();
     });
-  private stageManifest(manifest: z.infer<typeof supportManifestSchema>) {
+  private stageManifest({
+    manifest,
+    retryIndexing = false,
+  }: {
+    manifest: z.infer<typeof supportManifestSchema>;
+    retryIndexing?: boolean;
+  }) {
     return this.repository.support.transaction(async (tx) => {
       await this.repository.support.lockRequest("support:documentation", tx);
       const row = await this.repository.support.stageCorpus(manifest, tx);
@@ -1872,6 +1878,7 @@ export class SupportService extends BasePermissionService<
       )
         throw this.error("CONFLICT", "Documentation version already identifies different content")
           .error;
+      if (retryIndexing) await this.repository.support.retryCorpusIndexing(row.id, tx);
       return row;
     });
   }
@@ -1950,7 +1957,7 @@ export class SupportService extends BasePermissionService<
       }
       let failed = !manifest;
       if (manifest) {
-        const staged = await this.stageManifest(manifest);
+        const staged = await this.stageManifest({ manifest });
         failed = staged.isErr();
       }
       if (failed) {
@@ -2260,43 +2267,61 @@ export class SupportService extends BasePermissionService<
       const aborted = new Promise<never>((_, reject) =>
         signal.addEventListener("abort", () => reject(new Error("timeout")), { once: true })
       );
+      const contextValid = async (tx: SupportTransaction): Promise<boolean> => {
+        const current = await this.repository.support.lockCase(work.caseId, tx);
+        const recipient = await this.repository.support.lockUser(work.userId, tx);
+        const active = await this.repository.support.corpusActive(
+          corpus.corpus.id,
+          docs.applicationVersion,
+          tx
+        );
+        const latest = current
+          ? await this.repository.support.latestUserMessage(current.id, tx)
+          : null;
+        const contextMessages = current
+          ? await this.repository.support.messagesByIds(
+              current.id,
+              suppliedSources.map((message) => message.id),
+              tx
+            )
+          : [];
+        const historyCurrent = suppliedSources.every((message) =>
+          contextMessages.some(
+            (latest) =>
+              latest.id === message.id && answerSourceHash(latest) === answerSourceHash(message)
+          )
+        );
+        const live = await this.readSettings(tx);
+        if (live.isErr()) throw live.error;
+        return Boolean(
+          historyCurrent &&
+            live.value.ai.enabled &&
+            current &&
+            current.status === "open" &&
+            current.handling === "ai" &&
+            current.handlingEpoch === work.epoch &&
+            recipient &&
+            !recipient.closedAt &&
+            !recipient.banned &&
+            recipient.lifecycleVersion === work.ownerEpoch &&
+            latest?.id === work.messageId &&
+            hash(latest.body) === work.sourceHash &&
+            this.checkPermission(
+              createServiceActor({ userId: recipient.id, userRole: recipient.role ?? "user" }),
+              "write",
+              current
+            ) &&
+            active &&
+            this.documentationAuthorized(active.manifest)
+        );
+      };
       const documentation = createSupportDocumentationTools({
         documents: corpus.documents,
         search: docs.search,
         signal,
         maxCharacters: budget.maxInputCharacters - inputCharacters,
         validateContext: async () => {
-          const checked = await this.repository.support.transaction(async (tx) => {
-            const current = await this.repository.support.lockCase(work.caseId, tx);
-            const recipient = await this.repository.support.lockUser(work.userId, tx);
-            const active = await this.repository.support.corpusActive(
-              corpus.corpus.id,
-              docs.applicationVersion,
-              tx
-            );
-            const latest = current
-              ? await this.repository.support.latestUserMessage(current.id, tx)
-              : null;
-            return Boolean(
-              current &&
-                current.status === "open" &&
-                current.handling === "ai" &&
-                current.handlingEpoch === work.epoch &&
-                recipient &&
-                !recipient.closedAt &&
-                !recipient.banned &&
-                recipient.lifecycleVersion === work.ownerEpoch &&
-                latest?.id === work.messageId &&
-                hash(latest.body) === work.sourceHash &&
-                this.checkPermission(
-                  createServiceActor({ userId: recipient.id, userRole: recipient.role ?? "user" }),
-                  "write",
-                  current
-                ) &&
-                active &&
-                this.documentationAuthorized(active.manifest)
-            );
-          });
+          const checked = await this.repository.support.transaction(contextValid);
           if (checked.isErr()) throw checked.error;
           return checked.value;
         },
@@ -2309,8 +2334,13 @@ export class SupportService extends BasePermissionService<
           signal,
           reserveStep: async () => {
             signal.throwIfAborted();
+            if (documentation.failure) {
+              terminalFailure = documentation.failure;
+              throw new SupportExecutionLimitError(terminalFailure);
+            }
             const reserved = await this.repository.support.transaction(async (tx) => {
               await this.repository.support.lockRequest("support:ai-budget", tx);
+              if (!(await contextValid(tx))) return "stale";
               const live = await this.readSettings(tx);
               if (live.isErr()) throw live.error;
               const limits = live.value.ai.budget;
@@ -2329,7 +2359,7 @@ export class SupportService extends BasePermissionService<
                 counts.monthly >= limits.monthlyCalls ||
                 counts.daily >= limits.dailyUserCalls
               )
-                return false;
+                return "limit";
               await this.repository.support.reserveUsage(
                 {
                   workId: work.id,
@@ -2340,10 +2370,11 @@ export class SupportService extends BasePermissionService<
                 },
                 tx
               );
-              return true;
+              return "reserved";
             });
             if (reserved.isErr()) throw reserved.error;
-            if (!reserved.value) {
+            if (reserved.value === "stale") throw new Error("Support answer context changed");
+            if (reserved.value === "limit") {
               terminalFailure = "usage-limit";
               throw new SupportExecutionLimitError("usage-limit");
             }
@@ -2351,6 +2382,10 @@ export class SupportService extends BasePermissionService<
         }),
         aborted,
       ]);
+      if (documentation.failure) {
+        terminalFailure = documentation.failure;
+        throw new SupportExecutionLimitError(terminalFailure);
+      }
       for (const [url, document] of documentation.sources) usedSources.set(url, document);
       const parsed = z
         .object({

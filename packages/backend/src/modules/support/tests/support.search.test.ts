@@ -59,6 +59,28 @@ it("finds the employee guide for Polish paraphrases and reuses indexed content",
       signal,
     });
     expect(filtered.map((result) => result.documentId)).toEqual(["support"]);
+    // Interrupt after a persisted batch, then resume only the missing section.
+    const text = "Guide section ".repeat(3800);
+    const large = {
+      ...documents[0],
+      text,
+      sha256: createHash("sha256").update(text).digest("hex"),
+    };
+    let batches = 0;
+    const resumedEmbed = jest.fn(async ({ texts }: { texts: readonly string[] }) => {
+      if (++batches === 2) throw new Error("Synthetic second-batch interruption");
+      return texts.map(() => [1, 0, 0]);
+    });
+    const resumable = new PgSupportDocumentationSearch({
+      vectors,
+      embed: resumedEmbed,
+      embeddingModel: "resumable",
+      indexName: "mastra_support_docs",
+      maxNewChunks: 40,
+    });
+    await expect(resumable.index({ documents: [large], signal })).rejects.toThrow("second-batch");
+    await resumable.index({ documents: [large], signal });
+    expect(resumedEmbed.mock.calls.map(([input]) => input.texts.length)).toEqual([32, 2, 2]);
   } finally {
     await vectors.disconnect();
     await pool.query(`DROP SCHEMA IF EXISTS "${namespace}" CASCADE`);

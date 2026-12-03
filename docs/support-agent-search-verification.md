@@ -17,7 +17,9 @@ paid model calls; no hosted database, storage or PostHog queries were needed.
 - Backend and web-ui `check-types` passed after building framework declarations.
 - `pnpm --filter @starter-app/docs build`: English and en-GB guides built.
 - `pnpm --filter m5kdev-docs build`: framework module documentation built.
-- Focused Support suites passed all 63 tests after the final retrieval changes.
+- After the review fixes, all 16 focused Support suites passed (68 tests),
+  backend and web-ui `check-types` passed, the backend artifact rebuilt and both
+  documentation builds passed again.
 - `node scripts/verify-support-agent.mjs` exercises the **built** Support provider
   through the installed Mastra Agent and OpenRouter SDK. It verifies native
   search/read calls, a final cited reply, three synthetic provider requests and
@@ -55,3 +57,22 @@ application controls; they are not provider-enforced billing caps. This task's
 hosted usage was zero, so it did not consume provider allowance or require a
 remaining-quota measurement. Package installation and GitHub PR operations are
 outside those application-service allowances.
+
+## Implementation review
+
+Standards review: no findings against the repository's documented conventions.
+Spec review: three P2 findings, addressed with regression tests:
+
+1. Explicit admin restaging now resumes failed semantic indexing; background
+   sweeps leave it stopped, withdrawn releases remain withdrawn, and real
+   pgvector coverage checks that only an interrupted batch is embedded again.
+2. Tool input-allowance failure is retained independently of thrown exceptions.
+   It blocks later step reservations and publication even if the agent consumes
+   the error as a tool result.
+3. Additional model steps recheck the Case handling epoch, current User lifecycle
+   and grants, approved corpus, enabled setting, latest question and public
+   history hashes before reserving another call. Takeover, redaction and
+   withdrawal tests verify that no additional request is admitted.
+
+Each regression was observed failing before the corresponding correction.
+The rebuilt provider-loop check also passed after those corrections.

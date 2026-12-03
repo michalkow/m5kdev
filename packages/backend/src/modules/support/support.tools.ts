@@ -17,24 +17,35 @@ export function createSupportDocumentationTools(input: {
   signal: AbortSignal;
   maxCharacters: number;
   validateContext(): Promise<boolean>;
-}): { tools: SupportDocumentationTools; sources: Map<string, SupportDocumentationSource> } {
+}): {
+  tools: SupportDocumentationTools;
+  sources: Map<string, SupportDocumentationSource>;
+  readonly failure: "ai-input-too-large" | null;
+} {
   const sources = new Map<string, SupportDocumentationSource>();
   const found = new Set<string>();
   let searches = 0;
   let reads = 0;
   let characters = 0;
+  let failure: "ai-input-too-large" | null = null;
   async function check(): Promise<void> {
     input.signal.throwIfAborted();
+    if (failure) throw new SupportExecutionLimitError(failure);
     if (!(await input.validateContext())) throw new Error("Support documentation context changed");
   }
   function record<T>(value: T): T {
     characters += JSON.stringify(value).length;
-    if (characters > input.maxCharacters)
-      throw new SupportExecutionLimitError("ai-input-too-large");
+    if (characters > input.maxCharacters) {
+      failure = "ai-input-too-large";
+      throw new SupportExecutionLimitError(failure);
+    }
     return value;
   }
   return {
     sources,
+    get failure() {
+      return failure;
+    },
     tools: {
       async search(query) {
         await check();

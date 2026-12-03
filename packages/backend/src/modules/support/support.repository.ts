@@ -838,6 +838,18 @@ export class SupportRepository extends BaseRepository<Orm, Schema, Record<string
         .returning()
     )[0];
   }
+  async retryCorpusIndexing(id: string, tx: SupportTransaction): Promise<void> {
+    await tx
+      .update(supportCorpora)
+      .set({ state: "pending", error: null })
+      .where(
+        and(
+          eq(supportCorpora.id, id),
+          eq(supportCorpora.state, "failed"),
+          eq(supportCorpora.error, "semantic-index-unavailable")
+        )
+      );
+  }
   activeCorpora(applicationVersion: string) {
     return this.throwableQuery(() =>
       this.orm
