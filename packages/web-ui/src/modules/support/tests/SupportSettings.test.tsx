@@ -64,6 +64,7 @@ async function mount(
     csatEnabled: false,
     calendar,
     replyExpectation: "A newer saved promise",
+    aiHandoffMessages: {},
   }));
   const SettingsView = standalone ? SupportCalendarSettings : SupportSettings;
   const render = async (version: number, currentWorkingLocale = workingLocale) =>
@@ -83,6 +84,7 @@ async function mount(
               csatEnabled: false,
               calendar,
               replyExpectation: "We reply within one working day.",
+              aiHandoffMessages: {},
             },
             saveSettings,
             refreshSettings,
@@ -143,6 +145,83 @@ it("submits configured limits accepted by the server schema", async () => {
       ai: { enabled: true, budget },
       inactivityDays: 12,
       replyExpectation: "We reply within one working day.",
+    });
+  } finally {
+    await view.dispose();
+  }
+});
+
+it("saves a separate AI handoff message for every app locale, including regional locales", async () => {
+  const view = await mount(false, undefined, "en-GB");
+  try {
+    const message = (locale: string) => {
+      const field = view.host.querySelector<HTMLTextAreaElement>(
+        `textarea[name="aiHandoffMessages.${locale}"]`
+      );
+      if (!field) throw new Error(`Missing handoff message for ${locale}`);
+      return field;
+    };
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set;
+      setter?.call(message("en"), "I cannot help. A person will contact you.");
+      setter?.call(
+        message("en-GB"),
+        "I cannot answer. Our team will be in touch.\nPlease wait here."
+      );
+      message("en-GB").dispatchEvent(new Event("input", { bubbles: true }));
+      view.form.requestSubmit();
+    });
+    expect(view.saveSettings.mock.calls[0][0]).toMatchObject({
+      aiHandoffMessages: {
+        en: "I cannot help. A person will contact you.",
+        "en-GB": "I cannot answer. Our team will be in touch.\nPlease wait here.",
+      },
+    });
+    await act(async () => view.host.querySelectorAll("form")[2].requestSubmit());
+    expect(view.saveSettings.mock.calls[1][0]).toMatchObject({
+      aiHandoffMessages: {
+        "en-GB": "I cannot answer. Our team will be in touch.\nPlease wait here.",
+      },
+    });
+  } finally {
+    await view.dispose();
+  }
+});
+
+it("keeps edited handoff locales while loading another admin's untouched locales after conflict", async () => {
+  const view = await mount(false, undefined, "en-GB");
+  try {
+    view.saveSettings.mockRejectedValueOnce(
+      Object.assign(new Error("Stale"), { data: { code: "CONFLICT" } })
+    );
+    const refreshed = await view.refreshSettings();
+    view.refreshSettings.mockResolvedValue({
+      ...refreshed,
+      locales: ["en", "en-GB"],
+      aiHandoffMessages: {
+        en: "Another admin's English message",
+        "en-GB": "Another British message",
+      },
+    });
+    const field = view.host.querySelector<HTMLTextAreaElement>(
+      'textarea[name="aiHandoffMessages.en-GB"]'
+    );
+    if (!field) throw new Error("Missing regional message");
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(
+        field,
+        "My British message"
+      );
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+      view.form.requestSubmit();
+    });
+    await act(async () => press(view.host, "support.settings.loadCurrent"));
+    expect(view.host.textContent).toContain("Another admin's English message");
+    await act(async () => press(view.host, "support.settings.keepEdits"));
+    await act(async () => view.form.requestSubmit());
+    expect(view.saveSettings.mock.calls[1][0]).toMatchObject({
+      expectedVersion: 5,
+      aiHandoffMessages: { en: "Another admin's English message", "en-GB": "My British message" },
     });
   } finally {
     await view.dispose();

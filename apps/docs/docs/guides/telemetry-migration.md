@@ -43,6 +43,15 @@ initTelemetry({
 });
 ```
 
+For a trace-only OTLP destination (such as PostHog), set
+`OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` to the complete trace URL,
+`OTEL_EXPORTER_OTLP_TRACES_HEADERS` to its authentication header, and
+`OTEL_EXPORTER_OTLP_TRACES_PROTOCOL=http/protobuf`. Leave the shared
+`OTEL_EXPORTER_OTLP_ENDPOINT` unset to avoid enabling log and metric export.
+The trace-specific configuration takes precedence and uses NodeSDK's exporter
+selection, including its protocol setting. Local console fallback still applies
+when neither trace endpoint is configured.
+
 `initTelemetry` is a no-op when `OTEL_SDK_DISABLED=true`.
 
 ### 2. Import instrumentation first in `index.ts`

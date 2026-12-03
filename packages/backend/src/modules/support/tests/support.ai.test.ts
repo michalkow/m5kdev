@@ -35,7 +35,13 @@ it("answers from applicable released docs and suppresses an answer after a human
       documentation: { applicationVersion: "local-v1", allowedOrigins: ["https://help.local"] },
       assistant: {
         id: "local-grounded",
-        answer: async ({ sources, history }) => {
+        answer: async ({ documentation, history }) => {
+          const matches = await documentation.search("Reset password");
+          const sources = await Promise.all(
+            matches.map((match) => documentation.read(match.documentId))
+          );
+          const source = sources[0];
+          if (!source) return { supported: false, text: "", citations: [] };
           suppliedHistory = history.map((message) => message.content);
           if (gate) {
             entered();
@@ -46,7 +52,7 @@ it("answers from applicable released docs and suppresses an answer after a human
           return {
             supported: true,
             text: "Open Settings and choose Reset password.",
-            citations: [sources[0].url],
+            citations: [source.url],
           };
         },
       },
@@ -245,7 +251,11 @@ it("answers from applicable released docs and suppresses an answer after a human
     const handedOff = await support.getCase({ id: unsupported.value.id }, ctx("user"));
     if (handedOff.isErr()) throw handedOff.error;
     expect(handedOff.value.case.handling).toBe("human");
-    expect(handedOff.value.messages).toHaveLength(1);
+    expect(handedOff.value.messages).toHaveLength(2);
+    expect(handedOff.value.messages[1]).toMatchObject({
+      authorKind: "system",
+      body: "I’m unable to help with this question. A member of our support team will contact you here.",
+    });
   } finally {
     await pool.end();
   }

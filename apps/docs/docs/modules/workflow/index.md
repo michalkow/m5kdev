@@ -35,6 +35,16 @@ createBackendApp(config, [
 The Redis connection comes from the kernel (`createBackendApp({ redis })`);
 the module depends on `auth`.
 
+## Failure reporting
+
+With PostHog initialized, a job or cron that exhausts its retries reports an
+exception, including when its handler returns or throws a 4xx `ServerError`.
+Jobs that BullMQ finishes early (unrecoverable errors, discarded jobs, or a
+backoff strategy returning `-1`) also report without waiting for unused retries.
+Those errors are wrapped as internal workflow failures with their original cause
+and context, plus the queue, job name, job ID and attempt count. Intermediate
+retry attempts only log warnings. Interactive request error handling is unchanged.
+
 ## Bull Board
 
 When auth is available, `WorkflowModule` mounts [Bull Board](https://github.com/felixmosh/bull-board)
