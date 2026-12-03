@@ -103,7 +103,15 @@ Automation defaults off. Configure either typed `translation`/`assistant` provid
 ```ts
 new SupportModule({
   models: {
-    assistant: { model: "your-configured-model" },
+    assistant: {
+      model: "your-configured-model",
+      maxSteps: 6,
+      search: {
+        embeddingModel: "your-multilingual-embedding-model",
+        indexName: "mastra_support_docs",
+        maxNewChunks: 256,
+      },
+    },
     translation: { model: "your-configured-model", languages: ["en", "en-GB", "pl"] },
   },
   documentation: {
@@ -114,7 +122,57 @@ new SupportModule({
 });
 ```
 
-Model names are app-owned; this example chooses no provider or allowance. Before enabling a feature in Support settings, configure explicit monthly calls, daily calls per User, input/output character limits, concurrency, attempts (1–3) and timeout. Reservations persist before each provider attempt, including failures and abandoned worker leases. The built-in AI adapters disable hidden SDK/service retries and honour abort signals. Custom providers must perform one attempt and honour the supplied signal. Human messaging remains available after exhaustion. Counts/characters are operating caps, not a promised currency ceiling; set provider-side billing controls separately where needed.
+The model-backed assistant runs a Mastra Agent with two native tools,
+`searchDocumentation` and `readDocumentation`. It can reformulate a question
+before answering. No MCP server or second documentation site is required.
+Register `AIModule` with `vectorStore: {}` (or an explicitly owned `PgVector`),
+using a runtime PostgreSQL connection. Provision the index **once through the
+administrative direct connection**, before starting workers:
+
+```ts
+import { PgVector } from "@mastra/pg";
+
+const vectors = new PgVector({
+  id: "support-provisioner",
+  connectionString: process.env.DATABASE_DIRECT_URL!,
+  schemaName: "vectors",
+});
+try {
+  await vectors.createIndex({
+    indexName: "mastra_support_docs",
+    dimension: 1536, // Must match the selected embedding model.
+    metric: "cosine",
+    metadataIndexes: ["embeddingModel", "sourceKey"],
+  });
+} finally {
+  await vectors.disconnect();
+}
+```
+
+This is Mastra-owned vector storage, separate from app Drizzle tables. Runtime
+never creates an index. Match `schemaName` to `AIModule.vectorStore`; use a new
+index when changing embedding dimensions. Missing storage fails configuration
+or indexing visibly. Public documentation is divided into overlapping sections;
+unchanged content reuses persisted embeddings across releases and restarts.
+`maxNewChunks` is the explicit indexing allowance per refresh; an over-budget
+refresh makes no embedding requests. Batches contain at most 32 new sections,
+with no SDK retries. A corpus has at most 4096 sections. Each answer permits at
+most three search embeddings, six reads and `maxSteps` model requests. Embedding
+requests are separate from the generation-call allowances below. The embedding
+model must support the app's languages; verify retrieval with representative
+questions before enabling hosted use.
+
+When upgrading an existing model-backed assistant, add `assistant.search` and
+configure/provision the vector store before deploying. Custom assistant providers
+receive `documentation.search(query)` and `documentation.read(documentId, offset)`
+instead of a preselected `sources` array. Use `reserveStep()` **before** every
+additional model request; the first request is already reserved. Custom providers
+may supply `documentation.search` in `SupportConfig`; without it, their tool
+catalogue lists the bounded approved document set. Model-backed assistants always
+use semantic search. Existing human support and translation configuration is
+unchanged. No app-table migration or new dependency is required.
+
+Model names are app-owned; this example chooses no provider or allowance. Before enabling a feature in Support settings, configure explicit monthly calls, daily calls per User, input/output character limits, concurrency, attempts (1–3) and timeout. Reservations persist before each model step, including failures and abandoned worker leases; one answer can consume several calls. The built-in AI adapters disable hidden SDK/service retries and honour abort signals. Custom providers must honour the supplied signal and reserve additional steps. Human messaging remains available after exhaustion. Counts/characters are operating caps, not a promised currency ceiling; set provider-side billing controls separately where needed.
 
 Workflow processes persisted work intents and recovers them periodically. Publication rechecks source hash, handling epoch, User lifecycle generation, current staff authorization and active corpus. Human requests and public staff replies take over immediately. Reopening preserves human control. Admins resolve Cases in the Support desk. Support appends an invitation to each published AI answer asking the requester to reply OK to close the Case. Applications can translate the invitation with the backend i18n key `support.resolutionInvitation`, keeping the literal OK. A text-only OK or Okay confirms that offer while it remains the latest public message in the same handling epoch. The maintenance job also resolves open, unsnoozed Cases after the configured `inactivityDays` (1–365, default 7). Replies reopen resolved Cases.
 
@@ -126,7 +184,7 @@ Incoming originals publish immediately. Translation preserves authored originals
 
 Configure a local release manifest path, or stage the exported manifest through the admin API after deploying documentation. Server-hosted Starter help is copied beside the backend. Landing/standalone help does not imply that the backend has that file: supply `SUPPORT_DOCUMENTATION_MANIFEST` via the app's deployment artifact, or upload the complete manifest through Support. Keep application compatibility and canonical origins aligned with the release.
 
-Workflow validates and indexes a complete release before activation. A bad refresh exposes a failed status and preserves the previous still-authorized compatible corpus. Withdrawal removes retrieval eligibility. Retrieval selects Experience and locale/fallback, then supplies only authorized public sources and public history. Complete AI replies must cite supplied canonical URLs; absent evidence hands off. Provider judgments are not a proof of factual correctness, so retain synthetic groundedness/isolation evaluations when changing prompts/models.
+Workflow validates and indexes a complete release before activation. A bad refresh exposes a failed status and preserves the previous still-authorized compatible corpus. Withdrawal removes retrieval eligibility. Support fixes the active application release, Experience and locale/fallback on the server. Tools cannot override that scope or fetch arbitrary URLs. Only sources actually returned by successful tools authorize citations. Keyword matches supplement semantic ranking; an empty first search never prevents the agent from searching again. Complete replies cite those canonical URLs; unsupported answers hand off with an explicit human-handling notice in the widget. Provider judgments are not a proof of factual correctness, so retain synthetic groundedness/isolation evaluations when changing prompts/models.
 
 ## Files and privacy
 

@@ -65,5 +65,6 @@ jobs:
           EOF
           pgbouncer -d /tmp/m5kdev-pgbouncer.ini
       - run: pnpm --filter @m5kdev/backend... build
+      - run: node scripts/verify-support-agent.mjs
       - run: pnpm --filter @m5kdev/backend check-types
       - run: pnpm --filter @m5kdev/backend exec jest --runInBand

@@ -82,11 +82,14 @@ async function main() {
         documentation: { applicationVersion: "fixture-v1", allowedOrigins: [base] },
         assistant: {
           id: "synthetic",
-          answer: async ({ sources }) => ({
-            supported: true,
-            text: "Open Settings to reset your password.",
-            citations: [sources[0].url],
-          }),
+          answer: async ({ documentation }) => {
+            const [source] = await documentation.search("reset password");
+            return {
+              supported: true,
+              text: "Open Settings to reset your password.",
+              citations: [source.url],
+            };
+          },
         },
         translation: {
           id: "synthetic",

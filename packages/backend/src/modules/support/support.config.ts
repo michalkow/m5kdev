@@ -35,11 +35,27 @@ export const supportConfigSchema = z.object({
         )
         .min(1),
       manifestPath: z.string().min(1).optional(),
+      search: z
+        .object({
+          index: z.custom((value) => typeof value === "function"),
+          search: z.custom((value) => typeof value === "function"),
+        })
+        .optional(),
     })
     .optional(),
   models: z
     .object({
-      assistant: z.object({ model: z.string().trim().min(1) }).optional(),
+      assistant: z
+        .object({
+          model: z.string().trim().min(1),
+          maxSteps: z.number().int().min(2).max(10).optional(),
+          search: z.object({
+            embeddingModel: z.string().trim().min(1),
+            indexName: z.string().regex(/^mastra_[a-z0-9_]+$/),
+            maxNewChunks: z.number().int().min(1).max(4096),
+          }),
+        })
+        .optional(),
       translation: z
         .object({ model: z.string().trim().min(1), languages: z.array(z.string().min(2)).min(1) })
         .optional(),

@@ -35,7 +35,13 @@ it("answers from applicable released docs and suppresses an answer after a human
       documentation: { applicationVersion: "local-v1", allowedOrigins: ["https://help.local"] },
       assistant: {
         id: "local-grounded",
-        answer: async ({ sources, history }) => {
+        answer: async ({ documentation, history }) => {
+          const matches = await documentation.search("Reset password");
+          const sources = await Promise.all(
+            matches.map((match) => documentation.read(match.documentId))
+          );
+          const source = sources[0];
+          if (!source) return { supported: false, text: "", citations: [] };
           suppliedHistory = history.map((message) => message.content);
           if (gate) {
             entered();
@@ -46,7 +52,7 @@ it("answers from applicable released docs and suppresses an answer after a human
           return {
             supported: true,
             text: "Open Settings and choose Reset password.",
-            citations: [sources[0].url],
+            citations: [source.url],
           };
         },
       },
