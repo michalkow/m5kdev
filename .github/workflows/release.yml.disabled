@@ -1,3 +1,5 @@
+# Disabled: Actions jobs run only after a PR merges into main.
+# This workflow requires a production promotion or a published release tag.
 name: Release
 
 # Changesets tag every publishable package at the same Semver (ADR-0018).
