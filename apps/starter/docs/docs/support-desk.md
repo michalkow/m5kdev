@@ -40,7 +40,7 @@ Successful outbound translation publishes automatically. **Preview translation**
 
 **Talk to a person**, **Take Case**, or a public staff reply stops unfinished AI answers. Human control persists across reopening. **Re-enable AI for this Case** is an explicit admin action. AI uses approved public documentation, provides source links, and hands off when evidence or automation is unavailable.
 
-The documentation section shows release status. Upload the release manifest supplied by the app operator to refresh help content, or **Withdraw** a release to stop using it. A failed refresh keeps the previous authorised compatible release. Human support continues without a valid AI corpus.
+The documentation section shows release status. Upload the release manifest supplied by the app operator to refresh help content, or **Withdraw** a release to stop using it. A failed refresh keeps the previous authorised compatible release. If processing failed, ask the app operator to correct the cause, then upload the same manifest again to retry. Previously processed content is reused. Background refresh does not keep retrying failed processing. Human support continues without a valid AI corpus.
 
 Configure human hours with a time zone, weekday windows and holiday dates. Hours communicate availability; they do not enforce a response-time promise or pause the calendar-time metrics. Enabled AI may answer outside those hours.
 

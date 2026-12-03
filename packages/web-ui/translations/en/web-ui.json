@@ -570,6 +570,7 @@
       "enabled": "Enabled",
       "disabled": "Disabled"
     },
+    "humanHandoff": "Your request is with a support team member. Further messages go to them; the AI assistant will not reply.",
     "talkToPerson": "Talk to a person",
     "enableAI": "Re-enable AI for this Case",
     "documentation": {

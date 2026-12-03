@@ -838,6 +838,18 @@ export class SupportRepository extends BaseRepository<Orm, Schema, Record<string
         .returning()
     )[0];
   }
+  async retryCorpusIndexing(id: string, tx: SupportTransaction): Promise<void> {
+    await tx
+      .update(supportCorpora)
+      .set({ state: "pending", error: null })
+      .where(
+        and(
+          eq(supportCorpora.id, id),
+          eq(supportCorpora.state, "failed"),
+          eq(supportCorpora.error, "semantic-index-unavailable")
+        )
+      );
+  }
   activeCorpora(applicationVersion: string) {
     return this.throwableQuery(() =>
       this.orm
@@ -910,13 +922,15 @@ export class SupportRepository extends BaseRepository<Orm, Schema, Record<string
     for (const row of rows)
       await tx.delete(supportDocuments).where(eq(supportDocuments.corpusId, row.id));
   }
-  retrieveDocumentation(
-    applicationVersion: string,
-    experience: string,
-    locale: string,
-    query: string,
-    fallback: string
-  ) {
+  documentationForContext({
+    applicationVersion,
+    experience,
+    locales,
+  }: {
+    applicationVersion: string;
+    experience: string;
+    locales: readonly string[];
+  }) {
     return this.throwableQuery(async () => {
       const [corpus] = await this.orm
         .select()
@@ -929,26 +943,17 @@ export class SupportRepository extends BaseRepository<Orm, Schema, Record<string
         )
         .limit(1);
       if (!corpus) return null;
-      for (const language of [...new Set([locale, locale.split("-")[0], fallback])]) {
-        const dictionary = language.startsWith("en") ? "english" : "simple";
-        const vector = sql`to_tsvector(${dictionary}::regconfig, ${supportDocuments.title} || ' ' || ${supportDocuments.text})`;
-        const terms = sql`websearch_to_tsquery(${dictionary}::regconfig, ${query})`;
-        const documents = await this.orm
-          .select()
-          .from(supportDocuments)
-          .where(
-            and(
-              eq(supportDocuments.corpusId, corpus.id),
-              eq(supportDocuments.experience, experience),
-              eq(supportDocuments.locale, language),
-              sql`${vector} @@ ${terms}`
-            )
+      const documents = await this.orm
+        .select()
+        .from(supportDocuments)
+        .where(
+          and(
+            eq(supportDocuments.corpusId, corpus.id),
+            eq(supportDocuments.experience, experience),
+            inArray(supportDocuments.locale, [...locales])
           )
-          .orderBy(sql`ts_rank(${vector},${terms}) desc`)
-          .limit(5);
-        if (documents.length) return { corpus, documents };
-      }
-      return { corpus, documents: [] };
+        );
+      return { corpus, documents };
     });
   }
   async corpusActive(id: string, applicationVersion: string, tx: SupportTransaction) {

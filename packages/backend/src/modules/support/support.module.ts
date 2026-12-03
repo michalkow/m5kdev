@@ -59,7 +59,11 @@ export class SupportModule extends BaseModule<
       throw new Error("Support model configuration requires the AI module");
     const providers =
       this.config.models && deps.ai
-        ? createSupportProviders(deps.ai.services.ai, this.config.models)
+        ? createSupportProviders({
+            ai: deps.ai.services.ai,
+            models: this.config.models,
+            vectors: deps.ai.repositories.aiVector?.vectorStore,
+          })
         : {};
     const locales = appConfig.locales?.locales.map((locale) =>
       locale.code.replaceAll("_", "-")
@@ -68,7 +72,17 @@ export class SupportModule extends BaseModule<
       repositories,
       { auth: deps.auth.services.auth as AuthService, file: deps.file.services.file },
       this.config.grants,
-      { ...this.config, ...providers, locales },
+      {
+        ...this.config,
+        ...providers,
+        documentation: this.config.documentation
+          ? {
+              ...this.config.documentation,
+              search: providers.search ?? this.config.documentation.search,
+            }
+          : undefined,
+        locales,
+      },
       i18n
     );
     deps.auth.services.auth.registerUserLifecycleParticipant("support", {
