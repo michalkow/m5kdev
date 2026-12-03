@@ -2048,11 +2048,10 @@ export class SupportService extends BasePermissionService<
     const selected = [locale, normalize(locale).split("-")[0], settings.value.fallbackLocale]
       .map((key) => messages.get(normalize(key)))
       .find((message) => message !== undefined);
+    const language = normalize(locale).split("-")[0];
     const authoredLocale =
       selected?.locale ??
-      (DEFAULT_SUPPORT_AI_HANDOFF_MESSAGES[normalize(locale).split("-")[0]]
-        ? normalize(locale).split("-")[0]
-        : "en");
+      (Object.hasOwn(DEFAULT_SUPPORT_AI_HANDOFF_MESSAGES, language) ? language : "en");
     const body = selected?.body ?? DEFAULT_SUPPORT_AI_HANDOFF_MESSAGES[authoredLocale];
     const now = new Date();
     await this.repository.support.append(

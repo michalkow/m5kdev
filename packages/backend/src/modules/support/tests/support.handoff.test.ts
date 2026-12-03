@@ -46,6 +46,14 @@ it.each([
     authoredLocale: "en",
   },
   {
+    name: "unknown locale matching an inherited property",
+    locale: "constructor",
+    messages: {},
+    expected:
+      "I’m unable to help with this question. A member of our support team will contact you here.",
+    authoredLocale: "en",
+  },
+  {
     name: "built-in Polish",
     locale: "pl",
     messages: {},
@@ -74,6 +82,7 @@ it.each([
   const schema = { users, tags, taggings, ...tables };
   await prepareExperienceTables(pool, schema);
   const orm = drizzle(pool, { schema });
+  let providerCalls = 0;
   const support = new SupportService(
     { support: new SupportRepository({ orm, schema }) },
     {},
@@ -83,8 +92,8 @@ it.each([
       assistant: {
         id: "synthetic",
         answer: async () => {
+          providerCalls++;
           if (scenario.failure === "provider-error") throw new Error("Synthetic provider failure");
-          expect(scenario.failure).toBe("unsupported");
           return { supported: false, text: "Untrusted generated fallback", citations: [] };
         },
       },
@@ -189,6 +198,7 @@ it.each([
     (await support.processWork())._unsafeUnwrap();
     (await support.processWork())._unsafeUnwrap();
     const view = (await support.getCase({ id: request.id }, customer))._unsafeUnwrap();
+    expect(providerCalls).toBe(scenario.failure ? 1 : 0);
     expect(view.case).toMatchObject({ handling: "human", status: "open", waitingOn: "support" });
     expect(view.messages).toHaveLength(2);
     expect(view.messages[1]).toMatchObject({

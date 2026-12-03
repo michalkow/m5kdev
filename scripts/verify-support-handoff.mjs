@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { drizzle } from "drizzle-orm/node-postgres";
-import { Pool } from "pg";
-import { prepareExperienceTables } from "./experience.fixtures";
+import { createRequire } from "node:module";
+
+const require = createRequire(new URL("../packages/backend/package.json", import.meta.url));
+const { drizzle } = require("drizzle-orm/node-postgres");
+const { Pool } = require("pg");
+const { prepareExperienceTables } = require("./src/test/experience.fixtures.ts");
 
 /** Verify the distributable Support services against disposable local storage. */
 async function main() {
@@ -29,12 +32,12 @@ async function main() {
     { SupportRepository },
     { SupportService },
   ] = await Promise.all([
-    import("../../dist/src/base/base.actor.mjs"),
-    import("../../dist/src/modules/auth/auth.db.mjs"),
-    import("../../dist/src/modules/tag/tag.db.mjs"),
-    import("../../dist/src/modules/support/support.db.mjs"),
-    import("../../dist/src/modules/support/support.repository.mjs"),
-    import("../../dist/src/modules/support/support.service.mjs"),
+    import("../packages/backend/dist/src/base/base.actor.mjs"),
+    import("../packages/backend/dist/src/modules/auth/auth.db.mjs"),
+    import("../packages/backend/dist/src/modules/tag/tag.db.mjs"),
+    import("../packages/backend/dist/src/modules/support/support.db.mjs"),
+    import("../packages/backend/dist/src/modules/support/support.repository.mjs"),
+    import("../packages/backend/dist/src/modules/support/support.service.mjs"),
   ]);
   const pool = new Pool({ connectionString, max: 2, statement_timeout: 5000 });
   const timeout = setTimeout(() => {
@@ -54,6 +57,7 @@ async function main() {
         emailVerified: true,
       },
     ]);
+    let providerCalls = 0;
     const support = new SupportService(
       { support: new SupportRepository({ orm, schema }) },
       {},
@@ -64,7 +68,8 @@ async function main() {
         assistant: {
           id: "synthetic",
           answer: async () => {
-            throw new Error("No corpus must skip the model");
+            providerCalls++;
+            return { supported: false, text: "", citations: [] };
           },
         },
       }
@@ -106,6 +111,7 @@ async function main() {
     (await support.processWork())._unsafeUnwrap();
     (await support.processWork())._unsafeUnwrap();
     const view = (await support.getCase({ id: request.id }, customer))._unsafeUnwrap();
+    assert.equal(providerCalls, 0);
     assert.equal(view.case.handling, "human");
     assert.equal(view.case.waitingOn, "support");
     assert.equal(view.case.status, "open");
@@ -130,6 +136,7 @@ async function main() {
           changedMessages: changes.messages.length,
           firstResponseMs: metrics.firstResponseMs,
           unanswered: Boolean(metrics.outstandingSince),
+          providerCalls,
           hostedCalls: 0,
         },
         null,
