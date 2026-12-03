@@ -251,7 +251,11 @@ it("answers from applicable released docs and suppresses an answer after a human
     const handedOff = await support.getCase({ id: unsupported.value.id }, ctx("user"));
     if (handedOff.isErr()) throw handedOff.error;
     expect(handedOff.value.case.handling).toBe("human");
-    expect(handedOff.value.messages).toHaveLength(1);
+    expect(handedOff.value.messages).toHaveLength(2);
+    expect(handedOff.value.messages[1]).toMatchObject({
+      authorKind: "system",
+      body: "I’m unable to help with this question. A member of our support team will contact you here.",
+    });
   } finally {
     await pool.end();
   }

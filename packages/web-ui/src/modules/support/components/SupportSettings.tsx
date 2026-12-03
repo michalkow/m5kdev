@@ -1,4 +1,4 @@
-import { Button, Checkbox, Form, Input, Label, Skeleton, TextField } from "@heroui/react";
+import { Button, Checkbox, Form, Input, Label, Skeleton, TextArea, TextField } from "@heroui/react";
 import {
   supportBudgetSchema,
   supportInactivityDaysSchema,
@@ -87,6 +87,11 @@ function SupportSettingsForm({
       inactivityDays: Number(data.get("inactivityDays")),
       csatEnabled: data.get("csatEnabled") === "true",
       replyExpectation: String(data.get("replyExpectation") ?? ""),
+      aiHandoffMessages: Object.fromEntries(
+        settings.locales
+          .map((locale) => [locale, String(data.get(`aiHandoffMessages.${locale}`) ?? "").trim()])
+          .filter(([, body]) => body)
+      ),
     };
   };
   const submit = async (event: React.FormEvent<HTMLFormElement>) => {
@@ -169,6 +174,23 @@ function SupportSettingsForm({
               <Label>{t("support.settings.expectation")}</Label>
               <Input />
             </TextField>
+            <fieldset className="grid gap-3">
+              <legend className="text-sm font-medium">
+                {t("support.settings.aiHandoffMessages")}
+              </legend>
+              <p className="text-xs text-muted">{t("support.settings.aiHandoffHelp")}</p>
+              {settings.locales.map((locale) => (
+                <TextField
+                  key={locale}
+                  name={`aiHandoffMessages.${locale}`}
+                  defaultValue={settings.aiHandoffMessages[locale] ?? ""}
+                  maxLength={2000}
+                >
+                  <Label>{t("support.settings.aiHandoffLocale", { locale })}</Label>
+                  <TextArea rows={3} />
+                </TextField>
+              ))}
+            </fieldset>
             <Checkbox name="csatEnabled" value="true" defaultSelected={settings.csatEnabled}>
               <Checkbox.Content>
                 <Checkbox.Control>
@@ -345,6 +367,10 @@ function SupportSavedSettings({ settings }: { settings: NonNullable<State["setti
     [t("support.settings.fallback"), settings.fallbackLocale],
     [t("support.settings.inactivityDays"), settings.inactivityDays],
     [t("support.settings.expectation"), settings.replyExpectation],
+    ...settings.locales.map((locale) => [
+      t("support.settings.aiHandoffLocale", { locale }),
+      settings.aiHandoffMessages[locale] ?? t("support.settings.aiHandoffDefault"),
+    ]),
     [t("support.csat.enable"), enabled(settings.csatEnabled)],
     ...(["translation", "ai"] as const).flatMap((kind) => [
       [t(`support.settings.${kind}`), enabled(settings[kind].enabled)],

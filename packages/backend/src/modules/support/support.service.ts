@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { readFile, stat } from "node:fs/promises";
 import {
+  DEFAULT_SUPPORT_AI_HANDOFF_MESSAGES,
   supportCreateCaseSchema,
   supportListSchema,
   supportManifestSchema,
@@ -1116,6 +1117,10 @@ export class SupportService extends BasePermissionService<
         input.nativeLocales.some((locale) => !this.locales.includes(locale))
       )
         return this.error("BAD_REQUEST", "Admin locales must be configured app locales");
+      if (
+        Object.keys(input.aiHandoffMessages ?? {}).some((locale) => !this.locales.includes(locale))
+      )
+        return this.error("BAD_REQUEST", "Handoff messages must use configured app locales");
       if (input.translation.enabled && (!this.config.translation || !input.translation.budget))
         return this.error(
           "BAD_REQUEST",
@@ -2019,13 +2024,65 @@ export class SupportService extends BasePermissionService<
     return ok(count);
   }
   private async handoff(current: SupportCaseRow, reason: string, tx: SupportTransaction) {
-    if (current.handling !== "ai") return current;
-    return this.repository.support.record(
+    if (current.handling !== "ai") return;
+    const handedOff = await this.repository.support.record(
       current,
-      { handling: "human", handlingEpoch: current.handlingEpoch + 1 },
+      { handling: "human", handlingEpoch: current.handlingEpoch + 1, waitingOn: "support" },
       "handoff.requested",
       { kind: "system" },
       { reason, cycle: current.cycle },
+      tx
+    );
+    // Permission loss still transfers responsibility, but must not publish a reply.
+    if (reason === "support-permission-changed") return;
+    const settings = await this.readSettings(tx);
+    if (settings.isErr()) throw settings.error;
+    const locale = current.supportLocale ?? current.detectedLocale ?? current.uiLocale;
+    const normalize = (value: string) => value.replaceAll("_", "-").toLowerCase();
+    const messages = new Map(
+      Object.entries(settings.value.aiHandoffMessages).map(([key, body]) => [
+        normalize(key),
+        { locale: key.replaceAll("_", "-"), body },
+      ])
+    );
+    const selected = [locale, normalize(locale).split("-")[0], settings.value.fallbackLocale]
+      .map((key) => messages.get(normalize(key)))
+      .find((message) => message !== undefined);
+    const authoredLocale =
+      selected?.locale ??
+      (DEFAULT_SUPPORT_AI_HANDOFF_MESSAGES[normalize(locale).split("-")[0]]
+        ? normalize(locale).split("-")[0]
+        : "en");
+    const body = selected?.body ?? DEFAULT_SUPPORT_AI_HANDOFF_MESSAGES[authoredLocale];
+    const now = new Date();
+    await this.repository.support.append(
+      {
+        caseId: current.id,
+        sequence: current.lastSequence + 1,
+        authorKind: "system",
+        source: "ai",
+        body,
+        publishedBody: body,
+        authoredLocale,
+        targetLocale: authoredLocale,
+        visibility: "public",
+        clientId: `handoff:${current.handlingEpoch}`,
+        requestHash: hash({ reason, body }),
+        acceptedAt: now,
+        publishedAt: now,
+      },
+      {
+        caseId: current.id,
+        sequence: handedOff.version + 1,
+        type: "message.published",
+        actorKind: "system",
+        occurredAt: now,
+        data: {
+          messageSequence: current.lastSequence + 1,
+          visibility: "public",
+          cycle: current.cycle,
+        },
+      },
       tx
     );
   }

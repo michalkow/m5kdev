@@ -117,17 +117,25 @@ export const supportCalendarSchema = z.object({
 });
 export const supportInactivityDaysSchema = z.number().int().min(1).max(365);
 export const DEFAULT_SUPPORT_INACTIVITY_DAYS = 7;
+export const DEFAULT_SUPPORT_AI_HANDOFF_MESSAGES: Readonly<Record<string, string>> = {
+  en: "I’m unable to help with this question. A member of our support team will contact you here.",
+  pl: "Nie mogę pomóc w tej sprawie. Członek naszego zespołu wsparcia skontaktuje się z Tobą tutaj.",
+};
 export const supportSettingsSchema = z.object({
   nativeLocales: z.array(z.string().min(2).max(35)).min(1).max(50),
   fallbackLocale: z.string().min(2).max(35),
   translation: feature,
   ai: feature,
+  aiHandoffMessages: z
+    .record(z.string().min(2).max(35), z.string().trim().min(1).max(2000))
+    .default({}),
   inactivityDays: supportInactivityDaysSchema.default(DEFAULT_SUPPORT_INACTIVITY_DAYS),
   csatEnabled: z.boolean().default(false),
   calendar: supportCalendarSchema.nullable().default(null),
   replyExpectation: z.string().max(500).default(""),
 });
 export const supportSaveSettingsSchema = supportSettingsSchema.extend({
+  aiHandoffMessages: supportSettingsSchema.shape.aiHandoffMessages.unwrap().optional(),
   inactivityDays: supportInactivityDaysSchema.optional(),
   expectedVersion: z.number().int().min(0),
 });
