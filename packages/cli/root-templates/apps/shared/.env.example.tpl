@@ -43,6 +43,16 @@ VAPID_SUBJECT=mailto:you@example.com
 OPENROUTER_API_KEY=
 # m5k:ai:end
 
+# m5k:support:start
+# Optional Support assistant. Requires the AI feature and a provisioned mastra_support_docs index.
+# SUPPORT_ASSISTANT_MODEL=
+# SUPPORT_EMBEDDING_MODEL=
+# SUPPORT_EMBEDDING_DIMENSIONS=1536
+# SUPPORT_DOCS_MAX_NEW_CHUNKS=256
+# SUPPORT_TRANSLATION_MODEL=
+# SUPPORT_TRANSLATION_LANGUAGES=en,en-GB,pl
+# m5k:support:end
+
 # Optional email and analytics providers
 RESEND_API_KEY=
 VITE_PUBLIC_POSTHOG_KEY=demo

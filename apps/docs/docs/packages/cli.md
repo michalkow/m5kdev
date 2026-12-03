@@ -360,6 +360,13 @@ There is no registry `id` for this upgrade. Schema generation is Manual.
 `m5kdev update` reconciles an unchanged managed `.github/workflows/check.yml`
 and root `AGENTS.md`. Support registration stays Conditional.
 
+## 0.48.0 upgrades
+
+1. [Support documentation search](/guides/v0.48.0-support-documentation-search-migration)
+
+There is no registry `id` for this upgrade. Model-backed and custom Support
+assistants are Manual. `m5kdev update` only advances Managed `@m5kdev/*` pins.
+
 ## Package rule
 
 Keep scaffolding and managed updates in this package. Product modules, grants,

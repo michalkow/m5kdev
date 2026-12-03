@@ -1,5 +1,15 @@
 # @m5kdev/module-docx
 
+## 0.48.0
+
+### Patch Changes
+
+- Updated dependencies [d833663]
+- Updated dependencies [456f98d]
+- Updated dependencies [6bd0862]
+- Updated dependencies [8675426]
+  - @m5kdev/backend@0.48.0
+
 ## 0.47.1
 
 ### Patch Changes

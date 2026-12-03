@@ -1,5 +1,20 @@
 # @m5kdev/web-ui
 
+## 0.48.0
+
+### Minor Changes
+
+- d833663: Run model-backed Support answers through a Mastra Agent with scoped semantic documentation search and read tools, persisted reusable embeddings, and reservations for each model step. Existing model-backed assistants must configure an embedding model, an indexing allowance and a provisioned AI vector store; custom assistant providers receive documentation tools in place of a sources array.
+
+  Explain human handling in the Support widget after an AI handoff and include the updated guidance in generated apps.
+
+### Patch Changes
+
+- 456f98d: Send a persisted message when the Support AI cannot answer and hands a request to a person, with editable templates for every app locale in Support settings. Preserve unanswered metrics, human takeover and retry safety, and document the behavior in generated apps.
+- Updated dependencies [456f98d]
+  - @m5kdev/commons@0.48.0
+  - @m5kdev/frontend@0.48.0
+
 ## 0.47.1
 
 ### Patch Changes

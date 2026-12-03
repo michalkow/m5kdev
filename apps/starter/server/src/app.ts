@@ -213,7 +213,14 @@ export const builtBackendApp = createBackendApp(
         process.env.SUPPORT_ASSISTANT_MODEL || process.env.SUPPORT_TRANSLATION_MODEL
           ? {
               assistant: process.env.SUPPORT_ASSISTANT_MODEL
-                ? { model: process.env.SUPPORT_ASSISTANT_MODEL }
+                ? {
+                    model: process.env.SUPPORT_ASSISTANT_MODEL,
+                    search: {
+                      embeddingModel: requireEnvValue("SUPPORT_EMBEDDING_MODEL"),
+                      indexName: "mastra_support_docs",
+                      maxNewChunks: Number(process.env.SUPPORT_DOCS_MAX_NEW_CHUNKS ?? "256"),
+                    },
+                  }
                 : undefined,
               translation: process.env.SUPPORT_TRANSLATION_MODEL
                 ? {

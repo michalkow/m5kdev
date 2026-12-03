@@ -163,7 +163,8 @@ model must support the app's languages; verify retrieval with representative
 questions before enabling hosted use.
 
 When upgrading an existing model-backed assistant, add `assistant.search` and
-configure/provision the vector store before deploying. Custom assistant providers
+configure/provision the vector store before deploying. Full steps:
+[Support documentation search in 0.48.0](/guides/v0.48.0-support-documentation-search-migration). Custom assistant providers
 receive `documentation.search(query)` and `documentation.read(documentId, offset)`
 instead of a preselected `sources` array. Use `reserveStep()` **before** every
 additional model request; the first request is already reserved. Custom providers

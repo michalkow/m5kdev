@@ -56,3 +56,5 @@ Kernel `onShutdown`. See
 [Telemetry migration](/guides/telemetry-migration),
 [PostHog error tracking](/guides/v0.45.0-posthog-error-tracking-migration), and
 [Kernel Express HTTP shell](/guides/v0.33.0-kernel-express-http-shell-migration).
+Support assistants that search documentation:
+[Support documentation search in 0.48.0](/guides/v0.48.0-support-documentation-search-migration).
