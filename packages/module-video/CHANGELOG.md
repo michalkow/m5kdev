@@ -1,5 +1,12 @@
 # @m5kdev/module-video
 
+## 0.48.1
+
+### Patch Changes
+
+- Updated dependencies [cd1ae31]
+  - @m5kdev/backend@0.48.1
+
 ## 0.48.0
 
 ### Patch Changes

@@ -1,5 +1,13 @@
 # @m5kdev/backend
 
+## 0.48.1
+
+### Patch Changes
+
+- cd1ae31: Render Support messages, originals and viewing translations as safe Markdown. Instruct the Support assistant to format replies as Markdown with links to retrieved public guides, and preserve formatting and link destinations during translation.
+  - @m5kdev/commons@0.48.1
+  - @m5kdev/config@0.48.1
+
 ## 0.48.0
 
 ### Minor Changes
