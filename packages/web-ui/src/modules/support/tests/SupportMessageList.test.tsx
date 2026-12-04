@@ -113,6 +113,7 @@ it.each(["user", "admin", "system"] as const)(
     expect(html).toContain("<strong>Safe</strong>\nA second line.");
     expect(html).toContain('href="https://help.example.com/team"');
     expect(html).not.toContain('href="javascript:');
+    expect(html).not.toContain('href=""');
     expect(html).not.toContain("<script>");
     expect(html).not.toContain("<img");
     expect(html).not.toContain("tracker.example.com");

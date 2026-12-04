@@ -1,3 +1,4 @@
+import { Link } from "@heroui/react";
 import Markdown from "react-markdown";
 
 export function SupportMessageBody({ children }: { children: string }) {
@@ -6,11 +7,19 @@ export function SupportMessageBody({ children }: { children: string }) {
       <Markdown
         disallowedElements={["img"]}
         components={{
-          a: ({ children, href }) => (
-            <a href={href} target="_blank" rel="noopener noreferrer" className="underline">
-              {children}
-            </a>
-          ),
+          a: ({ children, href }) =>
+            href ? (
+              <Link
+                href={href}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline text-inherit underline"
+              >
+                {children}
+              </Link>
+            ) : (
+              children
+            ),
         }}
       >
         {children}
