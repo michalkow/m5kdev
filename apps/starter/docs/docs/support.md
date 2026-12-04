@@ -16,6 +16,10 @@ Start a separate request for an unrelated issue. A new message in a resolved req
 
 If sending fails, keep the message and retry. Retrying the same message after a connection failure does not create a duplicate. **Retry** retries your latest failed send with its original contents and request identity, and refreshes failed reads. If you edit the draft while an earlier send finishes, the newer text stays in the composer. Replies become available when you return to the application; email and push notifications are not provided for Support.
 
+## Message formatting
+
+Messages support Markdown. Use `**bold**` for important text, `*italics*` for emphasis, numbered or bulleted lists for steps, backticks for code, and `[link text](https://example.com/guide)` for links. Replies, **Show original**, and viewing translations display this formatting. Documentation links open in a new tab. HTML is shown as text and inline images are not loaded; use the paperclip to share images.
+
 ## Files and languages
 
 After sending the first message, select the paperclip in the reply box, drop files onto it, or paste a screenshot. Review the filenames and remove any you don't want to share. If a file fails to upload, select **Retry** beside its name or **Dismiss** to leave it out. Files that already uploaded stay attached. Select **Send** when the files are ready. You can send files on their own or with a message. The default limit is five files per message and 10 MiB per file. JPEG, PNG, WebP, PDF and plain-text/log files are supported. Open an attachment in a message to download it. A redacted message or attachment is no longer available.
@@ -26,7 +30,7 @@ When translation is enabled, a reply shows the exact translated text that was de
 
 ## AI and human help
 
-When enabled, the **AI assistant** can answer from the application's published help. Its complete answers include source links. It cannot change your account or take other actions for you. Select **Talk to a person** whenever you want a human; unfinished AI replies will stop. Human support hours and an expected reply message may appear above your requests. Messages stay queued outside those hours, while enabled AI may still answer.
+When enabled, the **AI assistant** can answer from the application's published help. Its complete answers use Markdown and include links to the relevant public help guides where available, alongside source links. It cannot change your account or take other actions for you. Select **Talk to a person** whenever you want a human; unfinished AI replies will stop. Human support hours and an expected reply message may appear above your requests. Messages stay queued outside those hours, while enabled AI may still answer.
 
 If the assistant cannot find a supported answer or cannot finish answering, it sends a message explaining that it cannot help and that a support team member will contact you here. Your request stays open and goes to human support. A notice below the messages also explains who will reply. Further messages go to that person; sending another message does not restart the AI assistant. The support team can explicitly enable AI help again for that request.
 

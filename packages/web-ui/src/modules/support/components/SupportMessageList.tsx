@@ -3,6 +3,7 @@ import type { SupportAppRouter } from "@m5kdev/backend/modules/support/support.t
 import type { inferRouterOutputs } from "@trpc/server";
 import { LockKeyhole, Paperclip } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { SupportMessageBody } from "./SupportMessageBody";
 
 type Transcript = inferRouterOutputs<SupportAppRouter>["support"]["getCase"];
 export function SupportMessageList({
@@ -81,17 +82,17 @@ export function SupportMessageList({
               <div
                 className={`rounded-2xl px-3.5 py-2.5 text-sm ${note ? "rounded-ee-sm bg-warning/15 text-foreground" : own ? "rounded-ee-sm bg-accent text-accent-foreground" : "rounded-es-sm bg-default text-foreground"}`}
               >
-                <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">
-                  {message.redactedAt
-                    ? t("support.redacted")
-                    : (message.publishedBody ?? message.body)}
-                </p>
+                {message.redactedAt ? (
+                  <p>{t("support.redacted")}</p>
+                ) : (
+                  <SupportMessageBody>{message.publishedBody ?? message.body}</SupportMessageBody>
+                )}
                 {!message.redactedAt &&
                   message.publishedBody &&
                   message.publishedBody !== message.body && (
                     <details className="text-sm">
                       <summary>{t("support.original")}</summary>
-                      <p className="whitespace-pre-wrap">{message.body}</p>
+                      <SupportMessageBody>{message.body}</SupportMessageBody>
                     </details>
                   )}
                 {!message.redactedAt &&
@@ -100,7 +101,7 @@ export function SupportMessageList({
                       <summary>
                         {rendition.locale} · {rendition.provider}
                       </summary>
-                      <p className="whitespace-pre-wrap">{rendition.text}</p>
+                      <SupportMessageBody>{rendition.text}</SupportMessageBody>
                     </details>
                   ))}
                 {onControl && !message.publishedAt && !message.redactedAt && (

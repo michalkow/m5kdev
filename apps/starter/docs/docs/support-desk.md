@@ -28,6 +28,8 @@ If another admin changed the request, refresh before saving again. A stale edit 
 
 Each message shows a **Source** label in the desk, such as `web` or `react-native`. The sending client chooses it; `unknown` means no label was supplied. It helps identify the client used for that message and does not verify the device or author. A Case can contain messages from several clients.
 
+Messages and internal notes display Markdown, including **bold text**, lists, code and links. Write `[guide title](https://example.com/guide)` to share a public help page. The same formatting appears in **Show original** and viewing translations. Links open in a new tab. HTML is displayed as text; use attachments for images.
+
 ## Translation, AI and hours
 
 In **Settings**, enter 1–365 whole days under **Days of inactivity before resolution** and select **Save**. The default is 7 days. The setting applies to existing open requests. A message or a case update restarts the timer. Reading a conversation leaves the timer running. Snoozed requests stay open until they wake. A customer can reopen a resolved request by replying.

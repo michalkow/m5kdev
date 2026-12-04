@@ -46,7 +46,7 @@ export interface SupportDocumentationTools {
 }
 export interface SupportAssistantProvider {
   readonly id: string;
-  /** Use only scoped documentation tools; Support owns retries and publication. */
+  /** Return Markdown text with public documentation links from scoped tools and matching citations; Support owns retries and publication. */
   answer(input: {
     question: string;
     history: { role: "user" | "assistant"; content: string }[];

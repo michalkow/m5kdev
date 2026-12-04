@@ -82,6 +82,16 @@ For a complete standalone plain-fetch example covering login, sending, cursor-ba
 
 The reference client accepts `createSupportReferenceClient(apiUrl, fetch, { source: "react-native" })`; a `source` passed on an individual create/send overrides that default. It is demonstration code with an in-memory token. Store/restore signed sessions and refreshes through the app's secure storage for a mobile release. Browser clients use their real Origin and approved cookie/CORS settings; they cannot set an Origin header themselves.
 
+## Render Markdown messages
+
+Message `body`, `publishedBody`, and viewing-translation `renditions[].text` are Markdown strings, not HTML. AI answers use Markdown and include descriptive public documentation links where supported by the returned guides. This applies to custom web, React Native, iOS, Android and other clients that do not use the framework UI.
+
+Render `publishedBody ?? body` with a safe CommonMark-compatible renderer, preserving paragraphs, line breaks, emphasis, lists, inline/fenced code and `[label](url)` links. Render originals and viewing translations the same way. Keep raw HTML disabled, reject unsafe URL schemes such as `javascript:`, and disable inline images; fetch attachments through the authorised download endpoint. The web widget opens links in a new tab with `rel="noopener noreferrer"`. Native apps should open approved documentation URLs through their platform's link handler.
+
+Display the separate `citations` URL array as source links as well; inline Markdown links do not replace it. Check `redactedAt` before rendering any body, original, viewing translation or cached preview. Display a tombstone for a redacted message. Message formatting requires no additional endpoint or format flag, and plain-text messages remain valid.
+
+For example, the delivered text `Open **Settings**. [Read the guide](https://help.example.com/team)` should show a bold **Settings** label and a clickable guide link, rather than visible Markdown markers. Treat every message and link as untrusted content regardless of `authorKind`.
+
 ## Client source
 
 Both Case creation and message sending accept optional `source`: a stable 1–64 character client label, starting with an ASCII letter/digit and using ASCII letters, digits, `.`, `_`, `:` or `-`. Examples are `web`, `react-native`, `ios`, `android` and `partner-app`. The opening message records the creation source; later messages record their own sources, so the same Case can move between devices.
