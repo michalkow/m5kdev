@@ -108,6 +108,24 @@ Poll only while the Support screen is active, run one receiver at a time, stop o
 
 For older messages call `GET /cases/{id}?beforeSequence=<earliest-loaded-sequence>&limit=50` and merge that history page. Keep the active change cursor; an older-history read is not a replacement for synchronizing already displayed messages.
 
+## Render Markdown safely
+
+Support message `body`, `publishedBody` and viewing-translation `renditions[].text` contain Markdown, not HTML. The built-in AI assistant is instructed to return Markdown with descriptive public documentation links wherever its retrieved guides support the answer. Custom clients must render that format themselves; no framework React components or new API flag are required.
+
+Use a CommonMark-compatible renderer for `publishedBody ?? body`, originals and viewing translations. Support paragraphs, preserved line breaks, bold/italic text, ordered/unordered lists, inline and fenced code, and `[label](url)` links. For example:
+
+```json
+{
+  "authorKind": "ai",
+  "publishedBody": "Open **Settings**.\n\n1. Choose **Employees**.\n2. Select `Add employee`.\n\n[Read the team guide](https://help.example.com/team)",
+  "citations": ["https://help.example.com/team"]
+}
+```
+
+This is an illustrative message fragment. Display formatted steps and a clickable link, and retain `citations` as separate source links. Use the actual canonical URLs returned in messages; do not construct help URLs from guide titles. Plain-text messages remain valid Markdown.
+
+Treat all authors' text as untrusted. Keep raw HTML disabled and reject unsafe link schemes such as `javascript:`. Disable inline images to avoid loading remote content; attachments must use the authorised Support download flow. Web links should open with `target="_blank" rel="noopener noreferrer"`; native apps should use their platform's link handler for approved URLs. The built-in web widget follows these rendering rules. Apply redaction before any rendering and discard cached bodies, originals and viewing translations for redacted messages.
+
 ## Acknowledge only what was displayed
 
 After rendering a history page, acknowledge its actual published message IDs:

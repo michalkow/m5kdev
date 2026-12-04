@@ -2594,7 +2594,7 @@ export class SupportService extends BasePermissionService<
           citations,
           aiProvenance: {
             provider: provider.id,
-            promptVersion: "support-answer-v2",
+            promptVersion: "support-answer-v3",
             resolutionOfferEpoch: current.handlingEpoch,
             corpusVersion: corpus.corpus.version,
             sourceHashes: [...usedSources.values()]

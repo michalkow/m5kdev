@@ -12,6 +12,12 @@ const provider = createOpenRouter({
   apiKey: "synthetic",
   fetch: async (_url, init) => {
     const request = JSON.parse(String(init?.body));
+    const instructions = request.messages
+      .filter((message) => message.role === "system")
+      .map((message) => JSON.stringify(message.content))
+      .join("\n");
+    assert.match(instructions, /Markdown/);
+    assert.match(instructions, /\[label\]\(url\)/);
     const step = requests++;
     const delta =
       step === 0
@@ -45,7 +51,7 @@ const provider = createOpenRouter({
           : {
               content: JSON.stringify({
                 supported: true,
-                text: "Wybierz Dodaj pracownika.",
+                text: "Wybierz **Dodaj pracownika**. [Zespół](https://help.local/team)",
                 citations: ["https://help.local/team"],
               }),
             };
@@ -139,7 +145,7 @@ try {
   const answer = await assistant.answer(input);
   assert.deepEqual(answer, {
     supported: true,
-    text: "Wybierz Dodaj pracownika.",
+    text: "Wybierz **Dodaj pracownika**. [Zespół](https://help.local/team)",
     citations: ["https://help.local/team"],
   });
   assert.deepEqual(tools, [
