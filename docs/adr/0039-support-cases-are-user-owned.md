@@ -4,6 +4,8 @@ The planned Support Core Module handles private requests between one signed-in U
 
 A User may open several independent Support Cases rather than one permanent message stream. Each Case has its own history and operational lifecycle; Support Case and Support Message are distinct from the AI Conversation and Mastra Thread vocabulary.
 
+The guest-support deferral and shared native/web User identity below describe the initial scope. [ADR-0043](0043-guest-support-has-device-local-ownership.md) extends it with device-local Guest support requesters; the signed-in User boundary remains valid.
+
 ## Considered Options
 
 - **Organization-owned or automatically shared cases** — rejected for the initial scope: Organization context must not expand the audience of a private request. Explicit sharing is future work.

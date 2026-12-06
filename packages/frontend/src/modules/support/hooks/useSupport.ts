@@ -20,6 +20,7 @@ export function useSupport(
   const [filters, setFilters] = useQueryStates({
     supportSince: parseAsString.withDefault(""),
     supportView: parseAsString.withDefault("active"),
+    supportProduct: parseAsString.withDefault(""),
     q: parseAsString.withDefault(""),
     status: parseAsString.withDefault(""),
     priority: parseAsString.withDefault(""),
@@ -60,6 +61,7 @@ export function useSupport(
         ...(admin
           ? {
               search: filters.q || undefined,
+              experienceId: filters.supportProduct || undefined,
               active: filters.supportView !== "all",
               status:
                 filters.status === "open" || filters.status === "resolved"

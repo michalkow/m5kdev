@@ -381,13 +381,14 @@ export class FileService extends BasePermissionService<
     return ok({ ...object.value, fileId: row.id });
   }
 
-  /** Personal upload reserved by a trusted sharing service, with its own narrow allowlist. */
-  async initiateSharedUpload(input: {
-    originalName: string;
-    contentType: string;
-    sizeBytes: number;
-    userId: string;
-  }): ServerResultAsync<{ fileId: string; url: string }> {
+  /** User or guest upload reserved by a trusted sharing service, with its own narrow allowlist. */
+  async initiateSharedUpload(
+    input: {
+      originalName: string;
+      contentType: string;
+      sizeBytes: number;
+    } & ({ userId: string; guestId?: never } | { guestId: string; userId?: never })
+  ): ServerResultAsync<{ fileId: string; url: string }> {
     if (
       !["image/jpeg", "image/png", "image/webp", "application/pdf", "text/plain"].includes(
         input.contentType
@@ -396,12 +397,16 @@ export class FileService extends BasePermissionService<
       return this.error("BAD_REQUEST", "Unsupported shared File type");
     const bucket = this.resolveBucket();
     if (bucket.isErr()) return err(bucket.error);
-    const key = buildS3ObjectKey({
-      userId: input.userId,
-      extension: extractOriginalExtension(input.originalName),
-    });
+    const key =
+      input.userId === undefined
+        ? `support/guest/${input.guestId}/${uuidv4()}`
+        : buildS3ObjectKey({
+            userId: input.userId,
+            extension: extractOriginalExtension(input.originalName),
+          });
     const created = await this.repository.file.create({
       userId: input.userId,
+      metadata: input.userId === undefined ? { supportGuestId: input.guestId } : undefined,
       bucket: bucket.value,
       key,
       originalName: input.originalName,
@@ -423,14 +428,24 @@ export class FileService extends BasePermissionService<
   /** Trusted sharing boundary. Only an in-process service that owns participant authorization may call this. */
   async sealForSharing(
     fileId: string,
-    ownerUserId: string,
+    owner: string | { readonly guestId: string },
     maxBytes: number
   ): ServerResultAsync<FileRow> {
-    const result = await this.repository.file.findActiveByIdForUser(fileId, ownerUserId);
+    const result =
+      typeof owner === "string"
+        ? await this.repository.file.findActiveByIdForUser(fileId, owner)
+        : await this.repository.file.findActiveById(fileId);
     if (result.isErr()) return err(result.error);
     const row = result.value;
-    if (!row || row.organizationId || row.status === "DELETED" || row.status === "FAILED")
-      return this.error("FORBIDDEN", "File is not an available personal upload");
+    if (
+      !row ||
+      row.organizationId ||
+      row.status === "DELETED" ||
+      row.status === "FAILED" ||
+      (typeof owner !== "string" &&
+        (row.userId || row.memberId || row.metadata?.supportGuestId !== owner.guestId))
+    )
+      return this.error("FORBIDDEN", "File is not an available shared upload");
     if (row.sealedAt !== null) {
       if (row.sourceKey) {
         const cleanup = await this.repository.fileS3.deleteS3Object(row.sourceKey, row.bucket);

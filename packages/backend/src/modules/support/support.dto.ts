@@ -33,6 +33,7 @@ const caseOutput = createZodSchemas(supportCases)
     clientId: true,
     requestHash: true,
     initiatorUserId: true,
+    initiatorGuestId: true,
     purgingAt: true,
   })
   .extend({
@@ -41,6 +42,7 @@ const caseOutput = createZodSchemas(supportCases)
     tagIds: z.array(z.string()).default([]),
   });
 const messageOutput = createZodSchemas(supportMessages).output.single.omit({
+  authorGuestId: true,
   clientId: true,
   requestHash: true,
 });

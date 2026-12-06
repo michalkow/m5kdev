@@ -4,7 +4,7 @@ sidebar_position: 17
 
 # Support module
 
-`SupportModule` is an omittable Core Module for private User-owned Support Cases. It supplies a platform-admin Support desk, reusable web widget, complete versioned JSON/OpenAPI and tRPC operations, optional translation/documentation AI, publication-based reporting and three-face CSAT. It does not use Conversation/Mastra Memory for support history.
+`SupportModule` is an omittable Core Module for private Support Cases owned by a User or Guest support requester. It supplies a platform-admin Support desk, reusable web widget, complete versioned JSON/OpenAPI and tRPC operations, optional translation/documentation AI, publication-based reporting and three-face CSAT. It does not use Conversation/Mastra Memory for support history.
 
 ## Composition
 
@@ -78,13 +78,13 @@ Kernel SSE supplies minimal change hints; HTTP remains authoritative after misse
 
 ## Apps outside the framework, including React Native
 
-An independent React Native, native, web or other app can use this same backend without installing the framework's frontend, React hooks, UI or tRPC client. It needs a backend User session and HTTPS/JSON. A separate app's unrelated login token is not automatically a backend User session, and an Organization membership is not required for Support.
+An independent React Native, native, web or other app can use this backend without installing the framework's frontend, React hooks, UI or tRPC client. It uses HTTPS/JSON with either an existing backend User session or an explicitly configured Guest support requester. A separate app's unrelated login token is not automatically a backend User session, and Organization membership is not required for Support.
 
 The API root is `/api/v1/support`. Fetch its authenticated `/openapi.json` for the complete current contract. All operations used by the widget/desk are available: Cases, messages, history/change sync, receipts, Files, human handoff, language, feedback and the admin-only operations. `createSupportTRPC` shares the same service/schema implementation with these HTTP routes.
 
 Use the [standalone client walkthrough](./standalone-clients.md) for a complete plain-fetch sign-in, send, receive and reconnect flow, with no framework frontend imports. Starter also publishes a consumer-facing Support API guide. The repository's `scripts/support-native-reference.mjs` is a runnable plain-JavaScript client; a third factory argument such as `{ source: "react-native" }` supplies a default source for `createCase`/`sendMessage`, which individual messages may override. Its token is in memory for demonstration; a mobile app should restore/store signed sessions through its own secure-storage adapter.
 
-The backend uses signed Better Auth bearer User sessions. Native clients sign in with ordinary User credentials, store `set-auth-token`, and send `Authorization: Bearer …`. Session expiry/logout/revocation remain Better Auth concerns. No React Native widget or Expo-specific login UI is required or supplied. Independent browser clients may use session cookies with `credentials: "include"`; their actual origin must be configured in the backend's trusted origins and CORS. Browser code cannot set its own Origin header. Native clients may send the configured API origin as shown in the reference client. Browser JavaScript that reads `set-auth-token` additionally needs that response header exposed by the backend's CORS configuration; the normal cookie flow does not.
+Signed-in clients use signed Better Auth bearer User sessions. Native clients sign in with ordinary User credentials, store `set-auth-token`, and send `Authorization: Bearer …`. Session expiry/logout/revocation remain Better Auth concerns. No React Native widget or Expo-specific login UI is required or supplied. Independent browser clients may use session cookies with `credentials: "include"`; their actual origin must be configured in the backend's trusted origins and CORS. Browser code cannot set its own Origin header. Native clients may send the configured API origin as shown in the reference client. Browser JavaScript that reads `set-auth-token` additionally needs that response header exposed by the backend's CORS configuration; the normal cookie flow does not.
 
 For manifests larger than the Kernel JSON default, configure `json: defaults => ({ ...defaults, limit: "5mb" })` at the app root. Starter includes this when Support is selected.
 
@@ -95,6 +95,63 @@ For manifests larger than the Kernel JSON default, configure `json: defaults => 
 Use a stable client label: 1–64 characters, starting with an ASCII letter/digit and containing only ASCII letters, digits, `.`, `_`, `:` or `-`. Omitted sources and historical messages use `unknown`; new AI-generated messages use `ai`. The label is self-reported metadata, not verified platform identity, authorization, or authenticated authorship. Do not put tokens, personal data or device/user identifiers in it. `authorKind` and `authorUserId` remain server-controlled. This is still the in-app communication channel; source labels do not enable email or another transport.
 
 Source is immutable with the accepted message and is part of idempotency: retain it together with the request ID/body across retries; changing it under the same ID conflicts. Omitting the optional argument preserves the previous request shape. Redaction clears the source, and staff Purge clears it from retained staff-authored messages along with identity links.
+
+## Guest support without a local User
+
+Enable guest intake explicitly when an external product cannot authenticate its
+customers as local Users. Keep the signed-in widget and API for existing Users.
+Guest Cases share the same Support desk, lifecycle, AI/translation and attachment
+rules. Desk rows distinguish the product and **unverified** guest contact details.
+
+```ts
+new SupportModule({
+  guest: {
+    products: {
+      nospoilers: {
+        experienceId: "nospoilers",
+        allowedOrigins: ["https://app.nospoilers.ai"],
+      },
+    },
+    sessionDays: 30,
+    maxSessionsPerHour: 100,
+    maxSessionsPerClientHour: 10,
+  },
+  // Retain the application's other Support configuration.
+});
+```
+
+The product key selects `/api/v1/support/guest/nospoilers`; the configured
+Experience selects documentation. Publish the appropriate entries in the active
+documentation manifest. There is no cross-Experience documentation fallback.
+An email, external ID or message `source` never authorizes transcript access.
+
+For an external browser, allow guest preflight to reach the guest router while
+preserving the Kernel's CORS defaults elsewhere. The `createBackendApp` CORS mapper
+accepts a request delegate:
+
+```ts
+cors: (defaults) => (request, callback) => {
+  callback(null, request.url?.startsWith("/api/v1/support/guest/")
+    ? { ...defaults, origin: false, preflightContinue: true }
+    : defaults);
+},
+```
+
+The guest router enforces its configured product Origins and sends guest CORS
+headers. Native clients may omit Origin. Do not add the external product to Auth
+trusted origins merely to enable guest support. Intake uses shared global and
+per-client hourly session allowances, independently of AI/translation limits.
+
+Re-export the new `supportGuests` table with all Support tables. Existing Support
+installations need the additive requester-column migration generated by their
+normal app command before running the new server/workers. Review the change
+against existing User-owned rows; do not hand-write migration SQL or copy Starter
+migration history. Consumer code must handle a guest Case's nullable `userId` and
+its `guestId`, rather than treating every requester as a User.
+
+See the [guest plain-fetch walkthrough](./standalone-clients.md#guest-device-local-support)
+for session persistence, requests and recovery. Guest tokens provide device-local
+access only: they expire, and email cannot recover or merge history.
 
 ## Optional automation
 

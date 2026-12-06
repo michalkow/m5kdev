@@ -33,6 +33,7 @@ export const supportListSchema = z
     limit: z.number().int().min(1).max(100).default(30),
     cursor: z.string().max(512).optional(),
     search: z.string().trim().max(200).optional(),
+    experienceId: z.string().min(1).max(100).optional(),
     status: z.enum(["open", "resolved"]).optional(),
     waitingOn: z.enum(["support", "user", "external"]).optional(),
     priority: z.enum(["low", "normal", "high", "urgent"]).optional(),

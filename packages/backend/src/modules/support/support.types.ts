@@ -1,3 +1,39 @@
+import type { AuthenticatedActor } from "../../base/base.actor";
+import type { ServiceProcedureContext } from "../../base/base.service";
+
+export type SupportContext = ServiceProcedureContext & {
+  guest?: { readonly product: string; readonly token: string };
+};
+export type SupportPrincipal =
+  | {
+      readonly kind: "user";
+      readonly actor: AuthenticatedActor;
+      readonly userId: string;
+      readonly guestId: null;
+      readonly userRole: string;
+      readonly organizationId: string | null;
+      readonly experienceId: null;
+    }
+  | {
+      readonly kind: "guest";
+      readonly actor: null;
+      readonly userId: null;
+      readonly guestId: string;
+      readonly name: string | null;
+      readonly email: string;
+      readonly userRole: "guest";
+      readonly organizationId: null;
+      readonly experienceId: string;
+    };
+export type SupportGuestConfig = {
+  readonly products: Readonly<
+    Record<string, { readonly experienceId: string; readonly allowedOrigins: readonly string[] }>
+  >;
+  readonly sessionDays?: number;
+  readonly maxSessionsPerHour?: number;
+  readonly maxSessionsPerClientHour?: number;
+};
+
 import type { ResourceGrant } from "../../base/base.grants";
 export interface SupportTranslationProvider {
   readonly id: string;
@@ -59,6 +95,7 @@ export interface SupportAssistantProvider {
   }): Promise<{ supported: boolean; text: string; citations: string[] }>;
 }
 export interface SupportConfig {
+  readonly guest?: SupportGuestConfig;
   readonly grants?: ResourceGrant[];
   readonly retentionDays?: number;
   readonly maxAttachments?: number;

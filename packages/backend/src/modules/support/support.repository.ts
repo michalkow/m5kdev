@@ -33,6 +33,7 @@ import {
   supportDocuments,
   supportEvents,
   supportFeedback,
+  supportGuests,
   supportMessages,
   supportReads,
   supportReplies,
@@ -45,6 +46,18 @@ import {
 
 const tables = { supportCases, supportMessages, supportEvents, supportReads };
 type Schema = typeof tables;
+export type SupportGuestRow = typeof supportGuests.$inferSelect;
+export type SupportRecipient = {
+  readonly kind: "user" | "guest";
+  readonly id: string;
+  readonly role: string | null;
+  readonly locale: string | null;
+  readonly closedAt: Date | null;
+  readonly banned: boolean | null;
+  readonly lifecycleVersion: number;
+  readonly experienceId?: string;
+  readonly product?: string;
+};
 type Orm = NodePgDatabase<Schema>;
 export type SupportTransaction = NodePgTransaction<Schema, ExtractTablesWithRelations<Schema>>;
 export type SupportCaseRow = InferSelectModel<typeof supportCases>;
@@ -54,6 +67,91 @@ export type SupportWorkRow = InferSelectModel<typeof supportWork>;
 export class SupportRepository extends BaseRepository<Orm, Schema, Record<string, never>> {
   transaction<T>(run: (tx: SupportTransaction) => Promise<T>) {
     return this.throwablePromise(() => this.orm.transaction(run));
+  }
+  async cleanupExpiredGuests(tx: SupportTransaction): Promise<void> {
+    const before = new Date(Date.now() - 3600000);
+    await tx
+      .delete(supportGuests)
+      .where(
+        and(
+          lt(supportGuests.expiresAt, before),
+          sql`not exists (select 1 from ${supportCases} where ${supportCases.guestId} = ${supportGuests.id})`
+        )
+      );
+  }
+  async guestByToken(
+    tokenHash: string,
+    product: string
+  ): import("../../base/base.dto").ServerResultAsync<SupportGuestRow | undefined> {
+    return this.transaction(async (tx) => {
+      const [guest] = await tx
+        .select()
+        .from(supportGuests)
+        .where(and(eq(supportGuests.tokenHash, tokenHash), eq(supportGuests.product, product)))
+        .limit(1)
+        .for("update");
+      if (!guest) return undefined;
+      const now = new Date();
+      const reset = now.getTime() - guest.requestWindowAt.getTime() >= 60000;
+      const [updated] = await tx
+        .update(supportGuests)
+        .set({
+          requestWindowAt: reset ? now : guest.requestWindowAt,
+          requestCount: reset ? 1 : Math.min(guest.requestCount + 1, 121),
+        })
+        .where(eq(supportGuests.id, guest.id))
+        .returning();
+      return updated;
+    });
+  }
+  async createGuest(
+    row: typeof supportGuests.$inferInsert,
+    limits: { global: number; client: number }
+  ): import("../../base/base.dto").ServerResultAsync<SupportGuestRow | undefined> {
+    return this.transaction(async (tx) => {
+      await this.lockRequest("support:guest-intake", tx);
+      const since = new Date(Date.now() - 3600000);
+      const [global] = await tx
+        .select({ total: count() })
+        .from(supportGuests)
+        .where(gte(supportGuests.createdAt, since));
+      const [client] = await tx
+        .select({ total: count() })
+        .from(supportGuests)
+        .where(
+          and(gte(supportGuests.createdAt, since), eq(supportGuests.clientHash, row.clientHash))
+        );
+      if (global.total >= limits.global || client.total >= limits.client) return undefined;
+      return (await tx.insert(supportGuests).values(row).returning())[0];
+    });
+  }
+  async lockRecipient(
+    owner: { userId: string | null; guestId?: string | null },
+    tx: SupportTransaction
+  ): Promise<SupportRecipient | undefined> {
+    if (!owner.guestId) {
+      if (!owner.userId) return undefined;
+      const user = await this.lockUser(owner.userId, tx);
+      return user ? { ...user, kind: "user" } : undefined;
+    }
+    const [guest] = await tx
+      .select()
+      .from(supportGuests)
+      .where(eq(supportGuests.id, owner.guestId))
+      .for("share");
+    return guest
+      ? {
+          kind: "guest",
+          id: guest.id,
+          role: null,
+          locale: guest.locale,
+          closedAt: guest.revokedAt ?? (guest.expiresAt <= new Date() ? guest.expiresAt : null),
+          banned: false,
+          lifecycleVersion: guest.lifecycleVersion,
+          experienceId: guest.experienceId,
+          product: guest.product,
+        }
+      : undefined;
   }
   async lockRequest(key: string, tx: SupportTransaction) {
     await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${key}, 0))`);
@@ -68,25 +166,45 @@ export class SupportRepository extends BaseRepository<Orm, Schema, Record<string
       .for("update");
     return row;
   }
-  async findRequest(userId: string, clientId: string, tx: SupportTransaction) {
+  async findRequest(
+    userId: string | null,
+    clientId: string,
+    tx: SupportTransaction,
+    guestId?: string | null
+  ) {
     const [row] = await tx
       .select()
       .from(supportCases)
-      .where(and(eq(supportCases.initiatorUserId, userId), eq(supportCases.clientId, clientId)));
+      .where(
+        and(
+          guestId
+            ? eq(supportCases.initiatorGuestId, guestId)
+            : eq(supportCases.initiatorUserId, userId ?? ""),
+          eq(supportCases.clientId, clientId)
+        )
+      );
     return row;
   }
   async insertCase(row: InferInsertModel<typeof supportCases>, tx: SupportTransaction) {
     const [created] = await tx.insert(supportCases).values(row).returning();
     return created;
   }
-  async findMessage(caseId: string, userId: string, clientId: string, tx: SupportTransaction) {
+  async findMessage(
+    caseId: string,
+    userId: string | null,
+    clientId: string,
+    tx: SupportTransaction,
+    guestId?: string | null
+  ) {
     const [row] = await tx
       .select()
       .from(supportMessages)
       .where(
         and(
           eq(supportMessages.caseId, caseId),
-          eq(supportMessages.authorUserId, userId),
+          guestId
+            ? eq(supportMessages.authorGuestId, guestId)
+            : eq(supportMessages.authorUserId, userId ?? ""),
           eq(supportMessages.clientId, clientId)
         )
       );
@@ -145,13 +263,14 @@ export class SupportRepository extends BaseRepository<Orm, Schema, Record<string
     input: import("zod").infer<
       typeof import("@m5kdev/commons/modules/support/support.schema").supportListSchema
     >,
-    after?: { updatedAt: Date; id: string }
+    after?: { updatedAt: Date; id: string },
+    guestId?: string | null
   ) {
     return this.throwableQuery(() =>
       this.orm
         .select({
           ...getTableColumns(supportCases),
-          requesterName: users.name,
+          requesterName: sql<string>`coalesce(${users.name}, ${supportGuests.name}, ${supportGuests.email}, 'Guest')`,
           // Read the current public rendition so redaction and held translations
           // also apply to previews. Never retain a second copy of message text.
           preview: sql<
@@ -163,7 +282,8 @@ export class SupportRepository extends BaseRepository<Orm, Schema, Record<string
             order by ${supportMessages.sequence} desc limit 1)`,
         })
         .from(supportCases)
-        .innerJoin(users, eq(users.id, supportCases.userId))
+        .leftJoin(users, eq(users.id, supportCases.userId))
+        .leftJoin(supportGuests, eq(supportGuests.id, supportCases.guestId))
         .where(
           and(
             isNull(supportCases.purgingAt),
@@ -173,10 +293,16 @@ export class SupportRepository extends BaseRepository<Orm, Schema, Record<string
                   and(eq(supportCases.updatedAt, after.updatedAt), lt(supportCases.id, after.id))
                 )
               : undefined,
-            userId === null ? undefined : eq(supportCases.userId, userId),
+            guestId
+              ? eq(supportCases.guestId, guestId)
+              : userId === null
+                ? undefined
+                : eq(supportCases.userId, userId),
             input.search
               ? or(
                   ilike(users.name, `%${input.search}%`),
+                  ilike(supportGuests.name, `%${input.search}%`),
+                  ilike(supportGuests.email, `%${input.search}%`),
                   ilike(supportCases.subject, `%${input.search}%`),
                   exists(
                     this.orm
@@ -193,6 +319,7 @@ export class SupportRepository extends BaseRepository<Orm, Schema, Record<string
                   )
                 )
               : undefined,
+            input.experienceId ? eq(supportCases.experienceId, input.experienceId) : undefined,
             input.status ? eq(supportCases.status, input.status) : undefined,
             input.waitingOn ? eq(supportCases.waitingOn, input.waitingOn) : undefined,
             input.priority ? eq(supportCases.priority, input.priority) : undefined,
@@ -287,20 +414,31 @@ export class SupportRepository extends BaseRepository<Orm, Schema, Record<string
         .orderBy(asc(supportMessages.sequence))
     );
   }
-  unreadCounts(caseIds: string[], userId: string, admin: boolean) {
+  unreadCounts(caseIds: string[], userId: string | null, admin: boolean, guestId?: string | null) {
     return this.throwableQuery(() =>
       this.orm
         .select({ caseId: supportMessages.caseId, total: count() })
         .from(supportMessages)
         .leftJoin(
           supportReads,
-          and(eq(supportReads.caseId, supportMessages.caseId), eq(supportReads.userId, userId))
+          and(
+            eq(supportReads.caseId, supportMessages.caseId),
+            guestId ? eq(supportReads.guestId, guestId) : eq(supportReads.userId, userId ?? "")
+          )
         )
         .where(
           and(
             inArray(supportMessages.caseId, caseIds),
             sql`not (${supportMessages.id} = any(coalesce(${supportReads.messageIds}, ARRAY[]::text[])))`,
-            or(isNull(supportMessages.authorUserId), ne(supportMessages.authorUserId, userId)),
+            guestId
+              ? or(
+                  isNull(supportMessages.authorGuestId),
+                  ne(supportMessages.authorGuestId, guestId)
+                )
+              : or(
+                  isNull(supportMessages.authorUserId),
+                  ne(supportMessages.authorUserId, userId ?? "")
+                ),
             isNotNull(supportMessages.publishedAt),
             admin ? undefined : eq(supportMessages.visibility, "public")
           )
@@ -308,8 +446,10 @@ export class SupportRepository extends BaseRepository<Orm, Schema, Record<string
         .groupBy(supportMessages.caseId)
     );
   }
-  async unread(caseId: string, userId: string, admin: boolean) {
-    return (await this.unreadCounts([caseId], userId, admin)).map((rows) => rows[0]?.total ?? 0);
+  async unread(caseId: string, userId: string | null, admin: boolean, guestId?: string | null) {
+    return (await this.unreadCounts([caseId], userId, admin, guestId)).map(
+      (rows) => rows[0]?.total ?? 0
+    );
   }
   async messagesByIds(caseId: string, messageIds: string[], tx: SupportTransaction) {
     if (!messageIds.length) return [];
@@ -320,15 +460,21 @@ export class SupportRepository extends BaseRepository<Orm, Schema, Record<string
   }
   async markRead(
     caseId: string,
-    userId: string,
+    userId: string | null,
     throughSequence: number,
     messageIds: string[],
-    tx: SupportTransaction
+    tx: SupportTransaction,
+    guestId?: string | null
   ) {
     const [existing] = await tx
       .select()
       .from(supportReads)
-      .where(and(eq(supportReads.caseId, caseId), eq(supportReads.userId, userId)));
+      .where(
+        and(
+          eq(supportReads.caseId, caseId),
+          guestId ? eq(supportReads.guestId, guestId) : eq(supportReads.userId, userId ?? "")
+        )
+      );
     if (existing) {
       const sequence = Math.max(existing.sequence, throughSequence);
       await tx
@@ -341,16 +487,24 @@ export class SupportRepository extends BaseRepository<Orm, Schema, Record<string
         .where(eq(supportReads.id, existing.id));
       return { sequence };
     }
-    await tx
-      .insert(supportReads)
-      .values({ caseId, userId, sequence: throughSequence, messageIds: [...new Set(messageIds)] });
+    await tx.insert(supportReads).values({
+      caseId,
+      userId,
+      guestId,
+      sequence: throughSequence,
+      messageIds: [...new Set(messageIds)],
+    });
     return { sequence: throughSequence };
   }
   async record(
     current: SupportCaseRow,
     patch: Partial<SupportCaseRow>,
     type: string,
-    actor: { userId?: string; kind: "user" | "admin" | "ai" | "system" },
+    actor: {
+      userId?: string | null;
+      guestId?: string | null;
+      kind: "user" | "admin" | "ai" | "system";
+    },
     data: Record<string, unknown>,
     tx: SupportTransaction
   ) {
@@ -366,6 +520,7 @@ export class SupportRepository extends BaseRepository<Orm, Schema, Record<string
       type,
       actorKind: actor.kind,
       actorUserId: actor.userId,
+      actorGuestId: actor.guestId,
       occurredAt: now,
       data,
     });
@@ -485,7 +640,12 @@ export class SupportRepository extends BaseRepository<Orm, Schema, Record<string
         )
     );
   }
-  reserveAttachment(input: { caseId: string; fileId: string; userId: string }) {
+  reserveAttachment(input: {
+    caseId: string;
+    fileId: string;
+    userId: string | null;
+    guestId?: string | null;
+  }) {
     return this.throwableQuery(() => this.orm.insert(supportAttachments).values(input).returning());
   }
   async attachments(caseId: string, fileIds: string[], tx: SupportTransaction) {
@@ -632,8 +792,13 @@ export class SupportRepository extends BaseRepository<Orm, Schema, Record<string
         .where(eq(supportStaffPreferences.id, userId));
     else await tx.insert(supportStaffPreferences).values({ id: userId, locale });
   }
-  async queueWork(row: typeof supportWork.$inferInsert, tx: SupportTransaction) {
-    const owner = await this.lockUser(row.userId, tx);
+  async queueWork(input: typeof supportWork.$inferInsert, tx: SupportTransaction) {
+    const current = await this.lockCase(input.caseId, tx);
+    const row = { ...input, guestId: current?.guestId };
+    const owner = await this.lockRecipient(
+      { userId: row.userId ?? null, guestId: row.guestId },
+      tx
+    );
     const source = row.messageId ? await this.message(row.messageId, tx) : null;
     const author = source?.authorUserId ? await this.lockUser(source.authorUserId, tx) : null;
     const [existing] = await tx
@@ -743,11 +908,12 @@ export class SupportRepository extends BaseRepository<Orm, Schema, Record<string
   }
   async automationCounts(
     kind: "ai" | "translation",
-    userId: string,
+    userId: string | null,
     month: Date,
     day: Date,
     now: Date,
-    tx: SupportTransaction
+    tx: SupportTransaction,
+    guestId?: string | null
   ) {
     const [monthly] = await tx
       .select({ total: count() })
@@ -759,7 +925,7 @@ export class SupportRepository extends BaseRepository<Orm, Schema, Record<string
       .where(
         and(
           eq(supportUsage.kind, kind),
-          eq(supportUsage.userId, userId),
+          guestId ? eq(supportUsage.guestId, guestId) : eq(supportUsage.userId, userId ?? ""),
           gte(supportUsage.createdAt, day)
         )
       );
@@ -775,7 +941,9 @@ export class SupportRepository extends BaseRepository<Orm, Schema, Record<string
       );
     return { monthly: monthly.total, daily: daily.total, running: running.total };
   }
-  async reserveUsage(row: typeof supportUsage.$inferInsert, tx: SupportTransaction) {
+  async reserveUsage(input: typeof supportUsage.$inferInsert, tx: SupportTransaction) {
+    const work = input.workId ? await this.lockWork(input.workId, tx) : undefined;
+    const row = { ...input, guestId: work?.guestId };
     await this.cleanupAllowanceHistory(tx);
     return (await tx.insert(supportUsage).values(row).returning())[0];
   }
@@ -788,7 +956,7 @@ export class SupportRepository extends BaseRepository<Orm, Schema, Record<string
       .where(and(isNull(supportUsage.workId), lt(supportUsage.createdAt, month)));
     await tx
       .update(supportUsage)
-      .set({ userId: null })
+      .set({ userId: null, guestId: null })
       .where(and(isNull(supportUsage.workId), lt(supportUsage.createdAt, day)));
   }
   async completeUsage(id: string, outputCharacters: number, tx: SupportTransaction) {
@@ -1323,7 +1491,7 @@ export class SupportRepository extends BaseRepository<Orm, Schema, Record<string
   }
 
   async reserveAttachmentTx(
-    input: { caseId: string; fileId: string; userId: string },
+    input: { caseId: string; fileId: string; userId: string | null; guestId?: string | null },
     tx: SupportTransaction
   ) {
     return (await tx.insert(supportAttachments).values(input).returning())[0];
@@ -1357,7 +1525,7 @@ export class SupportRepository extends BaseRepository<Orm, Schema, Record<string
       .set({ userId: null })
       .where(eq(supportAttachments.userId, userId));
   }
-  unreadTotal(userId: string, admin: boolean, allCases = admin) {
+  unreadTotal(userId: string | null, admin: boolean, allCases = admin, guestId?: string | null) {
     return this.throwableQuery(async () => {
       const [row] = await this.orm
         .select({ total: count() })
@@ -1365,15 +1533,30 @@ export class SupportRepository extends BaseRepository<Orm, Schema, Record<string
         .innerJoin(supportCases, eq(supportCases.id, supportMessages.caseId))
         .leftJoin(
           supportReads,
-          and(eq(supportReads.caseId, supportCases.id), eq(supportReads.userId, userId))
+          and(
+            eq(supportReads.caseId, supportCases.id),
+            guestId ? eq(supportReads.guestId, guestId) : eq(supportReads.userId, userId ?? "")
+          )
         )
         .where(
           and(
-            allCases ? undefined : eq(supportCases.userId, userId),
+            guestId
+              ? eq(supportCases.guestId, guestId)
+              : allCases
+                ? undefined
+                : eq(supportCases.userId, userId ?? ""),
             isNull(supportCases.purgingAt),
             isNotNull(supportMessages.publishedAt),
             admin ? undefined : eq(supportMessages.visibility, "public"),
-            or(isNull(supportMessages.authorUserId), ne(supportMessages.authorUserId, userId)),
+            guestId
+              ? or(
+                  isNull(supportMessages.authorGuestId),
+                  ne(supportMessages.authorGuestId, guestId)
+                )
+              : or(
+                  isNull(supportMessages.authorUserId),
+                  ne(supportMessages.authorUserId, userId ?? "")
+                ),
             sql`not (${supportMessages.id} = any(coalesce(${supportReads.messageIds}, ARRAY[]::text[])))`
           )
         );

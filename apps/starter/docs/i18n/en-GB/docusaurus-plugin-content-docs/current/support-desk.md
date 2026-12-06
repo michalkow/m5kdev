@@ -9,6 +9,14 @@ Select **Users**, **Organizations**, or **Waitlist** in the sidebar to open anot
 
 The Support desk is available to platform administrators. Organisation administration does not grant platform support access. The desk covers private requests from all Users, including Users without an active organisation.
 
+When guest intake is enabled, the desk also includes private requests from external
+products. Use **Product** to filter by the configured product context. Each guest
+conversation shows its product and **Unverified guest contact** details. Email and
+external identity details are context only: they do not prove account ownership or
+link conversations from different devices. Replies, private notes, assignment,
+translation and human takeover work in the same desk. A new proactive conversation
+still selects a signed-in User; guests start their own conversations.
+
 ## Find and answer a request
 
 The **Inbox** opens on unresolved, active conversations across the platform. Select a row to see the conversation beside the list. On a narrow screen the conversation fills the inbox. Use **Back to conversations** to return to the list.

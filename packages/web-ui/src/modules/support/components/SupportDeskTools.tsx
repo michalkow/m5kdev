@@ -22,6 +22,19 @@ export function SupportDeskTools({ state, admin }: { state: SupportState; admin:
     <div className="grid gap-4 rounded-xl border border-border bg-surface p-3 text-sm">
       {admin && (
         <>
+          <dl className="grid gap-1 text-xs">
+            <div>
+              <dt className="text-muted">{t("support.product")}</dt>
+              <dd>{current.experienceId ?? "default"}</dd>
+            </div>
+            {current.guestId && (
+              <div>
+                <dt className="text-muted">{t("support.unverifiedContact")}</dt>
+                <dd>{current.requesterName}</dd>
+                <dd className="break-all">{current.requesterEmail}</dd>
+              </div>
+            )}
+          </dl>
           <label className="grid gap-1 text-xs font-medium">
             {t("support.language")}
             <select

@@ -1,6 +1,22 @@
 import { z } from "zod";
 /** Configuration boundary; provider secrets remain in the owning AI/app composition. */
 export const supportConfigSchema = z.object({
+  guest: z
+    .object({
+      products: z.record(
+        z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/),
+        z.object({
+          experienceId: z.string().min(1).max(100),
+          allowedOrigins: z
+            .array(z.url().refine((value) => new URL(value).origin === value))
+            .min(1),
+        })
+      ),
+      sessionDays: z.number().int().min(1).max(365).optional(),
+      maxSessionsPerHour: z.number().int().min(1).max(10000).optional(),
+      maxSessionsPerClientHour: z.number().int().min(1).max(100).optional(),
+    })
+    .optional(),
   maxAttachments: z.number().int().min(1).max(50).optional(),
   maxFileBytes: z
     .number()

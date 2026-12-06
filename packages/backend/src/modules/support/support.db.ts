@@ -1,17 +1,60 @@
 import { sql } from "drizzle-orm";
-import { boolean, index, integer, jsonb, text, timestamp, uniqueIndex } from "drizzle-orm/pg-core";
+import {
+  boolean,
+  check,
+  index,
+  integer,
+  jsonb,
+  text,
+  timestamp,
+  uniqueIndex,
+} from "drizzle-orm/pg-core";
 import { v4 as uuidv4 } from "uuid";
 import { appDatabaseSchema } from "../../base/database.schema";
 import { users } from "../auth/auth.db";
 
 const instant = (name: string) => timestamp(name, { withTimezone: true, mode: "date" });
+export const supportGuests = appDatabaseSchema.table(
+  "support_guests",
+  {
+    id: text("id").primaryKey().$default(uuidv4),
+    tokenHash: text("token_hash").notNull(),
+    product: text("product").notNull(),
+    experienceId: text("experience_id").notNull(),
+    email: text("email").notNull(),
+    name: text("name"),
+    externalId: text("external_id"),
+    locale: text("locale").notNull().default("en"),
+    clientHash: text("client_hash").notNull(),
+    requestWindowAt: instant("request_window_at")
+      .notNull()
+      .$default(() => new Date()),
+    requestCount: integer("request_count").notNull().default(0),
+    lifecycleVersion: integer("lifecycle_version").notNull().default(0),
+    revokedAt: instant("revoked_at"),
+    expiresAt: instant("expires_at").notNull(),
+    createdAt: instant("created_at")
+      .notNull()
+      .$default(() => new Date()),
+  },
+  (t) => [
+    uniqueIndex("support_guests_token").on(t.tokenHash),
+    index("support_guests_intake").on(t.createdAt, t.clientHash),
+    index("support_guests_expiry").on(t.expiresAt),
+  ]
+);
+
 export const supportCases = appDatabaseSchema.table(
   "support_cases",
   {
     id: text("id").primaryKey().$default(uuidv4),
-    userId: text("user_id")
-      .notNull()
-      .references(() => users.id, { onDelete: "cascade" }),
+    userId: text("user_id").references(() => users.id, { onDelete: "cascade" }),
+    guestId: text("guest_id").references(() => supportGuests.id, { onDelete: "cascade" }),
+    requesterName: text("requester_name"),
+    requesterEmail: text("requester_email"),
+    initiatorGuestId: text("initiator_guest_id").references(() => supportGuests.id, {
+      onDelete: "set null",
+    }),
     initiatorUserId: text("initiator_user_id").references(() => users.id, { onDelete: "set null" }),
     organizationId: text("organization_id"),
     subject: text("subject").notNull(),
@@ -49,7 +92,13 @@ export const supportCases = appDatabaseSchema.table(
   },
   (table) => [
     uniqueIndex("support_cases_request").on(table.initiatorUserId, table.clientId),
+    uniqueIndex("support_cases_guest_request").on(table.initiatorGuestId, table.clientId),
+    check(
+      "support_cases_one_requester",
+      sql`(${table.userId} is null) <> (${table.guestId} is null)`
+    ),
     index("support_cases_requester").on(table.userId, table.updatedAt),
+    index("support_cases_guest").on(table.guestId, table.updatedAt),
     index("support_cases_cohort").on(table.createdAt),
     index("support_cases_snooze").on(table.status, table.snoozedUntil),
     index("support_cases_inactive")
@@ -70,6 +119,9 @@ export const supportMessages = appDatabaseSchema.table(
       .notNull()
       .references(() => supportCases.id, { onDelete: "cascade" }),
     sequence: integer("sequence").notNull(),
+    authorGuestId: text("author_guest_id").references(() => supportGuests.id, {
+      onDelete: "set null",
+    }),
     authorUserId: text("author_user_id").references(() => users.id, { onDelete: "set null" }),
     authorKind: text("author_kind").$type<"user" | "admin" | "ai" | "system">().notNull(),
     body: text("body").notNull(),
@@ -107,6 +159,11 @@ export const supportMessages = appDatabaseSchema.table(
   (table) => [
     uniqueIndex("support_messages_sequence").on(table.caseId, table.sequence),
     uniqueIndex("support_messages_request").on(table.caseId, table.authorUserId, table.clientId),
+    uniqueIndex("support_messages_guest_request").on(
+      table.caseId,
+      table.authorGuestId,
+      table.clientId
+    ),
     index("support_messages_author").on(table.authorUserId),
     index("support_messages_publication").on(table.caseId, table.publishedAt),
   ]
@@ -120,6 +177,9 @@ export const supportEvents = appDatabaseSchema.table(
       .references(() => supportCases.id, { onDelete: "cascade" }),
     sequence: integer("sequence").notNull(),
     type: text("type").notNull(),
+    actorGuestId: text("actor_guest_id").references(() => supportGuests.id, {
+      onDelete: "set null",
+    }),
     actorUserId: text("actor_user_id").references(() => users.id, { onDelete: "set null" }),
     actorKind: text("actor_kind").$type<"user" | "admin" | "ai" | "system">().notNull(),
     occurredAt: instant("occurred_at").notNull(),
@@ -135,16 +195,18 @@ export const supportReads = appDatabaseSchema.table(
     caseId: text("case_id")
       .notNull()
       .references(() => supportCases.id, { onDelete: "cascade" }),
-    userId: text("user_id")
-      .notNull()
-      .references(() => users.id, { onDelete: "cascade" }),
+    userId: text("user_id").references(() => users.id, { onDelete: "cascade" }),
+    guestId: text("guest_id").references(() => supportGuests.id, { onDelete: "cascade" }),
     sequence: integer("sequence").notNull().default(0),
     messageIds: text("message_ids").array().notNull().$type<string[]>().default([]),
     updatedAt: instant("updated_at")
       .notNull()
       .$default(() => new Date()),
   },
-  (table) => [uniqueIndex("support_reads_reader").on(table.caseId, table.userId)]
+  (table) => [
+    uniqueIndex("support_reads_reader").on(table.caseId, table.userId),
+    uniqueIndex("support_reads_guest").on(table.caseId, table.guestId),
+  ]
 );
 
 export const supportReplies = appDatabaseSchema.table("support_replies", {
@@ -164,6 +226,7 @@ export const supportAttachments = appDatabaseSchema.table(
       .notNull()
       .references(() => supportCases.id, { onDelete: "cascade" }),
     fileId: text("file_id").notNull(),
+    guestId: text("guest_id").references(() => supportGuests.id, { onDelete: "set null" }),
     userId: text("user_id").references(() => users.id, { onDelete: "set null" }),
     messageId: text("message_id").references(() => supportMessages.id, { onDelete: "cascade" }),
     createdAt: instant("created_at")
@@ -207,9 +270,8 @@ export const supportWork = appDatabaseSchema.table(
       .notNull()
       .references(() => supportCases.id, { onDelete: "cascade" }),
     messageId: text("message_id").references(() => supportMessages.id, { onDelete: "cascade" }),
-    userId: text("user_id")
-      .notNull()
-      .references(() => users.id, { onDelete: "cascade" }),
+    userId: text("user_id").references(() => users.id, { onDelete: "cascade" }),
+    guestId: text("guest_id").references(() => supportGuests.id, { onDelete: "cascade" }),
     ownerEpoch: integer("owner_epoch").notNull().default(0),
     authorEpoch: integer("author_epoch"),
     purpose: text("purpose").$type<"outbound" | "view" | "detect" | "answer">().notNull(),
@@ -244,6 +306,7 @@ export const supportUsage = appDatabaseSchema.table(
     id: text("id").primaryKey().$default(uuidv4),
     // Current-period allowance reservations survive Case/User cleanup without identity links.
     workId: text("work_id").references(() => supportWork.id, { onDelete: "set null" }),
+    guestId: text("guest_id").references(() => supportGuests.id, { onDelete: "set null" }),
     userId: text("user_id").references(() => users.id, { onDelete: "set null" }),
     kind: text("kind").$type<"translation" | "ai">().notNull(),
     provider: text("provider").notNull(),
@@ -320,9 +383,8 @@ export const supportFeedback = appDatabaseSchema.table(
       .notNull()
       .references(() => supportCases.id, { onDelete: "cascade" }),
     cycle: integer("cycle").notNull(),
-    userId: text("user_id")
-      .notNull()
-      .references(() => users.id, { onDelete: "cascade" }),
+    userId: text("user_id").references(() => users.id, { onDelete: "cascade" }),
+    guestId: text("guest_id").references(() => supportGuests.id, { onDelete: "cascade" }),
     score: integer("score").notNull(),
     handledBy: text("handled_by").$type<"human" | "ai">().notNull(),
     createdAt: instant("created_at")

@@ -5,6 +5,8 @@ title: Support API
 
 The signed-in Support API is available under `/api/v1/support` on the application's API origin. It provides the same operations used by the web widget and Support desk. A React Native widget is not included; native clients can use this JSON interface.
 
+Operators may also enable a separate [Guest Support API](support-guests.md) for external products without local User accounts. Guest tokens do not authenticate the signed-in API below.
+
 ## Authenticate
 
 Use the application's existing Better Auth User credentials. For a native client:

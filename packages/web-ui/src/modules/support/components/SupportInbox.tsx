@@ -81,6 +81,13 @@ export function SupportInbox({
               />
             </TextField>
           </div>
+          <TextField
+            aria-label={t("support.product")}
+            value={filters.supportProduct}
+            onChange={(value) => void state.setFilters({ supportProduct: value })}
+          >
+            <Input placeholder={t("support.product")} />
+          </TextField>
           <details className="text-xs">
             <summary className="flex w-fit cursor-pointer items-center gap-1.5 rounded text-muted hover:text-foreground">
               <ListFilter size={14} />
@@ -190,6 +197,17 @@ export function SupportInbox({
                       : time.format(new Date(item.updatedAt))}
                   </time>
                 </span>
+                {admin && (
+                  <span className="mt-1 block text-[11px] text-muted">
+                    {item.experienceId ?? "default"}
+                    {item.guestId && (
+                      <>
+                        {" "}
+                        · {t("support.unverifiedContact")} · {item.requesterEmail}
+                      </>
+                    )}
+                  </span>
+                )}
                 <span className="mt-1 flex items-center gap-2">
                   <span className="min-w-0 flex-1 truncate text-xs text-muted">
                     {admin

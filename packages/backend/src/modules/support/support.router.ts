@@ -5,10 +5,17 @@ import type { ServerResultAsync } from "../../base/base.dto";
 import type { ServiceProcedureAuthContext } from "../../base/base.service";
 import type { AuthMiddleware, AuthRequest } from "../auth/auth.middleware";
 import { supportSchemas } from "./support.dto";
+import { createSupportGuestRouter } from "./support.guest-router";
 import type { SupportService } from "./support.service";
+import type { SupportGuestConfig } from "./support.types";
 
-export function createSupportRouter(service: SupportService, auth: AuthMiddleware): Router {
+export function createSupportRouter(
+  service: SupportService,
+  auth: AuthMiddleware,
+  guest?: SupportGuestConfig
+): Router {
   const router = Router();
+  if (guest) router.use("/guest/:product", createSupportGuestRouter(service, guest));
   router.use(auth);
   const endpoint =
     <I, O>(

@@ -134,6 +134,9 @@ export class SupportModule extends BaseModule<
   }
   override express({ infra, authMiddleware, services }: ModuleExpressContext<Deps, Services>) {
     if (!authMiddleware) throw new Error("Support requires authenticated HTTP");
-    infra.express.use("/api/v1/support", createSupportRouter(services.support, authMiddleware));
+    infra.express.use(
+      "/api/v1/support",
+      createSupportRouter(services.support, authMiddleware, this.config.guest)
+    );
   }
 }

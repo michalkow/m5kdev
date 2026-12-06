@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { readFile, stat } from "node:fs/promises";
 import {
   DEFAULT_SUPPORT_AI_HANDOFF_MESSAGES,
@@ -25,12 +25,18 @@ import { supportCaseMetrics, supportDistribution } from "./support.metrics";
 import type {
   SupportCaseRow,
   SupportMessageRow,
+  SupportRecipient,
   SupportRepository,
   SupportTransaction,
   SupportWorkRow,
 } from "./support.repository";
 import { createSupportDocumentationTools, SupportExecutionLimitError } from "./support.tools";
-import type { SupportConfig, SupportDocumentationSource } from "./support.types";
+import type {
+  SupportConfig,
+  SupportContext,
+  SupportDocumentationSource,
+  SupportPrincipal,
+} from "./support.types";
 
 const canonical = (value: unknown): unknown =>
   Array.isArray(value)
@@ -83,6 +89,147 @@ export class SupportService extends BasePermissionService<
     return ok(undefined);
   }
 
+  private async resolvePrincipal(ctx: SupportContext): ServerResultAsync<SupportPrincipal> {
+    if (ctx.guest) {
+      if (ctx.actor || !this.config.guest?.products[ctx.guest.product])
+        return this.error("UNAUTHORIZED", "Guest support session is unavailable");
+      const found = await this.repository.support.guestByToken(
+        createHash("sha256").update(ctx.guest.token).digest("hex"),
+        ctx.guest.product
+      );
+      if (found.isErr()) return err(found.error);
+      const guest = found.value;
+      if (
+        !guest ||
+        guest.revokedAt ||
+        guest.expiresAt <= new Date() ||
+        guest.experienceId !== this.config.guest.products[ctx.guest.product].experienceId
+      )
+        return this.error("UNAUTHORIZED", "Guest support session expired or unavailable");
+      if (guest.requestCount > 120)
+        return this.error(
+          "TOO_MANY_REQUESTS",
+          "Support request allowance reached; retry in one minute"
+        );
+      return ok({
+        kind: "guest",
+        actor: null,
+        userId: null,
+        guestId: guest.id,
+        userRole: "guest",
+        organizationId: null,
+        experienceId: guest.experienceId,
+        name: guest.name,
+        email: guest.email,
+      });
+    }
+    if (!ctx.actor) return this.error("UNAUTHORIZED", "Support session required");
+    const checked = await this.checkIdentity(ctx.actor);
+    if (checked.isErr()) return err(checked.error);
+    return ok({
+      kind: "user",
+      actor: ctx.actor,
+      userId: ctx.actor.userId,
+      guestId: null,
+      userRole: ctx.actor.userRole,
+      organizationId: ctx.actor.organizationId,
+      experienceId: null,
+    });
+  }
+  private principalPermission(
+    principal: SupportPrincipal,
+    action: string,
+    current?: { userId: string | null; guestId?: string | null; experienceId?: string | null }
+  ): boolean {
+    if (principal.kind === "user") return this.checkPermission(principal.actor, action, current);
+    return Boolean(
+      current &&
+        current.guestId === principal.guestId &&
+        current.experienceId === principal.experienceId &&
+        (action === "read" || action === "write")
+    );
+  }
+  private principalAccess(
+    principal: SupportPrincipal,
+    action: string,
+    current?: { userId: string | null; guestId?: string | null; experienceId?: string | null }
+  ): import("../../base/base.dto").ServerResult<true> {
+    return this.principalPermission(principal, action, current)
+      ? ok(true)
+      : this.error("FORBIDDEN", "Support Case belongs to another requester");
+  }
+  private async lockRecipient(
+    owner: { userId: string | null; guestId?: string | null },
+    tx: SupportTransaction
+  ): Promise<SupportRecipient | undefined> {
+    const recipient = await this.repository.support.lockRecipient(owner, tx);
+    if (
+      recipient?.kind === "guest" &&
+      this.config.guest?.products[recipient.product ?? ""]?.experienceId !== recipient.experienceId
+    )
+      return undefined;
+    return recipient;
+  }
+  private recipientAuthorized(
+    recipient: SupportRecipient | undefined,
+    current: SupportCaseRow | undefined
+  ): boolean {
+    if (!recipient || !current || recipient.closedAt || recipient.banned) return false;
+    if (recipient.kind === "guest")
+      return current.guestId === recipient.id && current.experienceId === recipient.experienceId;
+    return this.checkPermission(
+      createServiceActor({ userId: recipient.id, userRole: recipient.role ?? "user" }),
+      "write",
+      current
+    );
+  }
+  async createGuestSession(
+    input: {
+      product: string;
+      email: string;
+      name?: string;
+      externalId?: string;
+      uiLocale?: string;
+    },
+    client: string
+  ): ServerResultAsync<{ token: string; expiresAt: Date }> {
+    const parsed = z
+      .object({
+        product: z.string().min(1).max(64),
+        email: z.email().max(254),
+        name: z.string().trim().min(1).max(200).optional(),
+        externalId: z.string().trim().min(1).max(200).optional(),
+        uiLocale: z.string().min(2).max(35).optional(),
+      })
+      .safeParse(input);
+    if (!parsed.success) return this.error("BAD_REQUEST", "Provide valid support contact details");
+    const product = this.config.guest?.products[parsed.data.product];
+    if (!product) return this.error("NOT_FOUND", "Guest support product is unavailable");
+    const token = randomBytes(32).toString("base64url");
+    const expiresAt = new Date(Date.now() + (this.config.guest?.sessionDays ?? 30) * 86400000);
+    const created = await this.repository.support.createGuest(
+      {
+        tokenHash: createHash("sha256").update(token).digest("hex"),
+        product: parsed.data.product,
+        experienceId: product.experienceId,
+        email: parsed.data.email,
+        name: parsed.data.name,
+        externalId: parsed.data.externalId,
+        locale: parsed.data.uiLocale ?? this.locales[0],
+        clientHash: createHash("sha256").update(client).digest("hex"),
+        expiresAt,
+      },
+      {
+        global: this.config.guest?.maxSessionsPerHour ?? 100,
+        client: this.config.guest?.maxSessionsPerClientHour ?? 10,
+      }
+    );
+    if (created.isErr()) return err(created.error);
+    if (!created.value)
+      return this.error("TOO_MANY_REQUESTS", "Support session intake allowance reached");
+    return ok({ token, expiresAt });
+  }
+
   private dispatchWork: (() => Promise<unknown>) | undefined;
   bindWorkDispatcher(dispatch: () => Promise<unknown>): void {
     this.dispatchWork = dispatch;
@@ -90,8 +237,8 @@ export class SupportService extends BasePermissionService<
 
   private async notify(
     id: string,
-    userId: string,
-    actingUserId: string,
+    userId: string | null,
+    actingUserId: string | null,
     options: { dispatchWork?: boolean } = {}
   ): Promise<void> {
     if (options.dispatchWork !== false && this.dispatchWork)
@@ -102,9 +249,9 @@ export class SupportService extends BasePermissionService<
     const staff = await this.repository.support.staffUserIds();
     if (staff.isErr()) return;
     this.service.auth.batchUserEmit({
-      userIds: [...new Set([userId, ...staff.value.map((user) => user.id)])].filter(
-        (value) => value !== actingUserId
-      ),
+      userIds: [
+        ...new Set([...(userId ? [userId] : []), ...staff.value.map((user) => user.id)]),
+      ].filter((value) => value !== actingUserId),
       resource: "support.case",
       id,
       change: "updated",
@@ -112,16 +259,21 @@ export class SupportService extends BasePermissionService<
     });
   }
 
-  readonly createCase = this.procedure("createCase")
+  readonly createCase = this.procedure<unknown, SupportContext>("createCase")
     .input(supportCreateCaseSchema, true)
     .output(supportSchemas.output.case)
-    .requireAuth("user")
-    .use("identity", ({ ctx }) => this.checkIdentity(ctx.actor))
-    .handle(async ({ input, ctx }) => {
-      const userId = input.userId ?? ctx.actor.userId;
-      const permission = this.accessGuard(ctx.actor, "write", { userId });
+    .use("identity", ({ ctx }) => this.resolvePrincipal(ctx))
+    .handle(async ({ input, ctx, state }) => {
+      if (state.identity.kind === "guest" && (input.userId || input.experienceId))
+        return this.error("FORBIDDEN", "Guest identity and product are bound to the session");
+      const userId = input.userId ?? state.identity.userId;
+      const permission = this.principalAccess(state.identity, "write", {
+        userId,
+        guestId: state.identity.guestId,
+        experienceId: state.identity.experienceId,
+      });
       if (permission.isErr()) return err(permission.error);
-      if (userId !== ctx.actor.userId) {
+      if (userId && userId !== state.identity.userId) {
         const target = await this.repository.support.currentUser(userId);
         if (target.isErr()) return err(target.error);
         if (!target.value || target.value.closedAt)
@@ -129,18 +281,21 @@ export class SupportService extends BasePermissionService<
       }
       const settings = await this.readSettings();
       if (settings.isErr()) return err(settings.error);
-      const working = await this.repository.support.workingLocale(ctx.actor.userId);
+      const working = state.identity.userId
+        ? await this.repository.support.workingLocale(state.identity.userId)
+        : ok(null);
       if (working.isErr()) return err(working.error);
       const requestHash = hash({ ...input, userId });
       const result = await this.repository.support.transaction(async (tx) => {
         await this.repository.support.lockRequest(
-          `${ctx.actor.userId}:create:${input.clientId}`,
+          `${state.identity.kind}:${state.identity.userId ?? state.identity.guestId}:create:${input.clientId}`,
           tx
         );
         const existing = await this.repository.support.findRequest(
-          ctx.actor.userId,
+          state.identity.userId,
           input.clientId,
-          tx
+          tx,
+          state.identity.guestId
         );
         if (existing) {
           if (existing.requestHash !== requestHash)
@@ -149,8 +304,8 @@ export class SupportService extends BasePermissionService<
           return existing;
         }
         const now = new Date();
-        const authorKind = ctx.actor.userRole === "admin" && input.userId ? "admin" : "user";
-        const recipient = await this.repository.support.lockUser(userId, tx);
+        const authorKind = state.identity.userRole === "admin" && input.userId ? "admin" : "user";
+        const recipient = await this.lockRecipient({ userId, guestId: state.identity.guestId }, tx);
         if (!recipient || recipient.closedAt || recipient.banned)
           throw this.error("BAD_REQUEST", "Support recipient is unavailable").error;
         const uiLocale = (
@@ -168,14 +323,19 @@ export class SupportService extends BasePermissionService<
         const created = await this.repository.support.insertCase(
           {
             userId,
-            initiatorUserId: ctx.actor.userId,
+            guestId: state.identity.guestId,
+            requesterName: state.identity.kind === "guest" ? state.identity.name : null,
+            requesterEmail: state.identity.kind === "guest" ? state.identity.email : null,
+            initiatorGuestId: state.identity.guestId,
+            initiatorUserId: state.identity.userId,
             subject: input.subject ?? "",
             uiLocale,
             experienceId:
-              typeof ctx.experience === "object" && ctx.experience && "id" in ctx.experience
+              state.identity.experienceId ??
+              (typeof ctx.experience === "object" && ctx.experience && "id" in ctx.experience
                 ? String(ctx.experience.id)
-                : (input.experienceId ?? "default"),
-            organizationId: ctx.actor.userId === userId ? ctx.actor.organizationId : null,
+                : (input.experienceId ?? "default")),
+            organizationId: state.identity.userId === userId ? state.identity.organizationId : null,
             origin: authorKind,
             waitingOn: authorKind === "admin" && !translating ? "user" : "support",
             handling: authorKind === "user" && settings.value.ai.enabled ? "ai" : "human",
@@ -190,7 +350,8 @@ export class SupportService extends BasePermissionService<
           {
             caseId: created.id,
             sequence: 1,
-            authorUserId: ctx.actor.userId,
+            authorUserId: state.identity.userId,
+            authorGuestId: state.identity.guestId,
             authorKind,
             body: input.body,
             source: input.source ?? "unknown",
@@ -208,7 +369,8 @@ export class SupportService extends BasePermissionService<
             caseId: created.id,
             sequence: 1,
             type: "case.created",
-            actorUserId: ctx.actor.userId,
+            actorUserId: state.identity.userId,
+            actorGuestId: state.identity.guestId,
             actorKind: authorKind,
             occurredAt: now,
             data: { origin: authorKind },
@@ -277,21 +439,21 @@ export class SupportService extends BasePermissionService<
           );
         return created;
       });
-      if (result.isOk()) await this.notify(result.value.id, result.value.userId, ctx.actor.userId);
+      if (result.isOk())
+        await this.notify(result.value.id, result.value.userId, state.identity.userId);
       return result.map((value) => supportSchemas.output.case.parse(value));
     });
 
-  readonly getCase = this.procedure("getCase")
+  readonly getCase = this.procedure<unknown, SupportContext>("getCase")
     .input(supportSchemas.input.history, true)
     .output(supportSchemas.output.transcript)
-    .requireAuth("user")
-    .use("identity", ({ ctx }) => this.checkIdentity(ctx.actor))
+    .use("identity", ({ ctx }) => this.resolvePrincipal(ctx))
     .loadResource("case", ({ input }) => this.repository.support.findById(input.id))
-    .access({ action: "read", entityStep: "case" })
-    .handle(async ({ input, state, ctx }) => {
+    .use("access", ({ state }) => this.principalAccess(state.identity, "read", state.case))
+    .handle(async ({ input, state }) => {
       const messages = await this.repository.support.messages(
         state.case.id,
-        ctx.actor.userRole === "admin",
+        state.identity.userRole === "admin",
         {
           beforeSequence: input.beforeSequence,
           throughSequence: state.case.lastSequence,
@@ -301,8 +463,9 @@ export class SupportService extends BasePermissionService<
       if (messages.isErr()) return err(messages.error);
       const unread = await this.repository.support.unread(
         state.case.id,
-        ctx.actor.userId,
-        ctx.actor.userRole === "admin"
+        state.identity.userId,
+        state.identity.userRole === "admin",
+        state.identity.guestId
       );
       if (unread.isErr()) return err(unread.error);
       const assignedTags = await this.repository.support.assignedTags(input.id);
@@ -326,12 +489,11 @@ export class SupportService extends BasePermissionService<
       });
     });
 
-  readonly listCases = this.procedure("listCases")
+  readonly listCases = this.procedure<unknown, SupportContext>("listCases")
     .input(supportListSchema, true)
     .output(supportSchemas.output.list)
-    .requireAuth("user")
-    .use("identity", ({ ctx }) => this.checkIdentity(ctx.actor))
-    .handle(async ({ input, ctx }) => {
+    .use("identity", ({ ctx }) => this.resolvePrincipal(ctx))
+    .handle(async ({ input, state }) => {
       let after: { updatedAt: Date; id: string } | undefined;
       if (input.cursor) {
         try {
@@ -343,17 +505,19 @@ export class SupportService extends BasePermissionService<
         }
       }
       const result = await this.repository.support.list(
-        this.checkPermission(ctx.actor, "read") ? null : ctx.actor.userId,
+        this.principalPermission(state.identity, "read") ? null : state.identity.userId,
         input,
-        after
+        after,
+        state.identity.guestId
       );
       if (result.isErr()) return err(result.error);
       const page = result.value.slice(0, input.limit);
-      const rows = this.filterPermission(ctx.actor, "read", page);
+      const rows = page.filter((row) => this.principalPermission(state.identity, "read", row));
       const unread = await this.repository.support.unreadCounts(
         rows.map((row) => row.id),
-        ctx.actor.userId,
-        ctx.actor.userRole === "admin"
+        state.identity.userId,
+        state.identity.userRole === "admin",
+        state.identity.guestId
       );
       if (unread.isErr()) return err(unread.error);
       const counts = new Map(unread.value.map((row) => [row.caseId, row.total]));
@@ -373,24 +537,27 @@ export class SupportService extends BasePermissionService<
       });
     });
 
-  readonly sendMessage = this.procedure("sendMessage")
+  readonly sendMessage = this.procedure<unknown, SupportContext>("sendMessage")
     .input(supportSendMessageSchema, true)
     .output(supportSchemas.output.message)
-    .requireAuth("user")
-    .use("identity", ({ ctx }) => this.checkIdentity(ctx.actor))
+    .use("identity", ({ ctx }) => this.resolvePrincipal(ctx))
     .loadResource("case", ({ input }) => this.repository.support.findById(input.id))
-    .access({ action: "write", entityStep: "case" })
-    .handle(async ({ input, ctx, state }) => {
+    .use("access", ({ state }) => this.principalAccess(state.identity, "write", state.case))
+    .handle(async ({ input, state }) => {
       const settings = await this.readSettings();
       if (settings.isErr()) return err(settings.error);
-      const working = await this.repository.support.workingLocale(ctx.actor.userId);
+      const working = state.identity.userId
+        ? await this.repository.support.workingLocale(state.identity.userId)
+        : ok(null);
       if (working.isErr()) return err(working.error);
-      if (input.visibility === "internal" && ctx.actor.userRole !== "admin")
+      if (state.identity.kind === "guest" && input.preview)
+        return this.error("FORBIDDEN", "Guest messages cannot be publication previews");
+      if (input.visibility === "internal" && state.identity.userRole !== "admin")
         return this.error("FORBIDDEN", "Internal notes require platform administration");
       const result = await this.repository.support.transaction(async (tx) => {
         const current = await this.repository.support.lockCase(input.id, tx);
         if (!current) throw this.error("NOT_FOUND", "Support Case not found").error;
-        const recipient = await this.repository.support.lockUser(current.userId, tx);
+        const recipient = await this.lockRecipient(current, tx);
         if (input.visibility === "public" && (!recipient || recipient.closedAt || recipient.banned))
           throw this.error("FORBIDDEN", "Support recipient is unavailable").error;
         const requestHash = hash({
@@ -403,9 +570,10 @@ export class SupportService extends BasePermissionService<
         });
         const existing = await this.repository.support.findMessage(
           input.id,
-          ctx.actor.userId,
+          state.identity.userId,
           input.clientId,
-          tx
+          tx,
+          state.identity.guestId
         );
         if (existing) {
           if (existing.requestHash !== requestHash)
@@ -423,7 +591,11 @@ export class SupportService extends BasePermissionService<
         if (
           attachments.length !== new Set(input.attachmentIds).size ||
           attachments.some(
-            (file) => file.userId !== ctx.actor.userId || file.messageId || file.revokedAt
+            (file) =>
+              file.userId !== state.identity.userId ||
+              file.guestId !== state.identity.guestId ||
+              file.messageId ||
+              file.revokedAt
           )
         )
           throw this.error("FORBIDDEN", "Attachment is not an unused upload for this Case").error;
@@ -433,15 +605,17 @@ export class SupportService extends BasePermissionService<
               .error;
           const sealed = await this.service.file.sealForSharing(
             attachment.fileId,
-            ctx.actor.userId,
+            state.identity.kind === "guest"
+              ? { guestId: state.identity.guestId }
+              : state.identity.userId,
             this.config.maxFileBytes ?? 10 * 1024 * 1024
           );
           if (sealed.isErr()) throw sealed.error;
         }
         const now = new Date();
         const authorKind =
-          ctx.actor.userRole === "admin" &&
-          (ctx.actor.userId !== current.userId || input.visibility === "internal")
+          state.identity.userRole === "admin" &&
+          (state.identity.userId !== current.userId || input.visibility === "internal")
             ? "admin"
             : "user";
         const sourceLocale =
@@ -470,7 +644,7 @@ export class SupportService extends BasePermissionService<
           current.status === "open" &&
           current.handling === "ai" &&
           authorKind === "user" &&
-          current.userId === ctx.actor.userId &&
+          current.userId === state.identity.userId &&
           input.attachmentIds.length === 0 &&
           /^ok(?:ay)?[.!]?$/i.test(input.body.trim());
         const offer = confirming
@@ -480,7 +654,8 @@ export class SupportService extends BasePermissionService<
           {
             caseId: input.id,
             sequence: current.lastSequence + 1,
-            authorUserId: ctx.actor.userId,
+            authorUserId: state.identity.userId,
+            authorGuestId: state.identity.guestId,
             authorKind,
             body: input.body,
             source: input.source ?? "unknown",
@@ -505,7 +680,8 @@ export class SupportService extends BasePermissionService<
                 : translating
                   ? "message.accepted"
                   : "message.published",
-            actorUserId: ctx.actor.userId,
+            actorUserId: state.identity.userId,
+            actorGuestId: state.identity.guestId,
             actorKind: authorKind,
             occurredAt: now,
             data: {
@@ -610,17 +786,16 @@ export class SupportService extends BasePermissionService<
           );
         return message;
       });
-      if (result.isOk()) await this.notify(input.id, state.case.userId, ctx.actor.userId);
+      if (result.isOk()) await this.notify(input.id, state.case.userId, state.identity.userId);
       return result.map((value) => supportSchemas.output.message.parse(value));
     });
-  readonly sync = this.procedure("sync")
+  readonly sync = this.procedure<unknown, SupportContext>("sync")
     .input(supportSchemas.input.sync, true)
     .output(supportSchemas.output.sync)
-    .requireAuth("user")
-    .use("identity", ({ ctx }) => this.checkIdentity(ctx.actor))
+    .use("identity", ({ ctx }) => this.resolvePrincipal(ctx))
     .loadResource("case", ({ input }) => this.repository.support.findById(input.id))
-    .access({ action: "read", entityStep: "case" })
-    .handle(async ({ input, ctx, state }) => {
+    .use("access", ({ state }) => this.principalAccess(state.identity, "read", state.case))
+    .handle(async ({ input, state }) => {
       let after = 0;
       if (input.cursor) {
         try {
@@ -642,7 +817,7 @@ export class SupportService extends BasePermissionService<
       );
       if (result.isErr()) return err(result.error);
       const page = result.value.slice(0, input.limit);
-      const admin = ctx.actor.userRole === "admin";
+      const admin = state.identity.userRole === "admin";
       const changes = page.filter((event) => admin || event.data.visibility !== "internal");
       const sequences = changes
         .map((event) =>
@@ -657,7 +832,12 @@ export class SupportService extends BasePermissionService<
       if (messages.isErr()) return err(messages.error);
       const through =
         result.value.length > input.limit ? page[page.length - 1].sequence : state.case.version;
-      const unread = await this.repository.support.unread(input.id, ctx.actor.userId, admin);
+      const unread = await this.repository.support.unread(
+        input.id,
+        state.identity.userId,
+        admin,
+        state.identity.guestId
+      );
       if (unread.isErr()) return err(unread.error);
       return ok({
         case: supportSchemas.output.case.parse({ ...state.case, unreadCount: unread.value }),
@@ -679,14 +859,13 @@ export class SupportService extends BasePermissionService<
       });
     });
 
-  readonly markRead = this.procedure("markRead")
+  readonly markRead = this.procedure<unknown, SupportContext>("markRead")
     .input(supportSchemas.input.markRead, true)
     .output(supportSchemas.output.markRead)
-    .requireAuth("user")
-    .use("identity", ({ ctx }) => this.checkIdentity(ctx.actor))
+    .use("identity", ({ ctx }) => this.resolvePrincipal(ctx))
     .loadResource("case", ({ input }) => this.repository.support.findById(input.id))
-    .access({ action: "read", entityStep: "case" })
-    .handle(({ input, ctx }) =>
+    .use("access", ({ state }) => this.principalAccess(state.identity, "read", state.case))
+    .handle(({ input, state }) =>
       this.repository.support.transaction(async (tx) => {
         const current = await this.repository.support.lockCase(input.id, tx);
         if (!current) throw this.error("NOT_FOUND", "Support Case not found").error;
@@ -703,7 +882,7 @@ export class SupportService extends BasePermissionService<
             (message) =>
               !message.publishedAt ||
               message.sequence > input.throughSequence ||
-              (ctx.actor.userRole !== "admin" && message.visibility !== "public")
+              (state.identity.userRole !== "admin" && message.visibility !== "public")
           )
         )
           throw this.error(
@@ -712,10 +891,11 @@ export class SupportService extends BasePermissionService<
           ).error;
         return this.repository.support.markRead(
           input.id,
-          ctx.actor.userId,
+          state.identity.userId,
           input.throughSequence,
           input.messageIds,
-          tx
+          tx,
+          state.identity.guestId
         );
       })
     );
@@ -943,14 +1123,13 @@ export class SupportService extends BasePermissionService<
     }
     return ok(count);
   }
-  readonly initiateAttachment = this.procedure("initiateAttachment")
+  readonly initiateAttachment = this.procedure<unknown, SupportContext>("initiateAttachment")
     .input(supportSchemas.input.upload, true)
     .output(supportSchemas.output.upload)
-    .requireAuth("user")
-    .use("identity", ({ ctx }) => this.checkIdentity(ctx.actor))
+    .use("identity", ({ ctx }) => this.resolvePrincipal(ctx))
     .loadResource("case", ({ input }) => this.repository.support.findById(input.id))
-    .access({ action: "write", entityStep: "case" })
-    .handle(async ({ input, ctx }) => {
+    .use("access", ({ state }) => this.principalAccess(state.identity, "write", state.case))
+    .handle(async ({ input, state }) => {
       if (input.sizeBytes > (this.config.maxFileBytes ?? 10 * 1024 * 1024))
         return this.error("BAD_REQUEST", "File exceeds the allowed size");
       if (!this.service.file)
@@ -959,14 +1138,21 @@ export class SupportService extends BasePermissionService<
         originalName: input.originalName,
         contentType: input.contentType,
         sizeBytes: input.sizeBytes,
-        userId: ctx.actor.userId,
+        ...(state.identity.kind === "guest"
+          ? { guestId: state.identity.guestId }
+          : { userId: state.identity.userId }),
       });
       if (upload.isErr()) return err(upload.error);
       const reserved = await this.repository.support.transaction(async (tx) => {
         const current = await this.repository.support.lockCase(input.id, tx);
         if (!current) throw this.error("NOT_FOUND", "Support Case not found").error;
         return this.repository.support.reserveAttachmentTx(
-          { caseId: input.id, fileId: upload.value.fileId, userId: ctx.actor.userId },
+          {
+            caseId: input.id,
+            fileId: upload.value.fileId,
+            userId: state.identity.userId,
+            guestId: state.identity.guestId,
+          },
           tx
         );
       });
@@ -976,14 +1162,13 @@ export class SupportService extends BasePermissionService<
       }
       return ok({ fileId: upload.value.fileId, url: upload.value.url });
     });
-  readonly downloadAttachment = this.procedure("downloadAttachment")
+  readonly downloadAttachment = this.procedure<unknown, SupportContext>("downloadAttachment")
     .input(supportSchemas.input.download, true)
     .output(supportSchemas.output.download)
-    .requireAuth("user")
-    .use("identity", ({ ctx }) => this.checkIdentity(ctx.actor))
+    .use("identity", ({ ctx }) => this.resolvePrincipal(ctx))
     .loadResource("case", ({ input }) => this.repository.support.findById(input.id))
-    .access({ action: "read", entityStep: "case" })
-    .handle(async ({ input, ctx }) => {
+    .use("access", ({ state }) => this.principalAccess(state.identity, "read", state.case))
+    .handle(async ({ input, state }) => {
       const result = await this.repository.support.attachment(input.id, input.fileId);
       if (result.isErr()) return err(result.error);
       const row = result.value;
@@ -991,7 +1176,7 @@ export class SupportService extends BasePermissionService<
         !row ||
         row.message.redactedAt ||
         !row.message.publishedAt ||
-        (row.message.visibility === "internal" && ctx.actor.userRole !== "admin")
+        (row.message.visibility === "internal" && state.identity.userRole !== "admin")
       )
         return this.error("NOT_FOUND", "Attachment not available");
       if (!this.service.file)
@@ -1242,14 +1427,13 @@ export class SupportService extends BasePermissionService<
       if (result.isOk()) await this.notify(input.id, result.value.userId, ctx.actor.userId);
       return result.map((row) => supportSchemas.output.case.parse(row));
     });
-  readonly requestTranslation = this.procedure("requestTranslation")
+  readonly requestTranslation = this.procedure<unknown, SupportContext>("requestTranslation")
     .input(supportSchemas.input.translate, true)
     .output(supportSchemas.output.work)
-    .requireAuth("user")
-    .use("identity", ({ ctx }) => this.checkIdentity(ctx.actor))
+    .use("identity", ({ ctx }) => this.resolvePrincipal(ctx))
     .loadResource("case", ({ input }) => this.repository.support.findById(input.id))
-    .access({ action: "read", entityStep: "case" })
-    .handle(async ({ input, ctx }) => {
+    .use("access", ({ state }) => this.principalAccess(state.identity, "read", state.case))
+    .handle(async ({ input, state }) => {
       const settings = await this.readSettings();
       if (settings.isErr()) return err(settings.error);
       if (!settings.value.translation.enabled || !this.supportsLanguage(input.locale))
@@ -1263,7 +1447,7 @@ export class SupportService extends BasePermissionService<
           message.caseId !== input.id ||
           message.redactedAt ||
           !message.publishedAt ||
-          (message.visibility === "internal" && ctx.actor.userRole !== "admin")
+          (message.visibility === "internal" && state.identity.userRole !== "admin")
         )
           throw this.error("NOT_FOUND", "Support Message unavailable").error;
         const work = await this.repository.support.queueWork(
@@ -1285,7 +1469,7 @@ export class SupportService extends BasePermissionService<
     current: SupportCaseRow,
     message: SupportMessageRow,
     text: string,
-    actor: { userId?: string; kind: "admin" | "system" },
+    actor: { userId?: string | null; guestId?: string | null; kind: "admin" | "system" },
     tx: SupportTransaction
   ) {
     if (message.redactedAt || message.publishedAt)
@@ -1416,7 +1600,7 @@ export class SupportService extends BasePermissionService<
         const author = message.authorUserId
           ? await this.repository.support.lockUser(message.authorUserId, tx)
           : null;
-        const recipient = await this.repository.support.lockUser(current.userId, tx);
+        const recipient = await this.lockRecipient(current, tx);
         if (
           !author ||
           author.role !== "admin" ||
@@ -1502,7 +1686,7 @@ export class SupportService extends BasePermissionService<
         const message = work.messageId
           ? await this.repository.support.message(work.messageId, tx)
           : null;
-        const recipient = await this.repository.support.lockUser(work.userId, tx);
+        const recipient = await this.lockRecipient(work, tx);
         const author = message?.authorUserId
           ? await this.repository.support.lockUser(message.authorUserId, tx)
           : null;
@@ -1594,7 +1778,8 @@ export class SupportService extends BasePermissionService<
           month,
           day,
           now,
-          tx
+          tx,
+          work.guestId
         );
         if (counts.monthly >= budget.monthlyCalls || counts.daily >= budget.dailyUserCalls) {
           await this.repository.support.updateWork(
@@ -1665,7 +1850,7 @@ export class SupportService extends BasePermissionService<
         if (!latest || latest.state !== "running" || latest.attempts !== work.attempts) return;
         const current = await this.repository.support.lockCase(work.caseId, tx);
         const source = await this.repository.support.message(message.id, tx);
-        const recipient = await this.repository.support.lockUser(work.userId, tx);
+        const recipient = await this.lockRecipient(work, tx);
         const author = source?.authorUserId
           ? await this.repository.support.lockUser(source.authorUserId, tx)
           : null;
@@ -2085,14 +2270,13 @@ export class SupportService extends BasePermissionService<
       tx
     );
   }
-  readonly requestHuman = this.procedure("requestHuman")
+  readonly requestHuman = this.procedure<unknown, SupportContext>("requestHuman")
     .input(supportSchemas.input.read, true)
     .output(supportSchemas.output.case)
-    .requireAuth("user")
-    .use("identity", ({ ctx }) => this.checkIdentity(ctx.actor))
+    .use("identity", ({ ctx }) => this.resolvePrincipal(ctx))
     .loadResource("case", ({ input }) => this.repository.support.findById(input.id))
-    .access({ action: "write", entityStep: "case" })
-    .handle(async ({ input, ctx, state }) => {
+    .use("access", ({ state }) => this.principalAccess(state.identity, "write", state.case))
+    .handle(async ({ input, state }) => {
       const result = await this.repository.support.transaction(async (tx) => {
         const current = await this.repository.support.lockCase(input.id, tx);
         if (!current) throw this.error("NOT_FOUND", "Support Case not found").error;
@@ -2101,12 +2285,16 @@ export class SupportService extends BasePermissionService<
           current,
           { handling: "human", handlingEpoch: current.handlingEpoch + 1 },
           "handoff.requested",
-          { userId: ctx.actor.userId, kind: ctx.actor.userRole === "admin" ? "admin" : "user" },
+          {
+            userId: state.identity.userId,
+            guestId: state.identity.guestId,
+            kind: state.identity.userRole === "admin" ? "admin" : "user",
+          },
           { reason: "person-requested", cycle: current.cycle },
           tx
         );
       });
-      if (result.isOk()) await this.notify(input.id, state.case.userId, ctx.actor.userId);
+      if (result.isOk()) await this.notify(input.id, state.case.userId, state.identity.userId);
       return result.map((row) => supportSchemas.output.case.parse(row));
     });
 
@@ -2182,15 +2370,9 @@ export class SupportService extends BasePermissionService<
             latest.id === message.id && answerSourceHash(latest) === answerSourceHash(message)
         )
       );
-      const recipient = await this.repository.support.lockUser(work.userId, tx);
+      const recipient = await this.lockRecipient(work, tx);
       const requesterAuthorized = Boolean(
-        current &&
-          recipient &&
-          this.checkPermission(
-            createServiceActor({ userId: recipient.id, userRole: recipient.role ?? "user" }),
-            "write",
-            current
-          )
+        current && recipient && this.recipientAuthorized(recipient, current)
       );
       if (
         !current ||
@@ -2275,7 +2457,8 @@ export class SupportService extends BasePermissionService<
         month,
         day,
         now,
-        tx
+        tx,
+        work.guestId
       );
       if (counts.monthly >= budget.monthlyCalls || counts.daily >= budget.dailyUserCalls) {
         await this.repository.support.updateWork(
@@ -2325,7 +2508,7 @@ export class SupportService extends BasePermissionService<
       );
       const contextValid = async (tx: SupportTransaction): Promise<boolean> => {
         const current = await this.repository.support.lockCase(work.caseId, tx);
-        const recipient = await this.repository.support.lockUser(work.userId, tx);
+        const recipient = await this.lockRecipient(work, tx);
         const active = await this.repository.support.corpusActive(
           corpus.corpus.id,
           docs.applicationVersion,
@@ -2362,11 +2545,7 @@ export class SupportService extends BasePermissionService<
             recipient.lifecycleVersion === work.ownerEpoch &&
             latest?.id === work.messageId &&
             hash(latest.body) === work.sourceHash &&
-            this.checkPermission(
-              createServiceActor({ userId: recipient.id, userRole: recipient.role ?? "user" }),
-              "write",
-              current
-            ) &&
+            this.recipientAuthorized(recipient, current) &&
             active &&
             this.documentationAuthorized(active.manifest)
         );
@@ -2407,7 +2586,8 @@ export class SupportService extends BasePermissionService<
                 new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)),
                 new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate())),
                 now,
-                tx
+                tx,
+                work.guestId
               );
               if (
                 !live.value.ai.enabled ||
@@ -2475,15 +2655,9 @@ export class SupportService extends BasePermissionService<
             latest.id === message.id && answerSourceHash(latest) === answerSourceHash(message)
         )
       );
-      const recipient = await this.repository.support.lockUser(work.userId, tx);
+      const recipient = await this.lockRecipient(work, tx);
       const requesterAuthorized = Boolean(
-        current &&
-          recipient &&
-          this.checkPermission(
-            createServiceActor({ userId: recipient.id, userRole: recipient.role ?? "user" }),
-            "write",
-            current
-          )
+        current && recipient && this.recipientAuthorized(recipient, current)
       );
       const freshSettings = await this.repository.support.settings(tx);
       if (freshSettings.isErr()) throw freshSettings.error;
@@ -2649,20 +2823,23 @@ export class SupportService extends BasePermissionService<
       handledBy: cycle?.handledBy ?? null,
     });
   }
-  readonly rate = this.procedure("rate")
+  readonly rate = this.procedure<unknown, SupportContext>("rate")
     .input(supportSchemas.input.rate, true)
     .output(supportSchemas.output.feedback)
-    .requireAuth("user")
-    .use("identity", ({ ctx }) => this.checkIdentity(ctx.actor))
+    .use("identity", ({ ctx }) => this.resolvePrincipal(ctx))
     .loadResource("case", ({ input }) => this.repository.support.findById(input.id))
-    .access({ action: "write", entityStep: "case" })
-    .handle(async ({ input, ctx }) => {
+    .use("access", ({ state }) => this.principalAccess(state.identity, "write", state.case))
+    .handle(async ({ input, state }) => {
       const settings = await this.readSettings();
       if (settings.isErr()) return err(settings.error);
       if (!settings.value.csatEnabled) return this.error("BAD_REQUEST", "Feedback is disabled");
       return this.repository.support.transaction(async (tx) => {
         const current = await this.repository.support.lockCase(input.id, tx);
-        if (!current || current.userId !== ctx.actor.userId)
+        if (
+          !current ||
+          current.userId !== state.identity.userId ||
+          current.guestId !== state.identity.guestId
+        )
           throw this.error("FORBIDDEN", "Only the requesting User can rate support").error;
         if (current.status !== "resolved" || current.cycle !== input.cycle)
           throw this.error("CONFLICT", "Feedback belongs to a different resolved cycle").error;
@@ -2677,7 +2854,8 @@ export class SupportService extends BasePermissionService<
           {
             caseId: input.id,
             cycle: input.cycle,
-            userId: ctx.actor.userId,
+            userId: state.identity.userId,
+            guestId: state.identity.guestId,
             score: input.score,
             handledBy: cycle.handledBy,
           },
@@ -2687,18 +2865,17 @@ export class SupportService extends BasePermissionService<
           current,
           {},
           "feedback.rated",
-          { userId: ctx.actor.userId, kind: "user" },
+          { userId: state.identity.userId, guestId: state.identity.guestId, kind: "user" },
           { cycle: input.cycle, score: input.score },
           tx
         );
         return { cycle: rating.cycle, score: rating.score };
       });
     });
-  readonly getAvailability = this.procedure("getAvailability")
+  readonly getAvailability = this.procedure<unknown, SupportContext>("getAvailability")
     .input(z.object({}), true)
     .output(supportSchemas.output.availability)
-    .requireAuth("user")
-    .use("identity", ({ ctx }) => this.checkIdentity(ctx.actor))
+    .use("identity", ({ ctx }) => this.resolvePrincipal(ctx))
     .handle(async () => {
       const settings = await this.readSettings();
       if (settings.isErr()) return err(settings.error);
@@ -2948,9 +3125,10 @@ export class SupportService extends BasePermissionService<
     return ok(undefined);
   }
   async cleanupRetention(): ServerResultAsync<number> {
-    const allowances = await this.repository.support.transaction((tx) =>
-      this.repository.support.cleanupAllowanceHistory(tx)
-    );
+    const allowances = await this.repository.support.transaction(async (tx) => {
+      await this.repository.support.cleanupAllowanceHistory(tx);
+      await this.repository.support.cleanupExpiredGuests(tx);
+    });
     if (allowances.isErr()) return err(allowances.error);
     const pending = await this.repository.support.purgingCases();
     if (pending.isErr()) return err(pending.error);
@@ -2974,17 +3152,23 @@ export class SupportService extends BasePermissionService<
     }
     return ok(count);
   }
-  readonly getUnreadCount = this.procedure("getUnreadCount")
+  readonly getUnreadCount = this.procedure<unknown, SupportContext>("getUnreadCount")
     .input(z.object({}), true)
     .output(supportSchemas.output.unread)
-    .requireAuth("user")
-    .use("identity", ({ ctx }) => this.checkIdentity(ctx.actor))
-    .access({ action: "read", entities: ({ ctx }) => ({ userId: ctx.actor.userId }) })
-    .handle(({ ctx }) =>
+    .use("identity", ({ ctx }) => this.resolvePrincipal(ctx))
+    .use("access", ({ state }) =>
+      this.principalAccess(state.identity, "read", {
+        userId: state.identity.userId,
+        guestId: state.identity.guestId,
+        experienceId: state.identity.experienceId,
+      })
+    )
+    .handle(({ state }) =>
       this.repository.support.unreadTotal(
-        ctx.actor.userId,
-        ctx.actor.userRole === "admin",
-        this.checkPermission(ctx.actor, "read")
+        state.identity.userId,
+        state.identity.userRole === "admin",
+        this.principalPermission(state.identity, "read"),
+        state.identity.guestId
       )
     );
 }

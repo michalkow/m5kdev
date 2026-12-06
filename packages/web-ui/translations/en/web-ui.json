@@ -702,6 +702,8 @@
       "findStaff": "Choose a teammate",
       "snoozed": "Snoozed",
       "you": "You"
-    }
+    },
+    "product": "Product",
+    "unverifiedContact": "Unverified guest contact"
   }
 }
