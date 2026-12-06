@@ -375,7 +375,7 @@ export type BackendAppConfig = {
     mountPath?: string;
   };
   schema?: AppDbSchema;
-  cors?: (defaults: CorsOptions) => CorsOptions | CorsOptionsDelegate;
+  cors?: (defaults: CorsOptions) => CorsOptions | CorsOptionsDelegate<Request>;
   json?: (defaults: JsonParserOptions) => JsonParserOptions;
   onShutdown?: () => void | Promise<void>;
   spa?: SpaConfig;
