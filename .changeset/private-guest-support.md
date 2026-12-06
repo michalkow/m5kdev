@@ -1,0 +1,9 @@
+---
+"@m5kdev/backend": minor
+"@m5kdev/commons": minor
+"@m5kdev/frontend": minor
+"@m5kdev/web-ui": minor
+"create-m5kdev": minor
+---
+
+Add product-bound guest Support with private device-local tokens, shared customer operations and unverified contact details in the existing desk. Case types now distinguish User and guest ownership with nullable userId; applications must generate the additive requester migration before running the updated backend.
