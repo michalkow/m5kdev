@@ -169,7 +169,7 @@ export class SupportService extends BasePermissionService<
     const recipient = await this.repository.support.lockRecipient(owner, tx);
     if (
       recipient?.kind === "guest" &&
-      getSupportGuestProduct({ config: this.config.guest, product: recipient.product ?? "" })
+      getSupportGuestProduct({ config: this.config.guest, product: recipient.product })
         ?.experienceId !== recipient.experienceId
     )
       return undefined;

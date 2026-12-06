@@ -47,17 +47,27 @@ import {
 const tables = { supportCases, supportMessages, supportEvents, supportReads };
 type Schema = typeof tables;
 export type SupportGuestRow = typeof supportGuests.$inferSelect;
-export type SupportRecipient = {
-  readonly kind: "user" | "guest";
-  readonly id: string;
-  readonly role: string | null;
-  readonly locale: string | null;
-  readonly closedAt: Date | null;
-  readonly banned: boolean | null;
-  readonly lifecycleVersion: number;
-  readonly experienceId?: string;
-  readonly product?: string;
-};
+export type SupportRecipient =
+  | (Readonly<
+      Pick<
+        typeof users.$inferSelect,
+        "id" | "role" | "locale" | "closedAt" | "banned" | "lifecycleVersion"
+      >
+    > & {
+      readonly kind: "user";
+    })
+  | (Readonly<
+      Pick<
+        typeof supportGuests.$inferSelect,
+        "id" | "locale" | "lifecycleVersion" | "experienceId" | "product"
+      >
+    > & {
+      readonly kind: "guest";
+      readonly role: null;
+      readonly closedAt: Date | null;
+      readonly banned: false;
+    });
+
 type Orm = NodePgDatabase<Schema>;
 export type SupportTransaction = NodePgTransaction<Schema, ExtractTablesWithRelations<Schema>>;
 export type SupportCaseRow = InferSelectModel<typeof supportCases>;

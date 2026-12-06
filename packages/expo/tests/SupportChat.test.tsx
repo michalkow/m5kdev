@@ -742,3 +742,99 @@ test("the built public component export starts support without application provi
   ]);
   expect(element.textContent).toContain("Inventory help");
 });
+
+test("explicit new history discards receipts left by an expired read and acknowledges new visible replies", async () => {
+  const oldRecord = { ...record, lastSequence: 3 };
+  const oldAcknowledged = {
+    ...message,
+    id: "old-acknowledged",
+    sequence: 2,
+    authorKind: "admin",
+    body: "Earlier reply",
+  };
+  const oldPending = {
+    ...oldAcknowledged,
+    id: "old-pending",
+    sequence: 3,
+    body: "Reply at expiry",
+  };
+  const newRecord = { ...record, id: "case-new", guestId: "guest-new", lastSequence: 2 };
+  const newReply = {
+    ...message,
+    id: "new-reply",
+    caseId: "case-new",
+    sequence: 2,
+    authorKind: "admin",
+    body: "New support reply",
+  };
+  let fresh = false;
+  const h = harness({
+    stored: session,
+    respond: (path, init) => {
+      if (path === "/sessions") {
+        fresh = true;
+        return { ...session, token: "fresh-private-token" };
+      }
+      if (path.startsWith("/cases?"))
+        return {
+          items: [
+            {
+              ...(fresh ? newRecord : oldRecord),
+              requesterName: "Sam",
+              preview: fresh ? "New question" : "Earlier question",
+            },
+          ],
+          cursor: null,
+        };
+      if (path === "/cases/case-one")
+        return { ...transcript, case: oldRecord, messages: [message, oldAcknowledged, oldPending] };
+      if (path === "/cases") return newRecord;
+      if (path === "/cases/case-new")
+        return {
+          ...transcript,
+          case: newRecord,
+          messages: [
+            { ...message, id: "new-question", caseId: "case-new", body: "New question" },
+            newReply,
+          ],
+          cursor: "new-cursor",
+        };
+      if (path.endsWith("/read")) {
+        const ids = JSON.parse(String(init.body)).messageIds;
+        if (path === "/cases/case-one/read" && ids.includes("old-pending"))
+          return { errorStatus: 401 };
+        if (path === "/cases/case-new/read" && ids.some((id: string) => id.startsWith("old-")))
+          return { errorStatus: 400 };
+        return { sequence: fresh ? 2 : 3 };
+      }
+      return undefined;
+    },
+  });
+  await act(async () => root.render(<SupportChat {...h.props} />));
+  await click("Earlier question");
+  const { showMessages } = await import("./native");
+  await act(async () => showMessages(["old-acknowledged"]));
+  await act(async () => showMessages(["old-pending"]));
+  expect(element.textContent).toContain("Start a new history");
+  expect(h.calls.filter((call) => call.path.endsWith("/read"))).toHaveLength(2);
+  await click("Start a new history");
+  await type("New question");
+  await click("Send");
+  expect(element.textContent).toContain("New support reply");
+  expect(
+    h.calls
+      .filter((call) => call.path === "/cases/case-new/read")
+      .map((call) => JSON.parse(String(call.init.body)).messageIds)
+  ).toEqual([]);
+  await act(async () => showMessages(["new-reply"]));
+  const reads = h.calls.filter((call) => call.path === "/cases/case-new/read");
+  expect(reads).toHaveLength(1);
+  expect(JSON.parse(String(reads[0].init.body))).toEqual({
+    throughSequence: 2,
+    messageIds: ["new-reply"],
+  });
+  expect(reads[0].init.headers).toEqual(
+    expect.objectContaining({ Authorization: "Bearer fresh-private-token" })
+  );
+  expect(element.querySelector('[role="alert"]')).toBeNull();
+});

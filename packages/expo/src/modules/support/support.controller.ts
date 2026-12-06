@@ -351,6 +351,8 @@ export class SupportController {
       this.session = null;
       this.pendingSession = null;
       this.pendingSends.clear();
+      this.viewed.clear();
+      this.acknowledged.clear();
       this.change({
         phase: "ready",
         error: null,
