@@ -86,7 +86,7 @@ export function SupportInbox({
             value={filters.supportProduct}
             onChange={(value) => void state.setFilters({ supportProduct: value })}
           >
-            <Input placeholder={t("support.product")} />
+            <Input placeholder={t("support.product")} maxLength={100} />
           </TextField>
           <details className="text-xs">
             <summary className="flex w-fit cursor-pointer items-center gap-1.5 rounded text-muted hover:text-foreground">
@@ -199,7 +199,7 @@ export function SupportInbox({
                 </span>
                 {admin && (
                   <span className="mt-1 block text-[11px] text-muted">
-                    {item.experienceId ?? "default"}
+                    {item.guestProduct ?? item.experienceId ?? "default"}
                     {item.guestId && (
                       <>
                         {" "}

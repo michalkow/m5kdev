@@ -56,7 +56,7 @@ strings. `GET /openapi.json` describes the complete guest contract.
 
 List and history requests accept `limit` and their returned paging cursor or
 `beforeSequence`. After reading a case, retain its change `cursor`; pass it to
-`/changes` and follow `hasMore` serially until caught up. Apply messages by ID and
+`/cases/{id}/changes` and follow `hasMore` serially until caught up. Apply messages by ID and
 advance the cursor only after applying the response. Render `publishedBody ?? body`
 and a tombstone for `redactedAt`. Include public System messages explaining
 human handoff. Private notes and unpublished replies are excluded.
@@ -64,7 +64,7 @@ human handoff. Private notes and unpublished replies are excluded.
 Poll serially only while the support screen is active. Stop on background, hidden
 browser tabs, unmount and logout. Guest clients use HTTP synchronization; they do
 not subscribe to authenticated User server events. Send only displayed
-`messageIds` and their `throughSequence` to `/read`, up to 100 message IDs.
+`messageIds` and their `throughSequence` to `/cases/{id}/read`, up to 100 message IDs.
 
 Reserve attachments with `originalName`, `contentType` and `sizeBytes`. PUT bytes to
 the returned upload `url`, then include its `fileId` in the reply. Default limits
@@ -73,7 +73,8 @@ limits. JPEG, PNG, WebP, PDF and UTF-8 text/log files are supported. Actual byte
 are checked before publication. Download through the API so case privacy,
 publication and redaction are rechecked.
 
-Send `POST /human` with an empty object to request a person. Send `/feedback` with
+Send `POST /cases/{id}/human` with an empty object to request a person. Send
+`POST /cases/{id}/feedback` with
 `cycle` and `score` (`-1`, `0` or `1`) only when the transcript's feedback is
 eligible. Staff assignment, settings, redaction, documentation management and
 state/language controls are not guest operations.
@@ -85,7 +86,9 @@ state/language controls are not guest operations.
 The token is missing, invalid, expired or belongs to another product. Keep any
 unsent draft and explain that a new history is needed. Never attempt email-based
 recovery or repeatedly create sessions. Starting a new history does not restore
-old conversations.
+old conversations. Once access expires, new public replies and automation stop
+for that history, while staff retain authorized access to its existing records.
+Start a new history and send a new request if further help is needed.
 
 ### Why did access return 403 or 404?
 

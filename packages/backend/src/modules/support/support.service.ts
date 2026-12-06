@@ -123,6 +123,7 @@ export class SupportService extends BasePermissionService<
         userRole: "guest",
         organizationId: null,
         experienceId: guest.experienceId,
+        product: guest.product,
         name: guest.name,
         email: guest.email,
       });
@@ -296,7 +297,9 @@ export class SupportService extends BasePermissionService<
       const requestHash = hash({ ...input, userId });
       const result = await this.repository.support.transaction(async (tx) => {
         await this.repository.support.lockRequest(
-          `${state.identity.kind}:${state.identity.userId ?? state.identity.guestId}:create:${input.clientId}`,
+          state.identity.kind === "user"
+            ? `${state.identity.userId}:create:${input.clientId}`
+            : `guest:${state.identity.guestId}:create:${input.clientId}`,
           tx
         );
         const existing = await this.repository.support.findRequest(
@@ -317,7 +320,7 @@ export class SupportService extends BasePermissionService<
         if (!recipient || recipient.closedAt || recipient.banned)
           throw this.error("BAD_REQUEST", "Support recipient is unavailable").error;
         const uiLocale = (
-          recipient.locale ??
+          (recipient.kind === "guest" ? (input.uiLocale ?? recipient.locale) : recipient.locale) ??
           (authorKind === "user" ? input.uiLocale : undefined) ??
           this.locales[0]
         ).replaceAll("_", "-");
@@ -449,7 +452,12 @@ export class SupportService extends BasePermissionService<
       });
       if (result.isOk())
         await this.notify(result.value.id, result.value.userId, state.identity.userId);
-      return result.map((value) => supportSchemas.output.case.parse(value));
+      return result.map((value) =>
+        supportSchemas.output.case.parse({
+          ...value,
+          guestProduct: state.identity.kind === "guest" ? state.identity.product : null,
+        })
+      );
     });
 
   readonly getCase = this.procedure<unknown, SupportContext>("getCase")
@@ -558,6 +566,8 @@ export class SupportService extends BasePermissionService<
         ? await this.repository.support.workingLocale(state.identity.userId)
         : ok(null);
       if (working.isErr()) return err(working.error);
+      if (input.preview && !input.body.trim())
+        return this.error("BAD_REQUEST", "Publication previews require message text");
       if (state.identity.kind === "guest" && input.preview)
         return this.error("FORBIDDEN", "Guest messages cannot be publication previews");
       if (input.visibility === "internal" && state.identity.userRole !== "admin")
@@ -997,7 +1007,9 @@ export class SupportService extends BasePermissionService<
         return updated;
       });
       if (result.isOk()) await this.notify(id, state.case.userId, ctx.actor.userId);
-      return result.map((row) => supportSchemas.output.case.parse(row));
+      return result.map((row) =>
+        supportSchemas.output.case.parse({ ...row, guestProduct: state.case.guestProduct })
+      );
     });
 
   readonly getCatalog = this.procedure("getCatalog")
@@ -1039,7 +1051,7 @@ export class SupportService extends BasePermissionService<
     .use("identity", ({ ctx }) => this.checkIdentity(ctx.actor))
     .loadResource("case", ({ input }) => this.repository.support.findById(input.id))
     .access({ action: "write", entityStep: "case" })
-    .handle(async ({ input, ctx }) => {
+    .handle(async ({ input, ctx, state }) => {
       if (ctx.actor.userRole !== "admin")
         return this.error("FORBIDDEN", "Shared Support Tags require platform administration");
       const result = await this.repository.support.transaction(async (tx) => {
@@ -1058,7 +1070,9 @@ export class SupportService extends BasePermissionService<
           tx
         );
       });
-      return result.map((row) => supportSchemas.output.case.parse(row));
+      return result.map((row) =>
+        supportSchemas.output.case.parse({ ...row, guestProduct: state.case.guestProduct })
+      );
     });
 
   private resolveAutomatically({
@@ -1388,7 +1402,7 @@ export class SupportService extends BasePermissionService<
     .use("identity", ({ ctx }) => this.checkIdentity(ctx.actor))
     .loadResource("case", ({ input }) => this.repository.support.findById(input.id))
     .access({ action: "write", entityStep: "case" })
-    .handle(async ({ input, ctx }) => {
+    .handle(async ({ input, ctx, state }) => {
       if (ctx.actor.userRole !== "admin")
         return this.error(
           "FORBIDDEN",
@@ -1437,7 +1451,9 @@ export class SupportService extends BasePermissionService<
         return updated;
       });
       if (result.isOk()) await this.notify(input.id, result.value.userId, ctx.actor.userId);
-      return result.map((row) => supportSchemas.output.case.parse(row));
+      return result.map((row) =>
+        supportSchemas.output.case.parse({ ...row, guestProduct: state.case.guestProduct })
+      );
     });
   readonly requestTranslation = this.procedure<unknown, SupportContext>("requestTranslation")
     .input(supportSchemas.input.translate, true)
@@ -1807,6 +1823,7 @@ export class SupportService extends BasePermissionService<
           {
             workId: work.id,
             userId: work.userId,
+            guestId: work.guestId,
             kind: "translation",
             provider: provider.id,
             inputCharacters: message.body.length,
@@ -2295,7 +2312,7 @@ export class SupportService extends BasePermissionService<
         if (current.handling === "human") return current;
         return this.repository.support.record(
           current,
-          { handling: "human", handlingEpoch: current.handlingEpoch + 1 },
+          { handling: "human", handlingEpoch: current.handlingEpoch + 1, waitingOn: "support" },
           "handoff.requested",
           {
             userId: state.identity.userId,
@@ -2307,7 +2324,9 @@ export class SupportService extends BasePermissionService<
         );
       });
       if (result.isOk()) await this.notify(input.id, state.case.userId, state.identity.userId);
-      return result.map((row) => supportSchemas.output.case.parse(row));
+      return result.map((row) =>
+        supportSchemas.output.case.parse({ ...row, guestProduct: state.case.guestProduct })
+      );
     });
 
   private async processAnswer(candidate: SupportWorkRow): ServerResultAsync<boolean> {
@@ -2486,6 +2505,7 @@ export class SupportService extends BasePermissionService<
         {
           workId: work.id,
           userId: work.userId,
+          guestId: work.guestId,
           kind: "ai",
           provider: provider.id,
           inputCharacters,
@@ -2612,6 +2632,7 @@ export class SupportService extends BasePermissionService<
                 {
                   workId: work.id,
                   userId: work.userId,
+                  guestId: work.guestId,
                   kind: "ai",
                   provider: provider.id,
                   inputCharacters,

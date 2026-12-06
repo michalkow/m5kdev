@@ -639,10 +639,16 @@ test("backgrounding the app stops network work and foregrounding catches up", as
   await act(async () => root.render(<SupportChat {...h.props} />));
   const callback = AppState.addEventListener.mock.calls.at(-1)?.[1];
   const count = h.calls.length;
-  await act(async () => callback?.("background"));
+  await act(async () => {
+    AppState.currentState = "background";
+    callback?.("background");
+  });
   await act(async () => jest.advanceTimersByTime(15000));
   expect(h.calls).toHaveLength(count);
-  await act(async () => callback?.("active"));
+  await act(async () => {
+    AppState.currentState = "active";
+    callback?.("active");
+  });
   expect(h.calls.filter((value) => value.path.startsWith("/cases?"))).toHaveLength(2);
 });
 
@@ -837,4 +843,37 @@ test("explicit new history discards receipts left by an expired read and acknowl
     expect.objectContaining({ Authorization: "Bearer fresh-private-token" })
   );
   expect(element.querySelector('[role="alert"]')).toBeNull();
+});
+
+test("keeps a bare URL citation tappable and synchronizes AppState after subscribing", async () => {
+  const { AppState } = await import("./native");
+  AppState.currentState = "background";
+  AppState.addEventListener.mockImplementationOnce(() => {
+    AppState.currentState = "active";
+    return { remove: jest.fn() };
+  });
+  const openUrl = jest.fn(async () => {});
+  const h = harness({
+    stored: session,
+    respond: (path) =>
+      path.startsWith("/cases?")
+        ? { items: [{ ...record, requesterName: "Sam", preview: "Citation" }], cursor: null }
+        : path === "/cases/case-one"
+          ? {
+              ...transcript,
+              messages: [
+                {
+                  ...message,
+                  authorKind: "ai",
+                  body: "See https://guides.test/help",
+                  citations: ["https://guides.test/help"],
+                },
+              ],
+            }
+          : undefined,
+  });
+  await act(async () => root.render(<SupportChat {...h.props} openUrl={openUrl} />));
+  await click("Citation");
+  await click("Read guide");
+  expect(openUrl).toHaveBeenCalledWith("https://guides.test/help");
 });

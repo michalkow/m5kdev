@@ -89,7 +89,7 @@ export function createSupportGuestRouter(
             Object.assign(jsonSchema, { type: "string", format: "date-time" });
         },
       });
-    const inputJson = z.toJSONSchema(inputSchema, { unrepresentable: "any" });
+    const inputJson = z.toJSONSchema(inputSchema, { io: "input", unrepresentable: "any" });
     const properties = { ...inputJson.properties };
     if (path.includes(":id")) delete properties.id;
     const required = (inputJson.required ?? []).filter((key) => key !== "id");
@@ -154,6 +154,8 @@ export function createSupportGuestRouter(
   const query = (req: Request): Record<string, unknown> => ({
     ...req.query,
     limit: req.query.limit === undefined ? undefined : Number(req.query.limit),
+    active:
+      req.query.active === "true" ? true : req.query.active === "false" ? false : req.query.active,
   });
   register(
     "get",
@@ -277,14 +279,14 @@ export function createSupportGuestRouter(
     () => ({}),
     (input, ctx) => service.getUnreadCount(input, ctx)
   );
-  router.get("/openapi.json", (_req, res) =>
+  router.get("/openapi.json", (req, res) =>
     res.json({
       openapi: "3.1.0",
       info: { title: "Guest Support API", version: "1.0.0" },
       servers: [
         {
           url: "/api/v1/support/guest/{product}",
-          variables: { product: { default: Object.keys(config.products)[0] } },
+          variables: { product: { default: productOf(req) } },
         },
       ],
       components: { securitySchemes: { guestToken: { type: "http", scheme: "bearer" } } },

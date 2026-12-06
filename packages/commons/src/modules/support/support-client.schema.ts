@@ -9,6 +9,7 @@ export const supportClientCaseSchema = z.object({
   requesterName: z.string().nullable(),
   requesterEmail: z.string().nullable(),
   experienceId: z.string().nullable(),
+  guestProduct: z.string().nullable().default(null),
   subject: z.string(),
   uiLocale: z.string(),
   supportLocale: z.string().nullable(),
@@ -34,6 +35,17 @@ export const supportClientMessageSchema = z.object({
   redactedAt: z.iso.datetime().nullable(),
   attachmentIds: z.array(z.string()),
   citations: z.array(z.string()),
+  renditions: z
+    .array(
+      z.object({
+        locale: z.string(),
+        text: z.string(),
+        provider: z.string(),
+        sourceHash: z.string(),
+        createdAt: z.iso.datetime(),
+      })
+    )
+    .default([]),
   source: z.string(),
   acceptedAt: z.iso.datetime(),
 });

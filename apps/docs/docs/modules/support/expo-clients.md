@@ -31,7 +31,9 @@ const supportStorage: SupportSessionStorage = {
     return value ? JSON.parse(value) : null;
   },
   async write({ key, session }) {
-    await SecureStore.setItemAsync(key, JSON.stringify(session));
+    await SecureStore.setItemAsync(key, JSON.stringify(session), {
+      keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
+    });
   },
   async remove(key) {
     await SecureStore.deleteItemAsync(key);
@@ -69,6 +71,24 @@ write keeps the issued session in memory for explicit retry rather than issuing
 more sessions. Keep storage callbacks stable; they must never share one account's
 session with another.
 
+The component serializes session read/create/write/reset operations for the same
+storage key within one JavaScript runtime. A remount waits for earlier pending
+writes before restoring access. If an adapter shares credentials across separate
+runtimes, such as browser tabs, implement the optional
+`exclusive(key, action): Promise<T>` storage method with a shared lock. Hold it
+until `action` settles and let `read`, `write` and `remove` operate directly inside
+it; do not recursively acquire the same lock. A native adapter used only by one
+runtime does not need this method. Storage methods must settle or reject rather
+than leave persistence unknown indefinitely.
+
+The device-only accessibility option prevents iOS backup migration to another
+device. iOS Keychain entries can survive reinstalling the same app; reinstalling
+is not a reliable way to clear access. Android removes these entries on uninstall;
+keep SecureStore's backup exclusion enabled, including in custom backup rules.
+See [Expo SecureStore persistence and backup rules](https://docs.expo.dev/versions/latest/sdk/securestore/).
+Messages and files are stored by the support service; only the private access
+credential is retained on this device. Do not copy it into synchronized storage.
+
 ## Customer flow and synchronization
 
 The screen lists retained Cases and offers **New conversation**, message history,
@@ -85,8 +105,11 @@ and unmount. It resumes through durable change cursors and merges messages by ID
 Each synchronization batch follows at most ten change pages, continuing at its
 saved cursor in the next batch. Requests have a 20-second timeout.
 
-Failed sends retain their exact command ID and payload. **Retry** does not change
-them when the customer edits a later draft. Once the server confirms acceptance,
+Once message submission starts, failed sends retain their exact command ID and
+payload. **Retry** does not change them when the customer edits a later draft.
+An upload failure before message submission leaves attachments editable: retrying
+uses the current draft and selection with a new command, preserving successful
+uploads. Once the server confirms acceptance,
 retrying a subsequent refresh failure only reloads data; it does not send the
 message or upload files again. A definite input/permission/conflict rejection lets
 the customer correct the request with a new command. A rate limit pauses polling
@@ -96,15 +119,24 @@ A missing token opens a new-message composer without issuing requests until the
 customer sends. Lost, malformed, expired or revoked credentials do not trigger
 session loops or email-based recovery. **Start a new history** explicitly removes
 old local credentials and preserves the unsent draft; it does not recover old
-Cases. History remains separate between web and mobile and between installations.
+Cases. Access remains separate between web and mobile and between devices. The
+storage adapter controls reinstall persistence, as described above. Once guest
+access expires, public replies and automation stop for that history; staff retain
+authorized access to its existing records.
 
 ## Attachments and external links
 
 Supply `pickAttachments` to show **Attach files** after the first message creates
-a Case. The picker returns up to five files, each at most 10 MiB. Metadata uses the
-Support upload contract: `originalName`, `contentType` and `sizeBytes`. Supported
-MIME types are JPEG, PNG, WebP, PDF and plain text/logs. Each file supplies an
-abort-aware reader returning a Blob:
+a Case. The pending draft may contain at most five files in total, each at most
+10 MiB. If an added selection exceeds that total, or any selected file has invalid
+metadata or exceeds the size limit, the entire new selection is rejected; files
+already selected remain. Ask the customer to select fewer valid files.
+
+Metadata uses the Support upload contract: `originalName`, `contentType` and
+`sizeBytes`. The exact MIME allow-list is `image/jpeg`, `image/png`, `image/webp`,
+`application/pdf` and `text/plain`. A log must be plain text with `text/plain`
+metadata; a `.log` extension or `application/octet-stream` is not sufficient.
+Each file supplies an abort-aware reader returning a Blob:
 
 ```tsx
 pickAttachments={async () => [{
@@ -122,7 +154,8 @@ pickAttachments={async () => [{
 Derive accurate MIME/size metadata from the actual picker result rather than
 always labeling bytes PNG. The callback above illustrates a known PNG. Reserving,
 uploading and sending are separate stages; successful uploads survive retries.
-An expired upload URL may require removing that file and selecting it again.
+A definitively expired failed upload authorization is renewed on an explicit retry.
+The customer can also remove and reselect a failed file before message submission.
 The backend checks Case access and actual bytes before publication.
 
 Downloads always request an authorized, short-lived URL through Support. HTTP and
@@ -153,9 +186,11 @@ telemetry or model integrations into a synthetic client test.
 
 ### Why is the screen empty on another device?
 
-Guest history is local to the original browser or installation. An email or
-external ID cannot grant access to existing Cases. Use the current device or
-explicitly start a separate history.
+The support service stores the conversations; their private access credential
+stays on the original browser or device. An email or external ID cannot grant
+access to existing Cases. Use the current device or explicitly start a separate
+history. iOS Keychain access may survive reinstalling the same app, so do not
+promise that uninstalling clears it.
 
 ### Why is Send unavailable?
 

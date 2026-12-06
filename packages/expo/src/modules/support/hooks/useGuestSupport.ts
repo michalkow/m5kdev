@@ -6,6 +6,12 @@ import {
   type SupportViewState,
 } from "../support.controller";
 
+const subscribeAppState = (listener: () => void): (() => void) => {
+  const subscription = AppState.addEventListener("change", listener);
+  return () => subscription.remove();
+};
+const foregroundSnapshot = (): boolean => AppState.currentState === "active";
+
 export function useGuestSupport(options: SupportOptions): {
   readonly controller: SupportController;
   readonly state: SupportViewState;
@@ -18,7 +24,11 @@ export function useGuestSupport(options: SupportOptions): {
         openUrl: options.openUrl ?? ((url) => Linking.openURL(url)),
       })
   );
-  const [foreground, setForeground] = useState(AppState.currentState === "active");
+  const foreground = useSyncExternalStore(
+    subscribeAppState,
+    foregroundSnapshot,
+    foregroundSnapshot
+  );
   const active = (options.active ?? true) && foreground;
   const state = useSyncExternalStore(
     controller.subscribe,
@@ -33,11 +43,5 @@ export function useGuestSupport(options: SupportOptions): {
     controller.update({ ...options, openUrl: options.openUrl ?? ((url) => Linking.openURL(url)) });
     controller.setActive(active);
   }, [controller, options, active]);
-  useEffect(() => {
-    const subscription = AppState.addEventListener("change", (status) =>
-      setForeground(status === "active")
-    );
-    return () => subscription.remove();
-  }, []);
   return { controller, state, active };
 }

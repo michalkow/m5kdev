@@ -38,6 +38,7 @@ const caseOutput = createZodSchemas(supportCases)
   })
   .extend({
     handling: supportUpdateCaseSchema.shape.handling.unwrap(),
+    guestProduct: z.string().nullable().default(null),
     unreadCount: z.number().int().min(0).default(0),
     tagIds: z.array(z.string()).default([]),
   });

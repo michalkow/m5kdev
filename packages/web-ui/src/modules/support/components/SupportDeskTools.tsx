@@ -25,7 +25,7 @@ export function SupportDeskTools({ state, admin }: { state: SupportState; admin:
           <dl className="grid gap-1 text-xs">
             <div>
               <dt className="text-muted">{t("support.product")}</dt>
-              <dd>{current.experienceId ?? "default"}</dd>
+              <dd>{current.guestProduct ?? current.experienceId ?? "default"}</dd>
             </div>
             {current.guestId && (
               <div>

@@ -236,8 +236,9 @@ export class SupportRepository extends BaseRepository<Orm, Schema, Record<string
   findById(id: string) {
     return this.throwableQuery(async () => {
       const [row] = await this.orm
-        .select()
+        .select({ ...getTableColumns(supportCases), guestProduct: supportGuests.product })
         .from(supportCases)
+        .leftJoin(supportGuests, eq(supportGuests.id, supportCases.guestId))
         .where(and(eq(supportCases.id, id), isNull(supportCases.purgingAt)));
       return row;
     });
@@ -280,6 +281,7 @@ export class SupportRepository extends BaseRepository<Orm, Schema, Record<string
       this.orm
         .select({
           ...getTableColumns(supportCases),
+          guestProduct: supportGuests.product,
           requesterName: sql<string>`coalesce(${users.name}, ${supportGuests.name}, ${supportGuests.email}, 'Guest')`,
           // Read the current public rendition so redaction and held translations
           // also apply to previews. Never retain a second copy of message text.
@@ -330,6 +332,7 @@ export class SupportRepository extends BaseRepository<Orm, Schema, Record<string
                 )
               : undefined,
             input.experienceId ? eq(supportCases.experienceId, input.experienceId) : undefined,
+            input.product ? eq(supportGuests.product, input.product) : undefined,
             input.status ? eq(supportCases.status, input.status) : undefined,
             input.waitingOn ? eq(supportCases.waitingOn, input.waitingOn) : undefined,
             input.priority ? eq(supportCases.priority, input.priority) : undefined,
@@ -952,10 +955,8 @@ export class SupportRepository extends BaseRepository<Orm, Schema, Record<string
     return { monthly: monthly.total, daily: daily.total, running: running.total };
   }
   async reserveUsage(input: typeof supportUsage.$inferInsert, tx: SupportTransaction) {
-    const work = input.workId ? await this.lockWork(input.workId, tx) : undefined;
-    const row = { ...input, guestId: work?.guestId };
     await this.cleanupAllowanceHistory(tx);
-    return (await tx.insert(supportUsage).values(row).returning())[0];
+    return (await tx.insert(supportUsage).values(input).returning())[0];
   }
   async cleanupAllowanceHistory(tx: SupportTransaction) {
     const now = new Date();

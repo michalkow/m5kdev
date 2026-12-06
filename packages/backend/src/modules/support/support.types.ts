@@ -24,6 +24,7 @@ export type SupportPrincipal =
       readonly userRole: "guest";
       readonly organizationId: null;
       readonly experienceId: string;
+      readonly product: string;
     };
 export type SupportGuestConfig = {
   readonly products: Readonly<

@@ -28,6 +28,8 @@ export type SupportSessionStorage = {
   read(key: string): Promise<unknown>;
   write(input: { readonly key: string; readonly session: SupportGuestSession }): Promise<void>;
   remove(key: string): Promise<void>;
+  /** Optional cross-runtime lock (for example browser Web Locks). */
+  exclusive?<T>(key: string, action: () => Promise<T>): Promise<T>;
 };
 export type SupportCustomer = {
   readonly email: string;
@@ -47,6 +49,46 @@ export type SupportOptions = {
   readonly pickAttachments?: () => Promise<readonly SupportAttachment[]>;
   readonly openUrl?: (url: string) => Promise<unknown>;
 };
+// Only in-flight operations live here. Credentials remain in the host storage adapter.
+const sessionOperations = new Map<string, Promise<unknown>>();
+async function sessionOperation<T>(
+  storage: SupportSessionStorage,
+  key: string,
+  action: () => Promise<T>
+): Promise<T> {
+  const previous = sessionOperations.get(key) ?? Promise.resolve();
+  const next = previous
+    .catch(() => {})
+    .then(() => (storage.exclusive ? storage.exclusive(key, action) : action()));
+  sessionOperations.set(key, next);
+  try {
+    return await next;
+  } finally {
+    if (sessionOperations.get(key) === next) sessionOperations.delete(key);
+  }
+}
+async function withDeadline<T>(
+  controller: AbortController,
+  action: (signal: AbortSignal) => Promise<T>
+): Promise<T> {
+  let timedOut = false;
+  let onAbort = (): void => {};
+  const cancelled = new Promise<never>((_, reject) => {
+    onAbort = () =>
+      reject(timedOut ? new Error("Support request timed out") : new SupportCancelledError());
+    controller.signal.addEventListener("abort", onAbort, { once: true });
+  });
+  const timeout = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, 20000);
+  try {
+    return await Promise.race([action(controller.signal), cancelled]);
+  } finally {
+    clearTimeout(timeout);
+    controller.signal.removeEventListener("abort", onAbort);
+  }
+}
 class SupportStorageError extends Error {}
 class SupportFileError extends Error {
   constructor(readonly invalid = false) {
@@ -151,38 +193,31 @@ export class SupportController {
   }): Promise<T> {
     const controller = new AbortController();
     this.requests.add(controller);
-    let timedOut = false;
-    const timeout = setTimeout(() => {
-      timedOut = true;
-      controller.abort();
-    }, 20000);
     try {
-      return await requestSupport({
-        ...input,
-        apiUrl: this.options.apiUrl,
-        product: this.options.product,
-        token: input.token ?? this.session?.token,
-        signal: controller.signal,
-        transport: this.options.transport ?? fetch,
-      });
-    } catch (error) {
-      if (controller.signal.aborted) {
-        if (!timedOut) throw new SupportCancelledError();
-        throw new Error("Support request timed out");
-      }
-      throw error;
+      return await withDeadline(controller, (signal) =>
+        requestSupport({
+          ...input,
+          apiUrl: this.options.apiUrl,
+          product: this.options.product,
+          token: input.token ?? this.session?.token,
+          signal,
+          transport: this.options.transport ?? fetch,
+        })
+      );
     } finally {
-      clearTimeout(timeout);
       this.requests.delete(controller);
     }
   }
+
   async start(): Promise<void> {
     this.alive = true;
     const epoch = ++this.epoch;
     this.change({ phase: "loading", busy: false });
     let stored: unknown;
     try {
-      stored = await this.options.storage.read(this.key);
+      stored = await sessionOperation(this.options.storage, this.key, () =>
+        this.options.storage.read(this.key)
+      );
     } catch {
       if (this.current(epoch)) {
         this.retryAction = () => this.start();
@@ -344,7 +379,9 @@ export class SupportController {
     await this.operate(async () => {
       const draft = this.state.drafts[this.state.selectedId ?? "new"] ?? "";
       try {
-        await this.options.storage.remove(this.key);
+        await sessionOperation(this.options.storage, this.key, () =>
+          this.options.storage.remove(this.key)
+        );
       } catch {
         throw new SupportStorageError();
       }
@@ -368,22 +405,38 @@ export class SupportController {
     });
   }
   private async ensureSession(): Promise<void> {
-    if (this.session) return;
     const epoch = this.epoch;
-    this.pendingSession ??= await this.request({
-      path: "/sessions",
-      body: { ...this.options.customer, uiLocale: this.options.locale ?? "en" },
-      schema: supportGuestSessionSchema,
+    const session = await sessionOperation(this.options.storage, this.key, async () => {
+      if (!this.current(epoch) || !this.active) throw new SupportCancelledError();
+      let stored: unknown;
+      try {
+        stored = await this.options.storage.read(this.key);
+      } catch {
+        throw new SupportStorageError();
+      }
+      if (stored != null) {
+        const parsed = supportGuestSessionSchema.safeParse(stored);
+        if (!parsed.success || Date.parse(parsed.data.expiresAt) <= Date.now())
+          throw new SupportRequestError(401);
+        return parsed.data;
+      }
+      this.pendingSession ??= await this.request({
+        path: "/sessions",
+        body: { ...this.options.customer, uiLocale: this.options.locale ?? "en" },
+        schema: supportGuestSessionSchema,
+      });
+      try {
+        await this.options.storage.write({ key: this.key, session: this.pendingSession });
+      } catch {
+        throw new SupportStorageError();
+      }
+      return this.pendingSession;
     });
-    try {
-      await this.options.storage.write({ key: this.key, session: this.pendingSession });
-    } catch {
-      throw new SupportStorageError();
-    }
-    if (!this.current(epoch) || !this.active) throw new Error("Support is inactive");
-    this.session = this.pendingSession;
+    if (!this.current(epoch) || !this.active) throw new SupportCancelledError();
+    this.session = session;
     this.pendingSession = null;
   }
+
   private async refreshList(): Promise<void> {
     const list = await this.request({ path: "/cases?limit=30", schema: supportClientListSchema });
     if (!this.alive) return;
@@ -401,7 +454,14 @@ export class SupportController {
   }
   private async synchronize(): Promise<void> {
     const selected = this.state.selectedId;
-    if (selected && this.state.transcript) {
+    if (selected && !this.state.transcript) {
+      const transcript = await this.request({
+        path: `/cases/${encodeURIComponent(selected)}`,
+        schema: supportClientTranscriptSchema,
+      });
+      if (this.state.selectedId !== selected) return;
+      this.change({ transcript, isHistory: false });
+    } else if (selected && this.state.transcript) {
       let more = true;
       for (let page = 0; page < 10 && more; page++) {
         const transcript = this.state.transcript;
@@ -414,14 +474,12 @@ export class SupportController {
         const messages = new Map(transcript.messages.map((message) => [message.id, message]));
         for (const message of result.messages)
           if (!this.state.isHistory || messages.has(message.id)) messages.set(message.id, message);
-        this.change({
-          transcript: {
-            ...transcript,
-            case: result.case,
-            cursor: result.cursor,
-            messages: [...messages.values()].sort((a, b) => a.sequence - b.sequence),
-          },
-        });
+        let next = {
+          ...transcript,
+          case: result.case,
+          cursor: result.cursor,
+          messages: [...messages.values()].sort((a, b) => a.sequence - b.sequence),
+        };
         if (
           transcript.case.status !== result.case.status ||
           transcript.case.cycle !== result.case.cycle
@@ -430,13 +488,10 @@ export class SupportController {
             path: `/cases/${encodeURIComponent(selected)}`,
             schema: supportClientTranscriptSchema,
           });
-          this.change({
-            transcript:
-              this.state.isHistory && this.state.transcript
-                ? { ...this.state.transcript, feedback: latest.feedback }
-                : latest,
-          });
+          if (this.state.selectedId !== selected) return;
+          next = this.state.isHistory ? { ...next, feedback: latest.feedback } : latest;
         }
+        this.change({ transcript: next });
         more = result.hasMore;
       }
     }
@@ -598,27 +653,34 @@ export class SupportController {
       if (!file.uploaded) {
         const controller = new AbortController();
         this.requests.add(controller);
-        const timeout = setTimeout(() => controller.abort(), 20000);
         try {
-          const bytes = await file.file.read(controller.signal);
-          if (controller.signal.aborted) throw new Error("Support attachment cancelled");
-          const url = supportLink(reservation.url);
-          if (!url) throw new Error("Invalid upload URL");
-          const response = await (this.options.transport ?? fetch)(url, {
-            method: "PUT",
-            headers: { "Content-Type": file.file.contentType },
-            credentials: "omit",
-            signal: controller.signal,
-            body: bytes,
+          await withDeadline(controller, async () => {
+            const bytes = await file.file.read(controller.signal);
+            if (controller.signal.aborted) throw new Error("Support attachment cancelled");
+            const url = supportLink(reservation.url);
+            if (!url) throw new Error("Invalid upload URL");
+            const response = await (this.options.transport ?? fetch)(url, {
+              method: "PUT",
+              headers: { "Content-Type": file.file.contentType },
+              credentials: "omit",
+              signal: controller.signal,
+              body: bytes,
+            });
+            if (controller.signal.aborted) throw new SupportCancelledError();
+            if (!response.ok) {
+              // A definitive expired/unauthorized URL can be renewed. Ambiguous transport
+              // failures retain the reservation and exact successful uploads are untouched.
+              if ([401, 403, 410].includes(response.status))
+                this.changeFile({ key: input.key, file: { ...file, reservation: undefined } });
+              throw new Error("Support attachment failed");
+            }
+            if (controller.signal.aborted) throw new SupportCancelledError();
+            this.changeFile({ key: input.key, file: { ...file, reservation, uploaded: true } });
           });
-          if (!response.ok || controller.signal.aborted)
-            throw new Error("Support attachment failed");
-          this.changeFile({ key: input.key, file: { ...file, reservation, uploaded: true } });
         } catch {
           if (controller.signal.aborted && !this.active) throw new SupportCancelledError();
           throw new SupportFileError();
         } finally {
-          clearTimeout(timeout);
           this.requests.delete(controller);
         }
       }
@@ -704,7 +766,7 @@ export class SupportController {
         path: `/cases/${encodeURIComponent(id)}`,
         schema: supportClientTranscriptSchema,
       });
-      this.change({ transcript });
+      this.change({ transcript, isHistory: false });
       await this.refreshList();
     });
   }
@@ -763,6 +825,7 @@ export class SupportController {
             view: "case",
             selectedId: id,
             transcript,
+            isHistory: false,
             files: { ...this.state.files, [key]: [] },
             drafts: { ...this.state.drafts, [key]: "", [id]: remaining },
           });

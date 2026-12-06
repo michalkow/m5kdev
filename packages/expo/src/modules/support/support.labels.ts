@@ -3,7 +3,8 @@ export const SUPPORT_LABELS = Object.freeze({
   conversations: "Conversations",
   newConversation: "New conversation",
   empty: "No conversations yet. Send your question to get help.",
-  deviceLocal: "Conversations stay on this device. Email cannot restore history.",
+  deviceLocal:
+    "Chat access is stored on this device. Messages are sent to support. Email cannot restore history.",
   message: "Message",
   send: "Send",
   sending: "Sending…",

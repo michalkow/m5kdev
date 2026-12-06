@@ -51,6 +51,14 @@ that Experience. The existing active release and locale filtering governs search
 read and citations; no cross-product fallback is introduced. Existing `source`
 labels remain self-reported client metadata.
 
+Expiry and revocation end customer access and stop public replies and automation
+for that Guest, including queued translation/AI publication. They are treated as
+recipient unavailability, not just a failed browser login. Staff retain authorized
+access to existing Case records and can continue internal notes; public sending
+returns `FORBIDDEN` with `Support recipient is unavailable`. For further customer
+help, use a fresh private history and a new request; email never restores access.
+Keep ordinary Case retention and authorized cleanup policies in force.
+
 The guest API base is `/api/v1/support/guest/{product}`. Customer usage is documented
 in Starter's public Guest Support API guide. Framework-independent clients may
 import JSON schemas/types from `@m5kdev/commons/modules/support/support-client.schema`;

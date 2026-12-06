@@ -15,19 +15,16 @@ import { SupportService } from "../support.service";
 const pool = createTestPool();
 const schema = { users, tags, taggings, ...tables };
 const orm = drizzle(pool, { schema });
-const support = new SupportService(
-  { support: new SupportRepository({ orm, schema }) },
-  {},
-  undefined,
-  {
-    guest: {
-      products: {
-        nospoilers: { experienceId: "nospoilers", allowedOrigins: ["https://nospoilers.test"] },
-        another: { experienceId: "another", allowedOrigins: ["https://another.test"] },
-      },
+const repository = new SupportRepository({ orm, schema });
+const support = new SupportService({ support: repository }, {}, undefined, {
+  guest: {
+    products: {
+      nospoilers: { experienceId: "nospoilers", allowedOrigins: ["https://nospoilers.test"] },
+      another: { experienceId: "another", allowedOrigins: ["https://another.test"] },
+      sibling: { experienceId: "nospoilers", allowedOrigins: ["https://sibling.test"] },
     },
-  }
-);
+  },
+});
 const staff = { actor: createServiceActor({ userId: "staff", userRole: "admin" }) };
 beforeAll(async () => {
   await prepareExperienceTables(pool, schema);
@@ -52,6 +49,7 @@ it("retains private guest history without linking matching emails or creating a 
   if (opened.isErr()) throw opened.error;
   expect(opened.value.userId).toBeNull();
   expect(opened.value.experienceId).toBe("nospoilers");
+  expect(opened.value.guestProduct).toBe("nospoilers");
   const sameEmail = await support.createGuestSession(
     { product: "nospoilers", email: "customer@local.test" },
     "local-client"
@@ -68,7 +66,7 @@ it("retains private guest history without linking matching emails or creating a 
     staff
   );
   if (reply.isErr()) throw reply.error;
-  await support.sendMessage(
+  const note = await support.sendMessage(
     {
       id: opened.value.id,
       clientId: "staff-note",
@@ -77,6 +75,7 @@ it("retains private guest history without linking matching emails or creating a 
     },
     staff
   );
+  expect(note.isOk()).toBe(true);
   const resumed = await support.getCase({ id: opened.value.id }, ctx);
   if (resumed.isErr()) throw resumed.error;
   expect(resumed.value.messages.map((message) => message.body)).toEqual([
@@ -124,6 +123,7 @@ it("deduplicates guest commands, synchronizes replies and read state, and reopen
   const taken = await support.requestHuman({ id: first.value.id }, ctx);
   if (taken.isErr()) throw taken.error;
   expect(taken.value.handling).toBe("human");
+
   const resolved = await support.updateCase(
     { id: first.value.id, expectedVersion: taken.value.version, status: "resolved" },
     staff
@@ -196,9 +196,20 @@ it("exposes a product-bound customer JSON API and rejects absent credentials, wr
     const opened = await request("nospoilers", "/cases", session.token, {
       clientId: "http-guest",
       body: "Help",
+      uiLocale: "pl",
     });
     expect(opened.status).toBe(200);
     const current = await opened.json();
+    expect(current.uiLocale).toBe("pl");
+    expect((await request("nospoilers", "/cases?active=true", session.token)).status).toBe(200);
+    expect((await request("nospoilers", "/cases?active=false", session.token)).status).toBe(200);
+    expect((await request("nospoilers", "/cases?active=bogus", session.token)).status).toBe(400);
+    const anotherContract = await (await request("another", "/openapi.json")).json();
+    expect(anotherContract.servers[0].variables.product.default).toBe("another");
+    expect(
+      anotherContract.paths["/cases/{id}/messages"].post.requestBody.content["application/json"]
+        .schema.required
+    ).not.toContain("attachmentIds");
     const read = await request("nospoilers", `/cases/${current.id}`, session.token);
     const transcript = supportClientTranscriptSchema.parse(await read.json());
     expect(transcript.messages.map((message) => message.body)).toEqual(["Help"]);
@@ -427,6 +438,7 @@ it("answers guests exclusively from their product guides and preserves human tak
   const taken = await service.requestHuman({ id: opened.value.id }, ctx);
   if (taken.isErr()) throw taken.error;
   expect(taken.value.handling).toBe("human");
+  expect(taken.value.waitingOn).toBe("support");
   await service.sendMessage(
     { id: opened.value.id, clientId: "guest-after-takeover", body: "Another question" },
     ctx
@@ -482,4 +494,105 @@ it("enforces a shared per-token request window while allowing normal guest acces
   }
   const limited = await support.listCases({}, ctx);
   expect(limited.isErr() && limited.error.code).toBe("TOO_MANY_REQUESTS");
+});
+
+it("distinguishes Guest product keys that share an Experience in details, desk filters and mutations", async () => {
+  const session = await support.createGuestSession(
+    { product: "sibling", email: "sibling@local.test" },
+    "sibling-client"
+  );
+  if (session.isErr()) throw session.error;
+  const ctx = { guest: { product: "sibling", token: session.value.token } };
+  const opened = await support.createCase(
+    { clientId: "sibling-case", body: "Help", uiLocale: "pl" },
+    ctx
+  );
+  if (opened.isErr()) throw opened.error;
+  expect(opened.value.experienceId).toBe("nospoilers");
+  expect(opened.value.guestProduct).toBe("sibling");
+  const details = await support.getCase({ id: opened.value.id }, staff);
+  if (details.isErr()) throw details.error;
+  expect(details.value.case.guestProduct).toBe("sibling");
+  const listed = await support.listCases({ product: "sibling" }, staff);
+  if (listed.isErr()) throw listed.error;
+  expect(listed.value.items.map((row) => row.id)).toEqual([opened.value.id]);
+  expect(listed.value.items[0].guestProduct).toBe("sibling");
+  const updated = await support.setLanguage({ id: opened.value.id, locale: "en" }, staff);
+  if (updated.isErr()) throw updated.error;
+  expect(updated.value.guestProduct).toBe("sibling");
+});
+
+it("usage reservations and lifecycle invalidation finish without reversing Case/work locks", async () => {
+  const opened = await support.createCase(
+    { clientId: "lock-reservation", body: "Question" },
+    staff
+  );
+  if (opened.isErr()) throw opened.error;
+  const [work] = await orm
+    .insert(tables.supportWork)
+    .values({
+      caseId: opened.value.id,
+      userId: "staff",
+      purpose: "answer",
+      locale: "en",
+      sourceHash: "synthetic",
+      epoch: 1,
+      state: "running",
+    })
+    .returning();
+  let caseLocked = () => {};
+  let workLocked = () => {};
+  const caseReady = new Promise<void>((resolve) => {
+    caseLocked = resolve;
+  });
+  const workReady = new Promise<void>((resolve) => {
+    workLocked = resolve;
+  });
+  const reservation = repository.transaction(async (tx) => {
+    await repository.lockCase(opened.value.id, tx);
+    caseLocked();
+    await workReady;
+    await repository.reserveUsage(
+      {
+        workId: work.id,
+        userId: work.userId,
+        guestId: work.guestId,
+        kind: "ai",
+        provider: "synthetic",
+        inputCharacters: 1,
+      },
+      tx
+    );
+  });
+  await caseReady;
+  const invalidation = repository.transaction(async (tx) => {
+    await repository.invalidateWork("staff", tx);
+    workLocked();
+    await repository.lockCase(opened.value.id, tx);
+  });
+  const results = await Promise.all([reservation, invalidation]);
+  for (const result of results) if (result.isErr()) throw result.error;
+});
+it("User creates retain the advisory lock namespace used by the previous deployed version", async () => {
+  const client = await pool.connect();
+  let completed = false;
+  let pending: ReturnType<typeof support.createCase> | undefined;
+  try {
+    await client.query("begin");
+    await client.query("select pg_advisory_xact_lock(hashtextextended($1, 0))", [
+      "staff:create:rolling-create",
+    ]);
+    pending = support.createCase({ clientId: "rolling-create", body: "Question" }, staff);
+    void pending.then(() => {
+      completed = true;
+    });
+    await client.query("select pg_sleep(0.05)");
+    expect(completed).toBe(false);
+  } finally {
+    await client.query("rollback");
+    client.release();
+  }
+  if (!pending) throw new Error("Expected create command");
+  const created = await pending;
+  if (created.isErr()) throw created.error;
 });

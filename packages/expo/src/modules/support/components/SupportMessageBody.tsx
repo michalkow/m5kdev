@@ -58,6 +58,11 @@ export function SupportMessageBody({
   const [original, setOriginal] = useState(false);
   if (message.redactedAt) return <Text>{labels.removed}</Text>;
   const text = original ? message.body : (message.publishedBody ?? message.body);
+  const linked = new Set(
+    [...text.matchAll(/\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/g)].map((match) =>
+      supportLink(match[2])
+    )
+  );
   return (
     <View style={{ gap: 8 }}>
       <MessageText text={text} open={open} />
@@ -67,7 +72,7 @@ export function SupportMessageBody({
         </Pressable>
       ) : null}
       {message.citations
-        .filter((url) => supportLink(url) && !text.includes(url))
+        .filter((url) => supportLink(url) && !linked.has(supportLink(url)))
         .map((url) => (
           <Text
             key={url}
