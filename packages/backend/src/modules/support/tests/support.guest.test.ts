@@ -183,6 +183,9 @@ it("exposes a product-bound customer JSON API and rejects absent credentials, wr
         },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       });
+    expect(
+      (await request("constructor", "/sessions", undefined, { email: "unknown@local.test" })).status
+    ).toBe(404);
     const bootstrap = await request("nospoilers", "/sessions", undefined, {
       email: "http@local.test",
       name: "HTTP Customer",

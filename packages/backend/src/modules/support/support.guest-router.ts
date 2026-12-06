@@ -1,6 +1,7 @@
 import { type Request, type RequestHandler, Router } from "express";
 import { z } from "zod";
 import type { ServerResultAsync } from "../../base/base.dto";
+import { getSupportGuestProduct } from "./support.config";
 import { supportSchemas } from "./support.dto";
 import type { SupportService } from "./support.service";
 import type { SupportContext, SupportGuestConfig } from "./support.types";
@@ -16,7 +17,7 @@ export function createSupportGuestRouter(
   router.use((req, res, next) => {
     res.set("Cache-Control", "private, no-store");
     res.removeHeader("Access-Control-Allow-Credentials");
-    const product = config.products[productOf(req)];
+    const product = getSupportGuestProduct({ config, product: productOf(req) });
     if (!product) {
       res.status(404).json({ code: "NOT_FOUND", message: "Guest support product is unavailable" });
       return;

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { SupportGuestConfig } from "./support.types";
 /** Configuration boundary; provider secrets remain in the owning AI/app composition. */
 export const supportConfigSchema = z.object({
   guest: z
@@ -78,3 +79,14 @@ export const supportConfigSchema = z.object({
     })
     .optional(),
 });
+
+/** Product names come from requests; inherited Object members are never configured intakes. */
+export function getSupportGuestProduct({
+  config,
+  product,
+}: {
+  readonly config?: SupportGuestConfig;
+  readonly product: string;
+}): SupportGuestConfig["products"][string] | undefined {
+  return config && Object.hasOwn(config.products, product) ? config.products[product] : undefined;
+}

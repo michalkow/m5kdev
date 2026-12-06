@@ -18,7 +18,7 @@ import type { AppI18n } from "../../i18n/app-i18n";
 import type { AuthService } from "../auth/auth.service";
 import type { FileService } from "../file/file.service";
 import { supportOpenNow } from "./support.calendar";
-import { supportConfigSchema } from "./support.config";
+import { getSupportGuestProduct, supportConfigSchema } from "./support.config";
 import { supportSchemas } from "./support.dto";
 import { defaultSupportGrants } from "./support.grants";
 import { supportCaseMetrics, supportDistribution } from "./support.metrics";
@@ -91,7 +91,11 @@ export class SupportService extends BasePermissionService<
 
   private async resolvePrincipal(ctx: SupportContext): ServerResultAsync<SupportPrincipal> {
     if (ctx.guest) {
-      if (ctx.actor || !this.config.guest?.products[ctx.guest.product])
+      const product = getSupportGuestProduct({
+        config: this.config.guest,
+        product: ctx.guest.product,
+      });
+      if (ctx.actor || !product)
         return this.error("UNAUTHORIZED", "Guest support session is unavailable");
       const found = await this.repository.support.guestByToken(
         createHash("sha256").update(ctx.guest.token).digest("hex"),
@@ -103,7 +107,7 @@ export class SupportService extends BasePermissionService<
         !guest ||
         guest.revokedAt ||
         guest.expiresAt <= new Date() ||
-        guest.experienceId !== this.config.guest.products[ctx.guest.product].experienceId
+        guest.experienceId !== product.experienceId
       )
         return this.error("UNAUTHORIZED", "Guest support session expired or unavailable");
       if (guest.requestCount > 120)
@@ -165,7 +169,8 @@ export class SupportService extends BasePermissionService<
     const recipient = await this.repository.support.lockRecipient(owner, tx);
     if (
       recipient?.kind === "guest" &&
-      this.config.guest?.products[recipient.product ?? ""]?.experienceId !== recipient.experienceId
+      getSupportGuestProduct({ config: this.config.guest, product: recipient.product ?? "" })
+        ?.experienceId !== recipient.experienceId
     )
       return undefined;
     return recipient;
@@ -203,7 +208,10 @@ export class SupportService extends BasePermissionService<
       })
       .safeParse(input);
     if (!parsed.success) return this.error("BAD_REQUEST", "Provide valid support contact details");
-    const product = this.config.guest?.products[parsed.data.product];
+    const product = getSupportGuestProduct({
+      config: this.config.guest,
+      product: parsed.data.product,
+    });
     if (!product) return this.error("NOT_FOUND", "Guest support product is unavailable");
     const token = randomBytes(32).toString("base64url");
     const expiresAt = new Date(Date.now() + (this.config.guest?.sessionDays ?? 30) * 86400000);
