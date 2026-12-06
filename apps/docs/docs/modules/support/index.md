@@ -88,6 +88,8 @@ Signed-in clients use signed Better Auth bearer User sessions. Native clients si
 
 For manifests larger than the Kernel JSON default, configure `json: defaults => ({ ...defaults, limit: "5mb" })` at the app root. Starter includes this when Support is selected.
 
+For a provider-independent guest mobile screen, use the [Expo Support component](./expo-clients.md). It retains device-local credentials through a caller-supplied storage adapter and pauses synchronization when the screen is inactive.
+
 ## Message source
 
 `createCase` and `sendMessage` accept optional `source`, for example `web`, `react-native`, `ios`, `android` or `partner-app`. On creation it applies to the opening Support Message. Each later message supplies its own source, so one Case can continue across devices. History and change-sync messages expose the stored `source`, and the Support desk shows it alongside each message.
