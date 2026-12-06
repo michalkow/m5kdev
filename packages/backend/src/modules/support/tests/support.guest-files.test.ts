@@ -43,6 +43,7 @@ it("shares sealed guest uploads only with their Case and supports translated sta
       defaultFileGrants,
       { buckets: ["local"] }
     );
+    const translationInputs: string[] = [];
     const service = new SupportService(
       { support: new SupportRepository({ orm, schema }) },
       { file },
@@ -58,7 +59,10 @@ it("shares sealed guest uploads only with their Case and supports translated sta
         translation: {
           id: "local-guest-translation",
           languages: ["en", "pl"],
-          translate: async ({ text, targetLocale }) => ({ text: `${targetLocale}: ${text}` }),
+          translate: async ({ text, targetLocale }) => {
+            translationInputs.push(text);
+            return { text: `${targetLocale}: ${text}` };
+          },
         },
       }
     );
@@ -119,12 +123,23 @@ it("shares sealed guest uploads only with their Case and supports translated sta
       {
         id: opened.value.id,
         clientId: "guest-file",
-        body: "Screenshot details",
+        body: "",
         attachmentIds: [upload.value.fileId],
       },
       ctx
     );
     if (sent.isErr()) throw sent.error;
+    const history = await service.getCase({ id: opened.value.id }, ctx);
+    if (history.isErr()) throw history.error;
+    expect(history.value.messages.find((message) => message.id === sent.value.id)).toMatchObject({
+      body: "",
+      attachmentIds: [upload.value.fileId],
+    });
+    const empty = await service.sendMessage(
+      { id: opened.value.id, clientId: "empty-message", body: "  " },
+      ctx
+    );
+    expect(empty.isErr() && empty.error.code).toBe("BAD_REQUEST");
     const downloadable = await service.downloadAttachment(
       { id: opened.value.id, fileId: upload.value.fileId },
       ctx
@@ -166,6 +181,28 @@ it("shares sealed guest uploads only with their Case and supports translated sta
       ctx
     );
     expect(rejected.isErr() && rejected.error.code).toBe("BAD_REQUEST");
+    const staffUpload = await service.initiateAttachment(
+      { id: opened.value.id, originalName: "staff.txt", contentType: "text/plain", sizeBytes: 5 },
+      staff
+    );
+    if (staffUpload.isErr()) throw staffUpload.error;
+    await fetch(staffUpload.value.url, {
+      method: "PUT",
+      headers: { "content-type": "text/plain" },
+      body: "Reply",
+    });
+    const staffFile = await service.sendMessage(
+      {
+        id: opened.value.id,
+        clientId: "staff-file-only",
+        body: "",
+        locale: "en",
+        attachmentIds: [staffUpload.value.fileId],
+      },
+      staff
+    );
+    if (staffFile.isErr()) throw staffFile.error;
+    expect(staffFile.value.publishedAt).not.toBeNull();
     const reply = await service.sendMessage(
       { id: opened.value.id, clientId: "staff-translation", body: "Answer", locale: "en" },
       staff
@@ -173,6 +210,8 @@ it("shares sealed guest uploads only with their Case and supports translated sta
     if (reply.isErr()) throw reply.error;
     expect(reply.value.publishedAt).toBeNull();
     for (let count = 0; count < 4; count++) await service.processWork();
+    expect(translationInputs).toContain("Answer");
+    expect(translationInputs).not.toContain("");
     const translated = await service.getCase({ id: opened.value.id }, ctx);
     if (translated.isErr()) throw translated.error;
     expect(

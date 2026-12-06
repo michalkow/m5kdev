@@ -632,7 +632,9 @@ export class SupportService extends BasePermissionService<
             ? (working.value ?? settings.value.fallbackLocale)
             : (current.supportLocale ?? current.detectedLocale ?? current.uiLocale));
         const targetLocale = current.supportLocale ?? current.detectedLocale ?? current.uiLocale;
+        const hasText = input.body.length > 0;
         const translating =
+          hasText &&
           authorKind === "admin" &&
           input.visibility === "public" &&
           settings.value.translation.enabled &&
@@ -746,6 +748,7 @@ export class SupportService extends BasePermissionService<
             tx
           );
         else if (
+          hasText &&
           authorKind === "user" &&
           settings.value.translation.enabled &&
           this.config.translation?.detect
@@ -763,6 +766,7 @@ export class SupportService extends BasePermissionService<
             tx
           );
         if (
+          hasText &&
           authorKind === "user" &&
           settings.value.translation.enabled &&
           !settings.value.nativeLocales.includes(targetLocale)

@@ -18,16 +18,29 @@ export const supportCreateCaseSchema = z.object({
   experienceId: z.string().max(100).optional(),
 });
 export const supportCaseIdSchema = z.object({ id: z.string().min(1) });
-export const supportSendMessageSchema = z.object({
+const supportSendMessageFieldsSchema = z.object({
   id: z.string().min(1),
   clientId: z.string().min(1).max(128),
-  body: z.string().trim().min(1).max(20000),
+  body: z.string().trim().max(20000).describe("Text may be empty only when files are attached"),
   source: supportMessageSourceSchema.optional(),
   visibility: z.enum(["public", "internal"]).default("public"),
   attachmentIds: z.array(z.string().min(1)).max(50).default([]),
   locale: z.string().min(2).max(35).optional(),
   preview: z.boolean().default(false),
 });
+const hasSupportMessageContent = (
+  input: Readonly<Pick<z.output<typeof supportSendMessageFieldsSchema>, "body" | "attachmentIds">>
+): boolean => input.body.length > 0 || input.attachmentIds.length > 0;
+const messageContentIssue = { path: ["body"], message: "Include message text or an attachment" };
+export const supportSendMessageSchema = supportSendMessageFieldsSchema.refine(
+  hasSupportMessageContent,
+  messageContentIssue
+);
+export const supportGuestSendMessageSchema = supportSendMessageFieldsSchema
+  .omit({ visibility: true, preview: true })
+  .strict()
+  .refine(hasSupportMessageContent, messageContentIssue);
+
 export const supportListSchema = z
   .object({
     limit: z.number().int().min(1).max(100).default(30),

@@ -1,3 +1,4 @@
+import { supportGuestSendMessageSchema } from "@m5kdev/commons/modules/support/support.schema";
 import { type Request, type RequestHandler, Router } from "express";
 import { z } from "zod";
 import type { ServerResultAsync } from "../../base/base.dto";
@@ -190,7 +191,7 @@ export function createSupportGuestRouter(
     "post",
     "/cases/:id/messages",
     "sendMessage",
-    supportSchemas.input.send.omit({ visibility: true, preview: true }).strict(),
+    supportGuestSendMessageSchema,
     supportSchemas.output.message,
     command,
     (input, ctx) => service.sendMessage({ ...input, visibility: "public", preview: false }, ctx)
