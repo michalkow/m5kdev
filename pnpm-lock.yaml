@@ -1780,6 +1780,9 @@ importers:
       '@tanstack/react-query':
         specifier: 'catalog:'
         version: 5.83.0(react@19.2.3)
+      '@tanstack/react-table':
+        specifier: 'catalog:'
+        version: 8.21.2(react-dom@19.2.3(react@19.2.3))(react@19.2.3)
       '@trpc/tanstack-react-query':
         specifier: 'catalog:'
         version: 11.4.3(@tanstack/react-query@5.83.0(react@19.2.3))(@trpc/client@11.4.3(@trpc/server@11.4.3(typescript@6.0.3))(typescript@6.0.3))(@trpc/server@11.4.3(typescript@6.0.3))(react-dom@19.2.3(react@19.2.3))(react@19.2.3)(typescript@6.0.3)
@@ -1802,9 +1805,6 @@ importers:
       '@m5kdev/config':
         specifier: workspace:*
         version: link:../config
-      '@tanstack/react-table':
-        specifier: 'catalog:'
-        version: 8.21.2(react-dom@19.2.3(react@19.2.3))(react@19.2.3)
       '@trpc/client':
         specifier: 'catalog:'
         version: 11.4.3(@trpc/server@11.4.3(typescript@6.0.3))(typescript@6.0.3)
