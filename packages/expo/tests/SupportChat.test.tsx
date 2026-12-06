@@ -540,6 +540,60 @@ test("retries a failed file upload without reserving or sending duplicate files"
   expect(h.calls.filter((value) => value.path.endsWith("/messages"))).toHaveLength(1);
 });
 
+test("a failed upload can be removed before sending the preserved question", async () => {
+  const h = harness({
+    stored: session,
+    respond: (path) =>
+      path.startsWith("/cases?")
+        ? { items: [{ ...record, requesterName: "Sam", preview: "Inventory help" }], cursor: null }
+        : path.endsWith("/uploads")
+          ? { fileId: "expired-file", url: "https://files.test/expired" }
+          : path.endsWith("/messages")
+            ? { ...message, body: "Keep my question" }
+            : undefined,
+  });
+  const transport = jest.fn(async (url, init) =>
+    url === "https://files.test/expired"
+      ? { ok: false, status: 403, json: async () => ({}) }
+      : h.transport(url, init)
+  );
+  await act(async () =>
+    root.render(
+      <SupportChat
+        {...h.props}
+        transport={transport}
+        pickAttachments={async () => [
+          {
+            originalName: "expired.png",
+            contentType: "image/png",
+            sizeBytes: 3,
+            read: async () => new Blob(["png"]),
+          },
+        ]}
+      />
+    )
+  );
+  await click("Inventory help");
+  await type("Keep my question");
+  await click("Attach files");
+  await click("Send");
+  expect(h.calls.filter((value) => value.path.endsWith("/messages"))).toHaveLength(0);
+  expect(button("Remove file").disabled).toBe(false);
+  await click("Remove file");
+  expect(element.textContent).not.toContain("expired.png");
+  expect(element.textContent).not.toContain("Retry");
+  await click("Send");
+  const replies = h.calls.filter((value) => value.path.endsWith("/messages"));
+  expect(replies).toHaveLength(1);
+  expect(JSON.parse(String(replies[0].init.body))).toMatchObject({
+    body: "Keep my question",
+    attachmentIds: [],
+  });
+  expect(transport.mock.calls.filter(([url]) => url === "https://files.test/expired")).toHaveLength(
+    1
+  );
+});
+
 test("loads older pages without mixing them with latest replies and updates old redactions", async () => {
   jest.useFakeTimers();
   const latest = { ...message, sequence: 10, id: "latest", body: "Latest question" };

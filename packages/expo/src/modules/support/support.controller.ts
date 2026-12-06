@@ -330,6 +330,10 @@ export class SupportController {
       await this.start();
       return;
     }
+    if (this.state.error === "file") {
+      await this.send();
+      return;
+    }
     if (this.retryAction) await this.operate(this.retryAction);
     else {
       this.change({ error: null });
@@ -550,7 +554,9 @@ export class SupportController {
   removeFile(id: string): void {
     const key = this.state.selectedId;
     if (!key || this.running || this.pendingSends.has(key)) return;
+    this.retryAction = null;
     this.change({
+      error: null,
       files: {
         ...this.state.files,
         [key]: (this.state.files[key] ?? []).filter((file) => file.id !== id),
@@ -762,7 +768,12 @@ export class SupportController {
         }
         await this.refreshList();
       } catch (error) {
-        if (error instanceof SupportRequestError && [400, 403, 404, 409].includes(error.status))
+        // Before message submission, attachments remain editable. Once POST starts,
+        // retain the exact command until acceptance or a definite rejection.
+        if (
+          (progress.kind === "send" && progress.attachmentIds === null) ||
+          (error instanceof SupportRequestError && [400, 403, 404, 409].includes(error.status))
+        )
           this.pendingSends.delete(key);
         throw error;
       }
