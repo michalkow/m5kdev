@@ -81,11 +81,8 @@ export async function validateOutput<T extends ZodType>(
       });
       value = result.output;
     } catch (error) {
-      if (
-        error instanceof RepairBudgetExhausted ||
-        (!remaining && error instanceof SafeOutputError)
-      )
-        throw failure;
+      if (error instanceof SafeOutputError && remaining > 0) continue;
+      if (error instanceof SafeOutputError || error instanceof RepairBudgetExhausted) throw failure;
       throw error;
     }
   }

@@ -2594,7 +2594,9 @@ export class SupportService extends BasePermissionService<
             this.documentationAuthorized(active.manifest)
         );
       };
+      const owner = { userId: work.userId, organizationId: claimed.value.organizationId };
       const documentation = createSupportDocumentationTools({
+        owner,
         documents: corpus.documents,
         search: docs.search,
         signal,
@@ -2608,8 +2610,7 @@ export class SupportService extends BasePermissionService<
       const raw = await Promise.race([
         provider.answer({
           ...payload,
-          userId: work.userId,
-          organizationId: claimed.value.organizationId,
+          ...owner,
           documentation: documentation.tools,
           maxOutputCharacters: budget.maxOutputCharacters,
           signal,

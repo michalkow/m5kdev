@@ -2,6 +2,7 @@ import type {
   SupportDocumentationSearch,
   SupportDocumentationSource,
   SupportDocumentationTools,
+  SupportUsageOwner,
 } from "./support.types";
 
 export class SupportExecutionLimitError extends Error {
@@ -12,6 +13,7 @@ export class SupportExecutionLimitError extends Error {
 
 /** Tools can see only the server-selected release, experience and locales. */
 export function createSupportDocumentationTools(input: {
+  owner: SupportUsageOwner;
   documents: readonly SupportDocumentationSource[];
   search?: SupportDocumentationSearch;
   signal: AbortSignal;
@@ -52,7 +54,12 @@ export function createSupportDocumentationTools(input: {
         if (++searches > 3 || !query.trim() || query.length > 1000)
           throw new Error("Invalid Support documentation search");
         const matches = input.search
-          ? await input.search.search({ query, documents: input.documents, signal: input.signal })
+          ? await input.search.search({
+              owner: input.owner,
+              query,
+              documents: input.documents,
+              signal: input.signal,
+            })
           : input.documents.map((document) => ({
               documentId: document.id,
               excerpt: document.text.slice(0, 1000),

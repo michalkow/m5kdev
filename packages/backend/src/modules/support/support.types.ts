@@ -68,12 +68,14 @@ export interface SupportDocumentationMatch {
   documentId: string;
   excerpt: string;
 }
+export type SupportUsageOwner = { userId: string | null; organizationId: string | null };
 export interface SupportDocumentationSearch {
   index(input: {
     documents: readonly SupportDocumentationSource[];
     signal: AbortSignal;
   }): Promise<void>;
   search(input: {
+    owner: SupportUsageOwner;
     query: string;
     documents: readonly SupportDocumentationSource[];
     signal: AbortSignal;

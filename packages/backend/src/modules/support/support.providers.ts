@@ -7,7 +7,7 @@ import { createManagedAgent, managedAgentOptions } from "../ai/ai.mastra";
 import type { AIAttribution } from "../ai/ai.runtime";
 import type { AIService } from "../ai/ai.service";
 import { PgSupportDocumentationSearch, type SupportSearchConfig } from "./support.search";
-import type { SupportConfig } from "./support.types";
+import type { SupportConfig, SupportUsageOwner } from "./support.types";
 import { createSupportAnswerPrompt } from "./support-answer.prompt";
 import { createSupportDetectionPrompt } from "./support-detection.prompt";
 import { createSupportTranslationPrompt } from "./support-translation.prompt";
@@ -15,13 +15,7 @@ export interface SupportModels {
   translation?: { model: string; languages: readonly string[] };
   assistant?: { model: string; search: SupportSearchConfig; maxSteps?: number };
 }
-function supportAttribution({
-  userId,
-  organizationId,
-}: {
-  userId: string | null;
-  organizationId: string | null;
-}): AIAttribution {
+function supportAttribution({ userId, organizationId }: SupportUsageOwner): AIAttribution {
   if (userId) return { kind: "user", userId, organizationId };
   return organizationId ? { kind: "organization", organizationId } : { kind: "platform" };
 }
@@ -47,23 +41,24 @@ export function createSupportProviders({
           search: new PgSupportDocumentationSearch({
             ...assistant.search,
             vectors,
-            embed: async ({ texts, signal, purpose }) => {
+            embed: async (input) => {
+              const { texts, signal, purpose } = input;
+              const feature = "support.documentation." + purpose;
               const dispatch = async () =>
                 (
                   await embedMany({
-                    model: ai.models.embedding(
-                      assistant.search.embeddingModel,
-                      "support.documentation." + purpose
-                    ),
+                    model: ai.models.embedding(assistant.search.embeddingModel, feature),
                     values: [...texts],
                     abortSignal: signal,
                     maxRetries: 0,
                     maxParallelCalls: 1,
                   })
                 ).embeddings;
-              return purpose === "index"
-                ? ai.models.operation({ kind: "platform" }, "support.documentation.index", dispatch)
-                : dispatch();
+              return ai.models.operation(
+                input.purpose === "query" ? supportAttribution(input.owner) : { kind: "platform" },
+                feature,
+                dispatch
+              );
             },
           }),
         }

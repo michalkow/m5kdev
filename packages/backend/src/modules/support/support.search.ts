@@ -4,6 +4,7 @@ import type {
   SupportDocumentationMatch,
   SupportDocumentationSearch,
   SupportDocumentationSource,
+  SupportUsageOwner,
 } from "./support.types";
 
 export interface SupportSearchConfig {
@@ -13,11 +14,10 @@ export interface SupportSearchConfig {
   readonly maxNewChunks: number;
 }
 
-export interface SupportEmbeddingInput {
+export type SupportEmbeddingInput = {
   readonly texts: readonly string[];
-  readonly purpose: "index" | "query";
   readonly signal: AbortSignal;
-}
+} & ({ purpose: "index" } | { purpose: "query"; owner: SupportUsageOwner });
 
 function sections(
   document: SupportDocumentationSource
@@ -99,6 +99,7 @@ export class PgSupportDocumentationSearch implements SupportDocumentationSearch 
   }
 
   async search({
+    owner,
     query,
     documents,
     signal,
@@ -108,7 +109,7 @@ export class PgSupportDocumentationSearch implements SupportDocumentationSearch 
     signal.throwIfAborted();
     if (!documents.length) return [];
     const scoped = new Map(documents.map((document) => [sections(document)[0]?.key, document]));
-    const [vector] = await this.config.embed({ purpose: "query", texts: [query], signal });
+    const [vector] = await this.config.embed({ purpose: "query", owner, texts: [query], signal });
     signal.throwIfAborted();
     const matches = await this.config.vectors.query({
       indexName: this.config.indexName,
