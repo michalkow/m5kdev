@@ -22,6 +22,7 @@ let widgetOpen = false;
 let widgetClosed = 0;
 let listInput: unknown;
 let supportView = "active";
+let supportProduct = "";
 const operation = (name: string) => ({
   queryOptions: (input: unknown, options = {}) => ({
     ...options,
@@ -94,7 +95,16 @@ jest.mock("react-i18next", () => ({
 jest.mock("nuqs", () => ({
   parseAsString: { withDefault: () => ({}) },
   useQueryStates: () => [
-    { q: "", status: "", priority: "", waitingOn: "", assignee: "", supportSince: "", supportView },
+    {
+      q: "",
+      status: "",
+      priority: "",
+      waitingOn: "",
+      assignee: "",
+      supportSince: "",
+      supportView,
+      supportProduct,
+    },
     () => {},
   ],
 }));
@@ -134,6 +144,7 @@ async function mount() {
   };
 }
 beforeEach(() => {
+  supportProduct = "";
   source = "web";
   requests.length = 0;
   readsFail = true;
@@ -297,5 +308,17 @@ it("adds the configured client source to openings and later messages", async () 
     ).toEqual(["portal-web", "portal-web"]);
   } finally {
     await dispose();
+  }
+});
+
+it("normalizes an oversized product URL value before querying and showing the desk filter", async () => {
+  supportProduct = "product".repeat(30);
+  const dispose = await mount();
+  try {
+    expect(listInput).toMatchObject({ product: supportProduct.slice(0, 100) });
+    expect(state.filters.supportProduct).toHaveLength(100);
+  } finally {
+    await dispose();
+    supportProduct = "";
   }
 });

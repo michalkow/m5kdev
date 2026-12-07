@@ -3,7 +3,9 @@ sidebar_position: 10
 title: Support API
 ---
 
-The signed-in Support API is available under `/api/v1/support` on the application's API origin. It provides the same operations used by the web widget and Support desk. A React Native widget is not included; native clients can use this JSON interface.
+The signed-in Support API is available under `/api/v1/support` on the application's API origin. It provides the same operations used by the web widget and Support desk. Signed-in native clients can use this JSON interface; operator-enabled guest products can use the separate Expo Support component with the Guest Support API.
+
+Operators may also enable a separate [Guest Support API](support-guests.md) for external products without local User accounts. Guest tokens do not authenticate the signed-in API below.
 
 ## Authenticate
 
@@ -65,7 +67,7 @@ Keep the same `clientId` and payload when retrying a create/send after a network
 | `GET /documentation`, `POST /documentation` | Inspect/stage a complete documentation manifest | Staff |
 | `POST /documentation/withdraw` | Withdraw a documentation release | Staff |
 
-State and Tag edits include `expectedVersion` from the current Case. Settings edits include their settings version. Set `inactivityDays` to a whole number from 1 to 365 to change the auto-resolution period. New installations use 7 days. Refetch after 409 before intentionally applying a new edit. Public messages are immutable; corrections are new messages. Customer reads never return Internal notes, pending staff replies, or their Files.
+State and Tag edits include `expectedVersion` from the current Case. Settings edits include their settings version. Set `inactivityDays` to a whole number from 1 to 365 to change the auto-resolution period. New installations use 7 days. Staff can set `aiHandoffMessages` to a map of configured app locale keys and non-empty message strings (up to 2,000 characters each), for example `{"en":"I cannot help with this. A support team member will contact you here.","en-GB":"I cannot answer this question. Our team will be in touch here."}`. Omit the map to preserve existing templates; send `{}` to restore built-in defaults for all locales, or omit a locale from the supplied map to clear just that override. The effective support language selects an exact locale, then its base language, then the configured fallback locale, then built-in Polish or English. Automatic handoff publishes one public `system` message through normal history and change polling, without counting it as an AI answer or resolving the Case. Refetch after 409 before intentionally applying a new edit. Public messages are immutable; corrections are new messages. Customer reads never return Internal notes, pending staff replies, or their Files.
 
 ## Use it from another app
 
@@ -81,6 +83,16 @@ For a complete standalone plain-fetch example covering login, sending, cursor-ba
 6. Mark only actually displayed published IDs read as described below. Loading older history must not replace the active change cursor.
 
 The reference client accepts `createSupportReferenceClient(apiUrl, fetch, { source: "react-native" })`; a `source` passed on an individual create/send overrides that default. It is demonstration code with an in-memory token. Store/restore signed sessions and refreshes through the app's secure storage for a mobile release. Browser clients use their real Origin and approved cookie/CORS settings; they cannot set an Origin header themselves.
+
+## Render Markdown messages
+
+Message `body`, `publishedBody`, and viewing-translation `renditions[].text` are Markdown strings, not HTML. AI answers use Markdown and include descriptive public documentation links where supported by the returned guides. This applies to custom web, React Native, iOS, Android and other clients that do not use the framework UI.
+
+Render `publishedBody ?? body` with a safe CommonMark-compatible renderer, preserving paragraphs, line breaks, emphasis, lists, inline/fenced code and `[label](url)` links. Render originals and viewing translations the same way. Keep raw HTML disabled, reject unsafe URL schemes such as `javascript:`, and disable inline images; fetch attachments through the authorised download endpoint. The web widget opens links in a new tab with `rel="noopener noreferrer"`. Native apps should open approved documentation URLs through their platform's link handler.
+
+Display the separate `citations` URL array as source links as well; inline Markdown links do not replace it. Check `redactedAt` before rendering any body, original, viewing translation or cached preview. Display a tombstone for a redacted message. Message formatting requires no additional endpoint or format flag, and plain-text messages remain valid.
+
+For example, the delivered text `Open **Settings**. [Read the guide](https://help.example.com/team)` should show a bold **Settings** label and a clickable guide link, rather than visible Markdown markers. Treat every message and link as untrusted content regardless of `authorKind`.
 
 ## Client source
 

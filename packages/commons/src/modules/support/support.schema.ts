@@ -18,21 +18,36 @@ export const supportCreateCaseSchema = z.object({
   experienceId: z.string().max(100).optional(),
 });
 export const supportCaseIdSchema = z.object({ id: z.string().min(1) });
-export const supportSendMessageSchema = z.object({
+const supportSendMessageFieldsSchema = z.object({
   id: z.string().min(1),
   clientId: z.string().min(1).max(128),
-  body: z.string().trim().min(1).max(20000),
+  body: z.string().trim().max(20000).describe("Text may be empty only when files are attached"),
   source: supportMessageSourceSchema.optional(),
   visibility: z.enum(["public", "internal"]).default("public"),
   attachmentIds: z.array(z.string().min(1)).max(50).default([]),
   locale: z.string().min(2).max(35).optional(),
   preview: z.boolean().default(false),
 });
+const hasSupportMessageContent = (
+  input: Readonly<Pick<z.output<typeof supportSendMessageFieldsSchema>, "body" | "attachmentIds">>
+): boolean => input.body.length > 0 || input.attachmentIds.length > 0;
+const messageContentIssue = { path: ["body"], message: "Include message text or an attachment" };
+export const supportSendMessageSchema = supportSendMessageFieldsSchema.refine(
+  hasSupportMessageContent,
+  messageContentIssue
+);
+export const supportGuestSendMessageSchema = supportSendMessageFieldsSchema
+  .omit({ visibility: true, preview: true })
+  .strict()
+  .refine(hasSupportMessageContent, messageContentIssue);
+
 export const supportListSchema = z
   .object({
     limit: z.number().int().min(1).max(100).default(30),
     cursor: z.string().max(512).optional(),
     search: z.string().trim().max(200).optional(),
+    experienceId: z.string().min(1).max(100).optional(),
+    product: z.string().min(1).max(100).optional(),
     status: z.enum(["open", "resolved"]).optional(),
     waitingOn: z.enum(["support", "user", "external"]).optional(),
     priority: z.enum(["low", "normal", "high", "urgent"]).optional(),
@@ -117,17 +132,25 @@ export const supportCalendarSchema = z.object({
 });
 export const supportInactivityDaysSchema = z.number().int().min(1).max(365);
 export const DEFAULT_SUPPORT_INACTIVITY_DAYS = 7;
+export const DEFAULT_SUPPORT_AI_HANDOFF_MESSAGES: Readonly<Record<string, string>> = {
+  en: "I’m unable to help with this question. A member of our support team will contact you here.",
+  pl: "Nie mogę pomóc w tej sprawie. Członek naszego zespołu wsparcia skontaktuje się z Tobą tutaj.",
+};
 export const supportSettingsSchema = z.object({
   nativeLocales: z.array(z.string().min(2).max(35)).min(1).max(50),
   fallbackLocale: z.string().min(2).max(35),
   translation: feature,
   ai: feature,
+  aiHandoffMessages: z
+    .record(z.string().min(2).max(35), z.string().trim().min(1).max(2000))
+    .default({}),
   inactivityDays: supportInactivityDaysSchema.default(DEFAULT_SUPPORT_INACTIVITY_DAYS),
   csatEnabled: z.boolean().default(false),
   calendar: supportCalendarSchema.nullable().default(null),
   replyExpectation: z.string().max(500).default(""),
 });
 export const supportSaveSettingsSchema = supportSettingsSchema.extend({
+  aiHandoffMessages: supportSettingsSchema.shape.aiHandoffMessages.unwrap().optional(),
   inactivityDays: supportInactivityDaysSchema.optional(),
   expectedVersion: z.number().int().min(0),
 });

@@ -49,6 +49,7 @@ export { tags, taggings } from "@m5kdev/backend/modules/tag/tag.db";
 // m5k:tags:end
 // m5k:support:start
 export {
+  supportGuests,
   supportCases,
   supportMessages,
   supportEvents,

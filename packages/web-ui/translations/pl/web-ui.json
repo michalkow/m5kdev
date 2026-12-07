@@ -555,6 +555,10 @@
       "working": "Mój język pracy",
       "inactivityDays": "Liczba dni bez aktywności przed zamknięciem zgłoszenia",
       "expectation": "Informacja o oczekiwanym czasie odpowiedzi",
+      "aiHandoffMessages": "Wiadomości przekazania zgłoszenia przez AI",
+      "aiHandoffLocale": "Wiadomość przekazania przez AI ({{locale}})",
+      "aiHandoffHelp": "Wysyłana, gdy AI nie może pomóc i przekazuje zgłoszenie człowiekowi. Wpisz wiadomość dla każdego języka aplikacji (do 2000 znaków). Puste pole używa wiadomości dla języka, następnie języka domyślnego, a na końcu wiadomości wbudowanej.",
+      "aiHandoffDefault": "Użyj wiadomości dla języka, języka domyślnego lub wbudowanej",
       "translation": "Tłumaczenie",
       "ai": "Asystent AI dokumentacji",
       "enable": "Włącz",
@@ -574,6 +578,7 @@
       "enabled": "Włączone",
       "disabled": "Wyłączone"
     },
+    "humanHandoff": "Twoje zgłoszenie obsługuje członek zespołu pomocy. Kolejne wiadomości trafią do niego; asystent AI nie odpowie.",
     "talkToPerson": "Porozmawiaj z człowiekiem",
     "enableAI": "Włącz ponownie AI dla tej sprawy",
     "documentation": {
@@ -701,6 +706,8 @@
       "findStaff": "Wybierz osobę z zespołu",
       "snoozed": "Odłożono",
       "you": "Ty"
-    }
+    },
+    "product": "Produkt",
+    "unverifiedContact": "Niezweryfikowane dane kontaktowe gościa"
   }
 }

@@ -1,6 +1,6 @@
 {
   "name": "@m5kdev/expo",
-  "version": "0.47.1",
+  "version": "0.49.0",
   "license": "GPL-3.0-only",
   "repository": {
     "type": "git",
@@ -16,17 +16,19 @@
     "lint": "biome check .",
     "lint:fix": "biome check . --write",
     "check-types": "tsc --noEmit",
-    "build": "tsdown"
+    "build": "tsdown",
+    "test": "pnpm build && jest -c jest.config.cjs"
   },
   "dependencies": {
     "@m5kdev/commons": "workspace:*",
     "@m5kdev/frontend": "workspace:*",
-    "@tanstack/react-query": "catalog:"
+    "@tanstack/react-query": "catalog:",
+    "zod": "catalog:"
   },
   "peerDependencies": {
     "expo": "*",
     "expo-notifications": "*",
-    "react": "catalog:",
+    "react": ">=19.0.0 <20",
     "react-native": "*"
   },
   "devDependencies": {
@@ -37,7 +39,13 @@
     "react": "catalog:",
     "react-native": "0.85.3",
     "tsdown": "catalog:",
-    "typescript": "catalog:"
+    "typescript": "catalog:",
+    "jest": "catalog:",
+    "jest-environment-jsdom": "catalog:",
+    "react-dom": "catalog:",
+    "@types/react-dom": "catalog:",
+    "@types/jest": "catalog:",
+    "ts-jest": "catalog:"
   },
   "exports": {
     ".": {
@@ -69,6 +77,21 @@
         "types": "./dist/src/modules/notification/components/*.d.ts",
         "default": "./dist/src/modules/notification/components/*.js"
       }
+    },
+    "./modules/support/components/*": {
+      "import": {
+        "types": "./dist/src/modules/support/components/*.d.mts",
+        "default": "./dist/src/modules/support/components/*.mjs"
+      },
+      "require": {
+        "types": "./dist/src/modules/support/components/*.d.ts",
+        "default": "./dist/src/modules/support/components/*.js"
+      }
+    }
+  },
+  "peerDependenciesMeta": {
+    "expo-notifications": {
+      "optional": true
     }
   }
 }

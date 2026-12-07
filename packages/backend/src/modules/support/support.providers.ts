@@ -1,21 +1,66 @@
 import type { Mastra } from "@mastra/core";
+import { createTool } from "@mastra/core/tools";
+import type { PgVector } from "@mastra/pg";
+import { embedMany } from "ai";
+import { z } from "zod";
+import { createManagedAgent, managedAgentOptions } from "../ai/ai.mastra";
+import type { AIAttribution } from "../ai/ai.runtime";
 import type { AIService } from "../ai/ai.service";
+import { PgSupportDocumentationSearch, type SupportSearchConfig } from "./support.search";
 import type { SupportConfig } from "./support.types";
 import { createSupportAnswerPrompt } from "./support-answer.prompt";
 import { createSupportDetectionPrompt } from "./support-detection.prompt";
 import { createSupportTranslationPrompt } from "./support-translation.prompt";
 export interface SupportModels {
   translation?: { model: string; languages: readonly string[] };
-  assistant?: { model: string };
+  assistant?: { model: string; search: SupportSearchConfig; maxSteps?: number };
+}
+function supportAttribution(userId: string | null): AIAttribution {
+  return userId ? { kind: "user", userId } : { kind: "platform" };
 }
 /** Adapts the existing AI service; Support owns all retries and usage reservations. */
-export function createSupportProviders(
-  ai: Pick<AIService<Mastra>, "generateObject">,
-  models: SupportModels
-): Pick<SupportConfig, "translation" | "assistant"> {
+export function createSupportProviders({
+  ai,
+  models,
+  vectors,
+}: {
+  ai: Pick<AIService<Mastra>, "generateObject" | "models">;
+  models: SupportModels;
+  vectors?: PgVector;
+}): Pick<SupportConfig, "translation" | "assistant"> & { search?: PgSupportDocumentationSearch } {
   const translation = models.translation;
   const assistant = models.assistant;
+  if (assistant && !vectors)
+    throw new Error(
+      "Support semantic search requires AIModule.vectorStore and a provisioned documentation index"
+    );
   return {
+    ...(assistant && vectors
+      ? {
+          search: new PgSupportDocumentationSearch({
+            ...assistant.search,
+            vectors,
+            embed: async ({ texts, signal, purpose }) => {
+              const dispatch = async () =>
+                (
+                  await embedMany({
+                    model: ai.models.embedding(
+                      assistant.search.embeddingModel,
+                      "support.documentation." + purpose
+                    ),
+                    values: [...texts],
+                    abortSignal: signal,
+                    maxRetries: 0,
+                    maxParallelCalls: 1,
+                  })
+                ).embeddings;
+              return purpose === "index"
+                ? ai.models.operation({ kind: "platform" }, "support.documentation.index", dispatch)
+                : dispatch();
+            },
+          }),
+        }
+      : {}),
     ...(translation
       ? {
           translation: {
@@ -24,7 +69,7 @@ export function createSupportProviders(
             translate: async (input) => {
               const result = await ai.generateObject(
                 createSupportTranslationPrompt(input, translation.model),
-                { kind: "user", userId: input.userId }
+                supportAttribution(input.userId)
               );
               if (result.isErr()) throw result.error;
               return result.value;
@@ -35,7 +80,7 @@ export function createSupportProviders(
                   { ...input, languages: translation.languages },
                   translation.model
                 ),
-                { kind: "user", userId: input.userId }
+                supportAttribution(input.userId)
               );
               if (result.isErr()) throw result.error;
               return result.value;
@@ -47,14 +92,49 @@ export function createSupportProviders(
       ? {
           assistant: {
             id: assistant.model,
-            answer: async (input) => {
-              const result = await ai.generateObject(
-                createSupportAnswerPrompt(input, assistant.model),
-                { kind: "user", userId: input.userId }
-              );
-              if (result.isErr()) throw result.error;
-              return result.value;
-            },
+            answer: (input) =>
+              ai.models.operation(supportAttribution(input.userId), "support.answer", async () => {
+                const prompt = createSupportAnswerPrompt(input, assistant.model);
+                const agent = createManagedAgent(
+                  ai.models,
+                  {
+                    id: "support-documentation",
+                    name: "Support documentation assistant",
+                    tools: {
+                      searchDocumentation: createTool({
+                        id: "searchDocumentation",
+                        description:
+                          "Find relevant published product guides by meaning. Reformulate the query when needed.",
+                        inputSchema: z.object({ query: z.string().trim().min(1).max(1000) }),
+                        execute: ({ query }) => input.documentation.search(query),
+                      }),
+                      readDocumentation: createTool({
+                        id: "readDocumentation",
+                        description:
+                          "Read a guide returned by searchDocumentation. Continue with nextOffset for longer guides.",
+                        inputSchema: z.object({
+                          documentId: z.string(),
+                          offset: z.number().int().min(0).optional(),
+                        }),
+                        execute: ({ documentId, offset }) =>
+                          input.documentation.read(documentId, offset),
+                      }),
+                    },
+                  },
+                  prompt
+                );
+                const result = await agent.generate(prompt.prompt, {
+                  ...managedAgentOptions(ai.models, agent, {}, prompt.safeSchema),
+                  abortSignal: input.signal,
+                  maxSteps: assistant.maxSteps ?? 6,
+                  maxProcessorRetries: 0,
+                  prepareStep: async ({ stepNumber }) => {
+                    if (stepNumber > 0) await input.reserveStep();
+                  },
+                  structuredOutput: { schema: prompt.safeSchema, errorStrategy: "strict" },
+                });
+                return prompt.safeSchema.parse(result.object);
+              }),
           },
         }
       : {}),

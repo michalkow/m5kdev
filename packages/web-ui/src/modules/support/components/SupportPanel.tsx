@@ -18,6 +18,7 @@ import { type ChatDrafts, useChatDrafts } from "../../../hooks/useChatDrafts";
 import { SupportCatalog } from "./SupportCatalog";
 import { SupportComposer } from "./SupportComposer";
 import { SupportDeskTools } from "./SupportDeskTools";
+import { SupportHandlingStatus } from "./SupportHandlingStatus";
 import { SupportInbox, type SupportState } from "./SupportInbox";
 import { SupportMessageList } from "./SupportMessageList";
 import { SupportOverview } from "./SupportOverview";
@@ -317,13 +318,8 @@ export function SupportPanelView({
               )}
             </div>
           )}
-          {current?.handling === "ai" && (
-            <div className="flex shrink-0 items-center justify-between gap-2 border-t border-border px-3 py-1 text-xs text-muted">
-              {t("support.author.ai")}
-              <Button size="sm" variant="tertiary" onPress={state.requestHuman}>
-                {t("support.talkToPerson")}
-              </Button>
-            </div>
+          {current?.status === "open" && (
+            <SupportHandlingStatus handling={current.handling} requestHuman={state.requestHuman} />
           )}
           {(composing || current) && (
             <SupportComposer

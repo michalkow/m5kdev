@@ -97,13 +97,15 @@ export function createMemoryPersistence(config: MemoryPersistenceConfig, env = p
 }
 export async function initializeMemoryPersistence(
   config: MemoryPersistenceConfig,
-  env = process.env
+  env = process.env,
+  initializeAdditionalIndexes?: (vector: PgVector) => Promise<void>
 ) {
   const persistence = openPersistence(config, env, true);
   try {
     await persistence.checkExtension();
     await persistence.storage.init();
     await persistence.indexes();
+    await initializeAdditionalIndexes?.(persistence.vector);
   } finally {
     await persistence.close();
   }

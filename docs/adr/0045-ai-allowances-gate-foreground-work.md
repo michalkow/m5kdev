@@ -10,7 +10,7 @@ USD totals and admission checks use provider-reported costs only. When the provi
 
 Assign every underlying model call to the UTC calendar month in which that call starts. Delayed maintenance may fall into a different month from its initiating foreground operation. Late cost updates revise the original call's period rather than moving its usage into the reconciliation month.
 
-Apps configure default limits and optional per-entity overrides as described in [ADR-0043](0043-ai-controls-usage-with-native-mastra.md). Reporting must distinguish known spending from attempts with missing cost so these intentionally incomplete totals are not presented as an exact provider invoice.
+Apps configure default limits and optional per-entity overrides as described in [ADR-0048](0048-ai-controls-usage-with-native-mastra.md). Reporting must distinguish known spending from attempts with missing cost so these intentionally incomplete totals are not presented as an exact provider invoice.
 
 ## Considered Options
 

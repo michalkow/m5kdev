@@ -55,4 +55,4 @@ Server consumers can read the native result from `agentStream`. Conversation use
 
 `AiConversation` shows live tentative output and removes a failed draft. Pass `preservePartial` to display an incomplete draft. For a custom screen, pass stable AI SDK Chat options to `useAiStream` from `@m5kdev/frontend/modules/ai/hooks/useAiStream`. Supply a transport and use typed data parts or `onData` for structured values and progress. Its optional second argument enables partial preservation.
 
-[Migration guide](/guides/v0.48.0-managed-ai-migration)
+[Migration guide](/guides/v0.50.0-managed-ai-migration)

@@ -1,5 +1,38 @@
 # @m5kdev/experience-reference
 
+## 0.0.7
+
+### Patch Changes
+
+- Updated dependencies [c5e5fd3]
+  - @m5kdev/backend@0.49.0
+  - @m5kdev/commons@0.49.0
+  - @m5kdev/frontend@0.49.0
+  - @m5kdev/web-ui@0.49.0
+
+## 0.0.6
+
+### Patch Changes
+
+- Updated dependencies [cd1ae31]
+  - @m5kdev/backend@0.48.1
+  - @m5kdev/web-ui@0.48.1
+  - @m5kdev/frontend@0.48.1
+  - @m5kdev/commons@0.48.1
+
+## 0.0.5
+
+### Patch Changes
+
+- Updated dependencies [d833663]
+- Updated dependencies [456f98d]
+- Updated dependencies [6bd0862]
+- Updated dependencies [8675426]
+  - @m5kdev/backend@0.48.0
+  - @m5kdev/web-ui@0.48.0
+  - @m5kdev/commons@0.48.0
+  - @m5kdev/frontend@0.48.0
+
 ## 0.0.4
 
 ### Patch Changes

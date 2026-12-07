@@ -279,6 +279,15 @@ installation alone does not write those columns.
 
 - [Auth lifecycle, File seal columns, and Tag scope](/guides/v0.46.0-lifecycle-columns-migration)
 
+## Upgrading to 0.48.0 {#upgrade-0-48-0}
+
+Complete 0.46.0 first. Apps that configure `models.assistant`, and apps with a
+custom Support assistant provider, must change that wiring before boot.
+Human-only Support, translation-only Support, and apps that omit Support keep
+working after the package upgrade. There is no Drizzle migration.
+
+- [Support documentation search](/guides/v0.48.0-support-documentation-search-migration)
+
 New apps: [CLI package](/packages/cli). Deploy: [Fly.io](/guides/fly-deploy).
 
 ## Read by module

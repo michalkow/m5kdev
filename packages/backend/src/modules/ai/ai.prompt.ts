@@ -44,8 +44,8 @@ export function createGeneratePromptParams<Args extends unknown[], Params extend
 }
 
 /** Keeps the Agent instructions and model policy together in an app-owned prompt file. */
-export function defineAgentPrompt<Input, P extends ModelSelection & { instructions: string }>(
-  factory: (input: Input) => P
-): (input: Input) => P {
+export function defineAgentPrompt<Args extends unknown[], P extends ModelSelection & { instructions: string }>(
+  factory: (...args: Args) => P
+): (...args: Args) => P {
   return factory;
 }

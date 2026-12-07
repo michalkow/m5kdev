@@ -11,7 +11,7 @@ import * as tables from "../support.db";
 import { defaultSupportGrants } from "../support.grants";
 import { SupportRepository } from "../support.repository";
 import { SupportService } from "../support.service";
-import type { SupportConfig } from "../support.types";
+import type { SupportAssistantProvider, SupportConfig } from "../support.types";
 
 const ctx = (userId = "user", userRole = "user") => ({
   actor: createServiceActor({ userId, userRole }),
@@ -237,7 +237,8 @@ it("never sends revoked documentation origins to the assistant, even after a fai
   let calls = 0;
   const assistant = {
     id: "docs",
-    answer: async () => {
+    answer: async ({ documentation }: Parameters<SupportAssistantProvider["answer"]>[0]) => {
+      await documentation.search("Reset password");
       calls++;
       return { supported: true, text: "Answer", citations: ["https://old.help.local/password"] };
     },
@@ -277,7 +278,8 @@ it("hands off when the queued AI question is redacted", async () => {
     documentation: { applicationVersion: "v1", allowedOrigins: ["https://old.help.local"] },
     assistant: {
       id: "redaction",
-      answer: async () => {
+      answer: async ({ documentation }: Parameters<SupportAssistantProvider["answer"]>[0]) => {
+        await documentation.search("Reset password");
         throw new Error("Must not use redacted question");
       },
     },
@@ -297,7 +299,8 @@ it("hands off when the queued AI question is redacted", async () => {
     const after = await support.getCase({ id: row.id }, ctx());
     if (after.isErr()) throw after.error;
     expect(after.value.case.handling).toBe("human");
-    expect(after.value.messages).toHaveLength(1);
+    expect(after.value.messages).toHaveLength(2);
+    expect(after.value.messages[1].authorKind).toBe("system");
   } finally {
     await pool.end();
   }
@@ -309,7 +312,8 @@ it("hands off a redacted follow-up even when an older question remains", async (
     documentation: { applicationVersion: "v1", allowedOrigins: ["https://old.help.local"] },
     assistant: {
       id: "followup",
-      answer: async () => {
+      answer: async ({ documentation }: Parameters<SupportAssistantProvider["answer"]>[0]) => {
+        await documentation.search("Reset password");
         calls++;
         return { supported: true, text: "Answer", citations: ["https://old.help.local/password"] };
       },
@@ -427,7 +431,8 @@ it("suppresses in-flight output and hands off after the active documentation ori
   });
   const assistant = {
     id: "gated-docs",
-    answer: async () => {
+    answer: async ({ documentation }: Parameters<SupportAssistantProvider["answer"]>[0]) => {
+      await documentation.search("Reset password");
       entered();
       await gate;
       return {
@@ -458,7 +463,8 @@ it("suppresses in-flight output and hands off after the active documentation ori
     if (completed.isErr()) throw completed.error;
     const view = await support.getCase({ id: row.id }, ctx());
     if (view.isErr()) throw view.error;
-    expect(view.value.messages).toHaveLength(1);
+    expect(view.value.messages).toHaveLength(2);
+    expect(view.value.messages[1].authorKind).toBe("system");
     expect(view.value.case.handling).toBe("human");
   } finally {
     release();
@@ -663,7 +669,8 @@ it.each(["queued", "in-flight"])(
       documentation: { applicationVersion: "v1", allowedOrigins: ["https://old.help.local"] },
       assistant: {
         id: "ai-grant-fence",
-        answer: async () => {
+        answer: async ({ documentation }: Parameters<SupportAssistantProvider["answer"]>[0]) => {
+          await documentation.search("Reset password");
           calls++;
           if (block) {
             entered();

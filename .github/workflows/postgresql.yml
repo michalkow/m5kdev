@@ -1,12 +1,14 @@
 name: PostgreSQL integration
 on:
-  pull_request:
-  push:
+  pull_request_target:
     branches: [main]
+    types: [closed]
+
 permissions:
   contents: read
 jobs:
   backend:
+    if: github.event_name == 'pull_request_target' && github.event.action == 'closed' && github.event.pull_request.merged == true && github.event.pull_request.base.ref == 'main'
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -35,6 +37,8 @@ jobs:
       PGPASSWORD: m5kdev
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.merge_commit_sha }}
       - uses: pnpm/action-setup@v4
         with:
           version: 10.13.1
@@ -65,5 +69,6 @@ jobs:
           EOF
           pgbouncer -d /tmp/m5kdev-pgbouncer.ini
       - run: pnpm --filter @m5kdev/backend... build
+      - run: node scripts/verify-support-agent.mjs
       - run: pnpm --filter @m5kdev/backend check-types
       - run: pnpm --filter @m5kdev/backend exec jest --runInBand

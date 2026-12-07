@@ -2,7 +2,7 @@
 
 Date: 2026-12-07. Status: research and proposed design; no runtime implementation or dependency upgrade is included.
 
-Subsequent implementation decisions are recorded in [ADR-0043](adr/0043-ai-controls-usage-with-native-mastra.md) and [ADR-0044](adr/0044-ai-model-selection-uses-reviewed-lists.md). They make semantic recall, observational Memory, and separate monthly User/Organization allowances first-release requirements; the research recommendation below remains the historical council synthesis.
+Subsequent implementation decisions are recorded in [ADR-0048](adr/0048-ai-controls-usage-with-native-mastra.md) and [ADR-0044](adr/0044-ai-model-selection-uses-reviewed-lists.md). They make semantic recall, observational Memory, and separate monthly User/Organization allowances first-release requirements; the research recommendation below remains the historical council synthesis.
 
 [ADR-0045](adr/0045-ai-allowances-gate-foreground-work.md) subsequently replaces the proposed strict spend-reservation policy with foreground admission thresholds: an admitted prompt may overshoot, and attributable Memory maintenance remains allowed above the threshold.
 

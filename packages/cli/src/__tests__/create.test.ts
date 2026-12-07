@@ -75,6 +75,9 @@ describe("scaffoldProject", () => {
     ]) {
       expect(await read(`${prefix}/support.md`)).toContain("Support");
       expect(await read(`${prefix}/support-desk.md`)).toContain("Support");
+      expect(await read(`${prefix}/support-guests.md`)).toContain(
+        "/api/v1/support/guest/{product}"
+      );
     }
     const minimal = await scaffoldProject({
       targetDirectory: "minimal-app",
@@ -91,6 +94,9 @@ describe("scaffoldProject", () => {
     );
     expect(docs.scripts.build).toBe("docusaurus build");
     expect(docs.devDependencies).not.toHaveProperty("@m5kdev/backend");
+    await expect(
+      fs.stat(path.join(minimal.targetDirectory, "apps/docs/docs/support-guests.md"))
+    ).rejects.toMatchObject({ code: "ENOENT" });
   });
 
   it.each(["web", "expo", "both", "landing"] as const)(

@@ -1,5 +1,31 @@
 # create-m5kdev
 
+## 0.49.0
+
+### Minor Changes
+
+- c5e5fd3: Add product-bound guest Support with private device-local tokens, shared customer operations and unverified contact details in the existing desk. Case types now distinguish User and guest ownership with nullable userId; applications must generate the additive requester migration before running the updated backend.
+
+  Provide a reusable Expo guest Support chat with private caller-owned storage, safe retries, active-only recovery, files, citations, handoff and feedback. File-only replies now publish without translating empty text.
+
+  Coordinate Guest session persistence across client instances, bound request and upload waits, recover interrupted case/feedback loads, and renew rejected upload authorizations while retaining exact submitted commands. Keep attachment-only publication previews private by rejecting previews without text. Preserve guest product metadata separately from documentation Experiences and retain viewing renditions in the standalone client contract.
+
+  Ship the React Table dependency referenced by public Frontend declarations so isolated consumers retain typed table callbacks.
+
+## 0.48.1
+
+## 0.48.0
+
+### Minor Changes
+
+- d833663: Run model-backed Support answers through a Mastra Agent with scoped semantic documentation search and read tools, persisted reusable embeddings, and reservations for each model step. Existing model-backed assistants must configure an embedding model, an indexing allowance and a provisioned AI vector store; custom assistant providers receive documentation tools in place of a sources array.
+
+  Explain human handling in the Support widget after an AI handoff and include the updated guidance in generated apps.
+
+### Patch Changes
+
+- 456f98d: Send a persisted message when the Support AI cannot answer and hands a request to a person, with editable templates for every app locale in Support settings. Preserve unanswered metrics, human takeover and retry safety, and document the behavior in generated apps.
+
 ## 0.47.1
 
 ## 0.47.0

@@ -380,24 +380,32 @@ _Avoid_: Label, Category (unless the product truly means a separate taxonomy); t
 
 ### Customer support
 
+**Support requester**:
+The owner of a private Support Case: either a signed-in User or a Guest support requester.
+_Avoid_: User (when the requester is a guest), Organization contact
+
+**Guest support requester**:
+An unverified support identity local to one browser or app installation, independent of a User account. Its supplied email and other identity details are contact information, not proof of identity.
+_Avoid_: verified User, anonymous User, email account
+
 **Support Case**:
-A private support request owned by one User and handled by platform admins. A User may have several independent Support Cases; an associated Organization is context and does not give its Members access.
+A private support request owned by one Support requester and handled by platform admins. A Support requester may have several independent Support Cases; an associated Organization is context and does not give its Members access.
 _Avoid_: Conversation (the AI transcript), Thread (Mastra Memory), a permanent per-User message stream, an Organization-shared request
 
 **Support Message**:
-An individual entry in the history of a Support Case, attributed to its sender. It is either public to the Case's User and platform support or an Internal note restricted to platform support.
+An individual entry in the history of a Support Case, attributed to its sender. It is either public to the Case's Support requester and platform support or an Internal note restricted to platform support.
 _Avoid_: AI turn, Notification
 
 **Internal note**:
-A Support Message visible only to platform support, outside the exchange shown to the Case's User.
+A Support Message visible only to platform support, outside the exchange shown to the Case's Support requester.
 _Avoid_: public reply, customer-visible activity
 
 **Resolution cycle**:
-One opening or reopening of a Support Case through its next resolution. A new User message on a resolved Case begins another cycle in that same Case.
+One opening or reopening of a Support Case through its next resolution. A new Support requester message on a resolved Case begins another cycle in that same Case.
 _Avoid_: a new Support Case, permanent closure
 
 **Support language**:
-The language selected for replies to the User in a Support Case, independently of the app UI locale and admins' working languages.
+The language selected for replies to the Support requester in a Support Case, independently of the app UI locale and admins' working languages.
 _Avoid_: app locale, admin translation target
 
 **Support desk**:

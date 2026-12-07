@@ -1,6 +1,6 @@
 {
   "name": "@m5kdev/frontend",
-  "version": "0.47.1",
+  "version": "0.49.0",
   "license": "GPL-3.0-only",
   "repository": {
     "type": "git",
@@ -30,7 +30,8 @@
     "@tanstack/react-query": "catalog:",
     "@trpc/tanstack-react-query": "catalog:",
     "luxon": "catalog:",
-    "i18next": "catalog:"
+    "i18next": "catalog:",
+    "@tanstack/react-table": "catalog:"
   },
   "peerDependencies": {
     "@trpc/client": "catalog:",
@@ -47,7 +48,6 @@
     "@jest/globals": "catalog:",
     "@m5kdev/config": "workspace:*",
     "@m5kdev/backend": "workspace:*",
-    "@tanstack/react-table": "catalog:",
     "@types/jest": "catalog:",
     "@types/react": "catalog:",
     "@types/react-dom": "catalog:",

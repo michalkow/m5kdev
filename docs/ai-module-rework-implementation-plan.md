@@ -8,9 +8,9 @@ This plan indexes the decisions made during the grill-with-docs interview and or
 
 | Area | Agreed direction | Authoritative decision |
 | --- | --- | --- |
-| Integration | Thin native-Mastra integration, with protected metering, allowances, and one retry owner; OpenRouter first | [ADR-0043](adr/0043-ai-controls-usage-with-native-mastra.md) |
-| Public execution | `agentGenerate` returns the full native result; `agentObject` returns an inferred object; `agentStream` returns the native stream result; framework `ServerResult` acquisition/execution convention | [ADR-0043](adr/0043-ai-controls-usage-with-native-mastra.md) |
-| Memory and jobs | Semantic recall and observational Memory included; attribute native background work; use existing BullMQ workflows for long-running processes; accept some native in-flight loss on restart | [ADR-0043](adr/0043-ai-controls-usage-with-native-mastra.md) |
+| Integration | Thin native-Mastra integration, with protected metering, allowances, and one retry owner; OpenRouter first | [ADR-0048](adr/0048-ai-controls-usage-with-native-mastra.md) |
+| Public execution | `agentGenerate` returns the full native result; `agentObject` returns an inferred object; `agentStream` returns the native stream result; framework `ServerResult` acquisition/execution convention | [ADR-0048](adr/0048-ai-controls-usage-with-native-mastra.md) |
+| Memory and jobs | Semantic recall and observational Memory included; attribute native background work; use existing BullMQ workflows for long-running processes; accept some native in-flight loss on restart | [ADR-0048](adr/0048-ai-controls-usage-with-native-mastra.md) |
 | Model selection | Three reviewed default lists: chat, structured output, research; centrally replaceable by apps, with prompt-owned overrides; embedding model configured separately | [ADR-0044](adr/0044-ai-model-selection-uses-reviewed-lists.md) |
 | Health | Preserve local, invocation-count demotion/probing; extend to explicit lists and native-backed paths; exclude strict business validation from health failures | [ADR-0044](adr/0044-ai-model-selection-uses-reviewed-lists.md) |
 | Allowances | USD calendar-month admission thresholds for global Users, Organizations, and platform-attributed tasks; admitted work may overshoot; maintenance exempt; reported costs only | [ADR-0045](adr/0045-ai-allowances-gate-foreground-work.md) |
@@ -41,7 +41,7 @@ Completion evidence: exact dispatch and ledger counts for success, transient ret
 
 Bind app-owned native Agents and their dynamic models/instructions to the managed runtime through explicit composition after repositories exist. Use fresh trusted context for every execution, and capture attribution before scheduling asynchronous work. Cover both semantic-recall embeddings and observation/reflection model calls, including native algorithmic repetitions.
 
-Implement User/Organization/creator/platform attribution according to ADR-0043; attribution never substitutes for the owning service's authorization. Keep platform scope explicit. Document BullMQ workflow integration with minimal job payloads and idempotent business/tool effects, reusing existing infrastructure.
+Implement User/Organization/creator/platform attribution according to ADR-0048; attribution never substitutes for the owning service's authorization. Keep platform scope explicit. Document BullMQ workflow integration with minimal job payloads and idempotent business/tool effects, reusing existing infrastructure.
 
 Extract reusable PostgreSQL runtime constructors, explicit direct-connection initialization, readiness checks, and owned-resource shutdown from the Starter recipe. Retain separately owned app/Mastra/vector schemas, native supported table names, existing pgvector installation, and no startup DDL. Embedding model/dimension/metric compatibility must be explicit.
 
