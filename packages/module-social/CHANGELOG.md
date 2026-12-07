@@ -1,5 +1,12 @@
 # @m5kdev/module-social
 
+## 0.49.0
+
+### Patch Changes
+
+- Updated dependencies [c5e5fd3]
+  - @m5kdev/backend@0.49.0
+
 ## 0.48.1
 
 ### Patch Changes
