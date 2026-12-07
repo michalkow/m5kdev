@@ -1,30 +1,16 @@
-import type { ZodTypeAny } from "zod";
-import type { GeneratePromptParamsFor } from "../ai.prompt";
-import type {
-  AIServiceGenerateExtractedObjectParams,
-  AIServiceGenerateObjectParams,
-} from "../ai.service";
+import { z } from "zod";
+import { createGeneratePromptParams, Prompt } from "../ai.prompt";
 
-type Equals<A, B> =
-  (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;
-
-describe("GeneratePromptParamsFor", () => {
-  it("distributes over object | extracted and retains both parameter shapes", () => {
-    type Schema = ZodTypeAny;
-    type UnionParams = GeneratePromptParamsFor<"object" | "extracted", Schema>;
-    type Expected =
-      | AIServiceGenerateObjectParams<Schema>
-      | AIServiceGenerateExtractedObjectParams<Schema>;
-
-    const retainsBothShapes: Equals<UnionParams, Expected> = true;
-    const objectParams = { schema: {} as Schema } as AIServiceGenerateObjectParams<Schema>;
-    const extractedParams = {
-      schema: {} as Schema,
-      prompt: "source",
-    } as AIServiceGenerateExtractedObjectParams<Schema>;
-    const retained: UnionParams[] = [objectParams, extractedParams];
-
-    expect(retainsBothShapes).toBe(true);
-    expect(retained).toHaveLength(2);
-  });
+it("keeps context, generation schema and strict rule together in a synchronous factory", () => {
+  const safeSchema = z.object({ link: z.string() });
+  const createLinkPrompt = createGeneratePromptParams((topic: string) => ({
+    task: "structured",
+    safeSchema,
+    strictSchema: safeSchema.extend({ link: z.url() }),
+    prompt: new Prompt<{ topic: string }>(" Find {{topic}} ").compile({ topic }),
+  }));
+  const options = createLinkPrompt("sources");
+  expect(options.prompt).toBe("Find sources");
+  expect(options.safeSchema.safeParse({ link: "missing" }).success).toBe(true);
+  expect(options.strictSchema.safeParse({ link: "missing" }).success).toBe(false);
 });

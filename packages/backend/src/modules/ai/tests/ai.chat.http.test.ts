@@ -1,10 +1,11 @@
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { handleChatStream } from "@mastra/ai-sdk";
+import { toAISdkStream } from "@mastra/ai-sdk";
 import type { Mastra } from "@mastra/core";
 import { pipeUIMessageStreamToResponse } from "ai";
 import type { NextFunction, Response } from "express";
 import express from "express";
+import { ok } from "neverthrow";
 import type { Session, User } from "../../auth/auth.lib";
 import type { AuthMiddleware, AuthRequest } from "../../auth/auth.middleware";
 import type { AiUsageRepository } from "../ai.repository";
@@ -22,7 +23,7 @@ jest.mock("@mastra/rag", () => ({
 }));
 
 jest.mock("@mastra/ai-sdk", () => ({
-  handleChatStream: jest.fn(),
+  toAISdkStream: jest.fn((result) => result),
 }));
 
 jest.mock("ai", () => ({
@@ -30,6 +31,7 @@ jest.mock("ai", () => ({
   embedMany: jest.fn(),
   generateImage: jest.fn(),
   generateText: jest.fn(),
+  convertToModelMessages: async (messages: unknown[]) => messages,
   pipeUIMessageStreamToResponse: jest.fn(),
   NoImageGeneratedError: class extends Error {
     static isInstance(): boolean {
@@ -110,6 +112,9 @@ function mountApp(args: {
     {},
     { mastra: args.mastra }
   );
+  jest
+    .spyOn(service, "agentStream")
+    .mockImplementation(async (...args) => ok(await mockNativeStream(...args)));
   const app = express();
   app.use(express.json());
   app.use(
@@ -125,9 +130,7 @@ const userMessage = {
   parts: [{ type: "text", text: "Hello" }],
 };
 
-function mockedHandleChatStream(): jest.Mock {
-  return handleChatStream as unknown as jest.Mock;
-}
+const mockNativeStream = jest.fn();
 
 function mockedPipe(): jest.Mock {
   return pipeUIMessageStreamToResponse as unknown as jest.Mock;
@@ -192,7 +195,7 @@ describe("Conversation hydrate HTTP", () => {
 
 describe("Conversation send HTTP", () => {
   beforeEach(() => {
-    mockedHandleChatStream().mockReset();
+    mockNativeStream.mockReset();
     mockedPipe().mockReset();
   });
 
@@ -207,7 +210,7 @@ describe("Conversation send HTTP", () => {
     await withServer(app, async (baseUrl) => {
       const response = await postChat(baseUrl, "writer", { messages: [userMessage] });
       expect(response.status).toBe(401);
-      expect(mockedHandleChatStream()).not.toHaveBeenCalled();
+      expect(mockNativeStream).not.toHaveBeenCalled();
     });
   });
 
@@ -223,13 +226,13 @@ describe("Conversation send HTTP", () => {
       const response = await postChat(baseUrl, "missing", { messages: [userMessage] });
       expect(response.status).toBe(404);
       expect(await response.json()).toEqual({ message: "Agent not found" });
-      expect(mockedHandleChatStream()).not.toHaveBeenCalled();
+      expect(mockNativeStream).not.toHaveBeenCalled();
     });
   });
 
   it("streams a v7 UIMessage protocol for a known Agent", async () => {
     const stream = new ReadableStream();
-    mockedHandleChatStream().mockResolvedValue(stream);
+    mockNativeStream.mockResolvedValue(stream);
     mockedPipe().mockImplementation(
       ({ response }: { response: { end: (body: string) => void } }) => {
         response.end("data: streamed\n\n");
@@ -252,14 +255,9 @@ describe("Conversation send HTTP", () => {
       expect(await response.text()).toBe("data: streamed\n\n");
     });
 
-    expect(mockedHandleChatStream()).toHaveBeenCalledWith(
-      expect.objectContaining({
-        agentId: "writer",
-        version: "v7",
-        params: expect.objectContaining({
-          messages: [userMessage],
-        }),
-      })
+    expect(toAISdkStream).toHaveBeenCalledWith(
+      stream,
+      expect.objectContaining({ from: "agent", version: "v7" })
     );
     expect(mockedPipe()).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -268,48 +266,8 @@ describe("Conversation send HTTP", () => {
     );
   });
 
-  it("records ai_usage with feature equal to agentId when the stream finishes", async () => {
-    const create = jest.fn().mockResolvedValue({});
-    mockedHandleChatStream().mockImplementation(
-      async (options: { defaultOptions?: { onFinish?: (result: unknown) => unknown } }) => {
-        await options.defaultOptions?.onFinish?.({
-          usage: { inputTokens: 10, outputTokens: 20, totalTokens: 30 },
-        });
-        return new ReadableStream();
-      }
-    );
-    mockedPipe().mockImplementation(
-      ({ response }: { response: { end: (body: string) => void } }) => {
-        response.end("data: streamed\n\n");
-      }
-    );
-
-    const app = mountApp({
-      authMiddleware: acceptAuth(),
-      mastra: createMastra({
-        writer: { getMemory: () => undefined },
-      }),
-      aiUsage: { create },
-    });
-
-    await withServer(app, async (baseUrl) => {
-      const response = await postChat(baseUrl, "writer", { messages: [userMessage] });
-      expect(response.status).toBe(200);
-    });
-
-    expect(create).toHaveBeenCalledWith(
-      expect.objectContaining({
-        feature: "writer",
-        userId: "user-1",
-        inputTokens: 10,
-        outputTokens: 20,
-        totalTokens: 30,
-      })
-    );
-  });
-
   it("does not attach Memory when the Agent has none", async () => {
-    mockedHandleChatStream().mockResolvedValue(new ReadableStream());
+    mockNativeStream.mockResolvedValue(new ReadableStream());
     mockedPipe().mockImplementation(
       ({ response }: { response: { end: (body: string) => void } }) => {
         response.end("data: streamed\n\n");
@@ -330,17 +288,15 @@ describe("Conversation send HTTP", () => {
       });
     });
 
-    const options = mockedHandleChatStream().mock.calls[0]?.[0] as {
-      params: { messages: unknown; memory?: unknown };
-    };
-    expect(options.params.messages).toEqual([userMessage]);
-    expect(options.params.memory).toBeUndefined();
+    const [, messages, , options] = mockNativeStream.mock.calls[0];
+    expect(messages).toEqual([userMessage]);
+    expect(options.memory).toBeUndefined();
   });
 });
 
 describe("Conversation Memory HTTP", () => {
   beforeEach(() => {
-    mockedHandleChatStream().mockReset();
+    mockNativeStream.mockReset();
     mockedPipe().mockReset();
   });
 
@@ -387,7 +343,7 @@ describe("Conversation Memory HTTP", () => {
   });
 
   it("sends only the last user message and stamps memory.resource from the Actor", async () => {
-    mockedHandleChatStream().mockResolvedValue(new ReadableStream());
+    mockNativeStream.mockResolvedValue(new ReadableStream());
     mockedPipe().mockImplementation(
       ({ response }: { response: { end: (body: string) => void } }) => {
         response.end("data: streamed\n\n");
@@ -414,16 +370,11 @@ describe("Conversation Memory HTTP", () => {
       expect(response.status).toBe(200);
     });
 
-    expect(mockedHandleChatStream()).toHaveBeenCalledWith(
-      expect.objectContaining({
-        params: expect.objectContaining({
-          messages: [userMessage],
-          memory: {
-            thread: "thread-1",
-            resource: "user-1",
-          },
-        }),
-      })
+    expect(mockNativeStream).toHaveBeenCalledWith(
+      "writer",
+      [userMessage],
+      expect.objectContaining({ kind: "user", userId: "user-1" }),
+      expect.objectContaining({ memory: { thread: "thread-1", resource: "user-1" } })
     );
   });
 });

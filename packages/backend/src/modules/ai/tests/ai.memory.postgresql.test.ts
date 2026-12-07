@@ -6,7 +6,7 @@ import { createServiceActor } from "../../../base/base.actor";
 import { createTestPool } from "../../../test/postgresql";
 import { AIService } from "../ai.service";
 
-jest.mock("@mastra/ai-sdk", () => ({ handleChatStream: jest.fn() }));
+jest.mock("@mastra/ai-sdk", () => ({ toAISdkStream: jest.fn() }));
 jest.mock("ai", () => ({}));
 
 const namespace = `memory_test_${process.pid}`;

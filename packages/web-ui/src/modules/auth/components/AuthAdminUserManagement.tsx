@@ -40,6 +40,7 @@ import {
   UserPlus,
 } from "lucide-react";
 import { useId, useMemo, useState } from "react";
+import { useTranslation } from "react-i18next";
 
 import { toast } from "sonner";
 
@@ -87,6 +88,7 @@ function throwIfAuthClientError(error: { message?: string } | null): void {
 }
 
 interface UserAiUsage {
+  missingCost: number;
   inputTokens: number | null;
   outputTokens: number | null;
   totalTokens: number | null;
@@ -102,6 +104,7 @@ export function AuthAdminUserManagement({
   enableAccountClaimActions = true,
   enableAiUsage = false,
 }: AuthAdminUserManagementProps) {
+  const { t } = useTranslation("web-ui");
   const authClient = useAuthClient();
   const { locales } = useAppConfig();
   const { data: session } = useSession();
@@ -175,13 +178,19 @@ export function AuthAdminUserManagement({
   const usageQueryEnabled = enableAiUsage && !!userForUsage;
   const usageQueryOptions = enableAiUsage
     ? // @ts-expect-error optional ai router
-      trpc.ai.getUserUsage.queryOptions({ userId: userForUsage?.id ?? "" })
+      trpc.ai.usage.queryOptions({ subject: { kind: "user", id: userForUsage?.id ?? "" } })
     : undefined;
   const usageQuery = useQuery({
     ...(usageQueryOptions ?? {
-      queryKey: [["ai", "getUserUsage"], { input: { userId: "" } }] as const,
+      queryKey: [["ai", "usage"], { input: { subject: { kind: "user", id: "" } } }] as const,
       queryFn: (): Promise<UserAiUsage> =>
-        Promise.resolve({ inputTokens: null, outputTokens: null, totalTokens: null, cost: null }),
+        Promise.resolve({
+          inputTokens: null,
+          outputTokens: null,
+          totalTokens: null,
+          cost: null,
+          missingCost: 0,
+        }),
     }),
     enabled: usageQueryEnabled,
   });
@@ -1247,10 +1256,13 @@ export function AuthAdminUserManagement({
                         </p>
                       </div>
                       <div className="p-4 rounded-lg bg-primary-100">
-                        <p className="text-sm text-primary-600">Estimated Cost</p>
+                        <p className="text-sm text-primary-600">{t("ai.usage.monthlyCost")}</p>
                         <p className="text-2xl font-semibold text-primary">
                           {formatCost(usageData.cost)}
                         </p>
+                        {usageData.missingCost > 0 && (
+                          <p>{t("ai.usage.missingCost", { count: usageData.missingCost })}</p>
+                        )}
                       </div>
                     </div>
                   </div>

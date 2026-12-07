@@ -352,7 +352,7 @@ These remain open because the reports either disagree, explicitly leave them unv
 
 The authorized council used three research delegates. They reported no hosted model-inference tests, hosted database operations, paid benchmarks, or provider reconciliation scans; work consisted of source/doc retrieval and local read-only inspection. The coordinator added this synthesis only. Research-model account usage/quota was not exposed by the orchestration result, so remaining headroom is unknown; no extra inference or database verification was performed. [C1][C2][C3]
 
-The coordinator reviewed all three briefs and the resulting Markdown. The [scratch verifier](/tmp/m5kdev-council-verify.py) checks reference definitions, local source existence, required coverage, and balanced code fences. Rerun it with `python3 /tmp/m5kdev-council-verify.py docs/ai-module-mastra-rework-research.md`. That checks the research artifact, not the proposed runtime's correctness. No application tests were run for this documentation-only output.
+The coordinator checked the source references, coverage and formatting of the council report.
 
 ## Sources
 
@@ -413,23 +413,23 @@ Sources below merge material supplied by the council. Pinned implementation link
 [C1]: t3-thread://v2/160dcf7e-fdc2-4306-8175-8d743f07f2c2/thread:delegated-task:command%3Amcp%3A385ef850-4ae9-400b-bf92-ca85787e9cdc%3Adelegate-task%3A36c3389d-045d-4d38-87df-30a1a8b90169
 [C2]: t3-thread://v2/160dcf7e-fdc2-4306-8175-8d743f07f2c2/thread:delegated-task:command%3Amcp%3A385ef850-4ae9-400b-bf92-ca85787e9cdc%3Adelegate-task%3A0d95cf47-0d1c-4e50-a47b-6621762aaa5a
 [C3]: t3-thread://v2/160dcf7e-fdc2-4306-8175-8d743f07f2c2/thread:delegated-task:command%3Amcp%3A385ef850-4ae9-400b-bf92-ca85787e9cdc%3Adelegate-task%3A9ffe6384-fd66-4b46-9e96-5a923669693f
-[R1]: /Users/michalkow/.t3/worktrees/m5kdev/t3-c4b45e8f-0db4b08cce7e6d2b/pnpm-workspace.yaml:27
-[R2]: /Users/michalkow/.t3/worktrees/m5kdev/t3-c4b45e8f-0db4b08cce7e6d2b/packages/backend/src/modules/ai/ai.service.ts:449
-[R3]: /Users/michalkow/.t3/worktrees/m5kdev/t3-c4b45e8f-0db4b08cce7e6d2b/packages/backend/src/modules/ai/ai.db.ts:22
-[R4]: /Users/michalkow/.t3/worktrees/m5kdev/t3-c4b45e8f-0db4b08cce7e6d2b/packages/backend/src/modules/ai/ai.repository.ts:39
-[R5]: /Users/michalkow/.t3/worktrees/m5kdev/t3-c4b45e8f-0db4b08cce7e6d2b/packages/backend/src/modules/ai/ai.utils.ts:31
-[R6]: /Users/michalkow/.t3/worktrees/m5kdev/t3-c4b45e8f-0db4b08cce7e6d2b/apps/starter/server/src/modules/conversation/conversation.mastra.ts:17
-[R7]: /Users/michalkow/.agents/skills/rule-module-prompt/SKILL.md
-[R8]: /Users/michalkow/.t3/worktrees/m5kdev/t3-c4b45e8f-0db4b08cce7e6d2b/packages/backend/src/modules/ai/ai.prompt.ts:42
-[R9]: /Users/michalkow/.t3/worktrees/m5kdev/t3-c4b45e8f-0db4b08cce7e6d2b/apps/starter/server/src/modules/conversation/conversation.persistence.ts:10
-[R10]: /Users/michalkow/.t3/worktrees/m5kdev/t3-c4b45e8f-0db4b08cce7e6d2b/packages/backend/src/base/base.repository.ts:637
-[R11]: /Users/michalkow/.t3/worktrees/m5kdev/t3-c4b45e8f-0db4b08cce7e6d2b/GLOSSARY.md:407
-[R12]: /Users/michalkow/.t3/worktrees/m5kdev/t3-c4b45e8f-0db4b08cce7e6d2b/AGENTS.md
-[R13]: /Users/michalkow/.t3/worktrees/m5kdev/t3-c4b45e8f-0db4b08cce7e6d2b/packages/backend/src/modules/support/support-answer.prompt.ts:10
-[R14]: /Users/michalkow/.t3/worktrees/m5kdev/t3-c4b45e8f-0db4b08cce7e6d2b/apps/starter/server/mastra.ts:10
-[R15]: /Users/michalkow/.t3/worktrees/m5kdev/t3-c4b45e8f-0db4b08cce7e6d2b/docs/adr/0007-mastra-thread-over-chats.md:3
-[R16]: /Users/michalkow/.t3/worktrees/m5kdev/t3-c4b45e8f-0db4b08cce7e6d2b/apps/docs/docs/guides/v0.34.0-mastra-app-owned-agents-migration.md:20
-[R17]: /Users/michalkow/.t3/worktrees/m5kdev/t3-c4b45e8f-0db4b08cce7e6d2b/apps/starter/server/src/app.ts:168
+[R1]: https://github.com/michalkow/m5kdev/blob/867542625ce9ebd86bf3127bb51c4e2aafc70026/pnpm-workspace.yaml#L27
+[R2]: https://github.com/michalkow/m5kdev/blob/867542625ce9ebd86bf3127bb51c4e2aafc70026/packages/backend/src/modules/ai/ai.service.ts#L449
+[R3]: https://github.com/michalkow/m5kdev/blob/867542625ce9ebd86bf3127bb51c4e2aafc70026/packages/backend/src/modules/ai/ai.db.ts#L22
+[R4]: https://github.com/michalkow/m5kdev/blob/867542625ce9ebd86bf3127bb51c4e2aafc70026/packages/backend/src/modules/ai/ai.repository.ts#L39
+[R5]: https://github.com/michalkow/m5kdev/blob/867542625ce9ebd86bf3127bb51c4e2aafc70026/packages/backend/src/modules/ai/ai.utils.ts#L31
+[R6]: https://github.com/michalkow/m5kdev/blob/867542625ce9ebd86bf3127bb51c4e2aafc70026/apps/starter/server/src/modules/conversation/conversation.mastra.ts#L17
+[R7]: ../apps/docs/docs/modules/ai/index.md#write-a-prompt
+[R8]: https://github.com/michalkow/m5kdev/blob/867542625ce9ebd86bf3127bb51c4e2aafc70026/packages/backend/src/modules/ai/ai.prompt.ts#L42
+[R9]: https://github.com/michalkow/m5kdev/blob/867542625ce9ebd86bf3127bb51c4e2aafc70026/apps/starter/server/src/modules/conversation/conversation.persistence.ts#L10
+[R10]: https://github.com/michalkow/m5kdev/blob/867542625ce9ebd86bf3127bb51c4e2aafc70026/packages/backend/src/base/base.repository.ts#L637
+[R11]: https://github.com/michalkow/m5kdev/blob/867542625ce9ebd86bf3127bb51c4e2aafc70026/GLOSSARY.md#L407
+[R12]: https://github.com/michalkow/m5kdev/blob/867542625ce9ebd86bf3127bb51c4e2aafc70026/AGENTS.md
+[R13]: https://github.com/michalkow/m5kdev/blob/867542625ce9ebd86bf3127bb51c4e2aafc70026/packages/backend/src/modules/support/support-answer.prompt.ts#L10
+[R14]: https://github.com/michalkow/m5kdev/blob/867542625ce9ebd86bf3127bb51c4e2aafc70026/apps/starter/server/mastra.ts#L10
+[R15]: https://github.com/michalkow/m5kdev/blob/867542625ce9ebd86bf3127bb51c4e2aafc70026/docs/adr/0007-mastra-thread-over-chats.md#L3
+[R16]: https://github.com/michalkow/m5kdev/blob/867542625ce9ebd86bf3127bb51c4e2aafc70026/apps/docs/docs/guides/v0.34.0-mastra-app-owned-agents-migration.md#L20
+[R17]: https://github.com/michalkow/m5kdev/blob/867542625ce9ebd86bf3127bb51c4e2aafc70026/apps/starter/server/src/app.ts#L168
 [S1]: https://github.com/mastra-ai/mastra/blob/dfaf448cebd7614a78bcb2df8510dbb59a4f81ff/packages/core/src/agent/types.ts
 [S2]: https://github.com/mastra-ai/mastra/blob/dfaf448cebd7614a78bcb2df8510dbb59a4f81ff/packages/core/src/stream/base/output.ts
 [S3]: https://github.com/mastra-ai/mastra/blob/dfaf448cebd7614a78bcb2df8510dbb59a4f81ff/packages/core/src/agent/agent.types.ts

@@ -365,7 +365,8 @@ async function observeStream(
 ): Promise<StreamResult> {
   const reader = result.stream.getReader();
   const buffered: Part[] = [];
-  let generationId: string | undefined, reportedModel: string | undefined;
+  let generationId: string | undefined;
+  let reportedModel: string | undefined;
   let finished = false;
   async function next() {
     const { value, done } = await reader.read();
@@ -395,8 +396,8 @@ async function observeStream(
     await end({ status: signal?.aborted ? "cancelled" : "failed", generationId, reportedModel });
   };
   try {
-    let text = "",
-      tool = false;
+    let text = "";
+    let tool = false;
     while (!finished) {
       const part = await next();
       if (!part) break;

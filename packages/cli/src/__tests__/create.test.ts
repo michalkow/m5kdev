@@ -24,6 +24,28 @@ describe("scaffoldProject", () => {
     await fs.rm(tempRoot, { recursive: true, force: true });
   });
 
+  it("scaffolds native AI Memory with its reviewed prompt and safe schema guidance", async () => {
+    const app = await scaffoldProject({
+      targetDirectory: "ai-app",
+      appName: "AI App",
+      platform: "web",
+      modules: ["ai"],
+      force: false,
+      yes: true,
+      skipInstall: true,
+      skipGit: true,
+    });
+    const read = (file: string) => fs.readFile(path.join(app.targetDirectory, file), "utf8");
+    expect(await read("apps/server/src/modules/conversation/conversation.prompt.ts")).toContain(
+      "defineAgentPrompt"
+    );
+    expect(await read("apps/server/src/modules/conversation/conversation.mastra.ts")).toContain(
+      "managedMemoryOptions"
+    );
+    expect(await read("apps/server/src/schema.ts")).toContain("aiAllowanceOverrides");
+    expect(await read("AGENTS.md")).toContain("strictSchema");
+  });
+
   it("composes optional Support with its required modules and keeps default docs independent", async () => {
     const support = await scaffoldProject({
       targetDirectory: "support-app",

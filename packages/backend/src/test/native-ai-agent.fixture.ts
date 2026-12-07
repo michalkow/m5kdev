@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { Agent } from "@mastra/core/agent";
 import { createOpenRouter } from "@openrouter/ai-sdk-provider";
-import { createManagedAgent, managedAgentOptions } from "../ai.mastra";
-import { type AttemptStart, ManagedModels } from "../ai.runtime";
+import { createManagedAgent, managedAgentOptions } from "../modules/ai/ai.mastra";
+import { type AttemptStart, ManagedModels } from "../modules/ai/ai.runtime";
 
 async function verify() {
   const starts: AttemptStart[] = [];

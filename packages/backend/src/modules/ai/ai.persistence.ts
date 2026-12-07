@@ -17,9 +17,9 @@ class ProvisionedVectors extends PgVector {
 }
 
 function openPersistence(config: MemoryPersistenceConfig, env: NodeJS.ProcessEnv, admin: boolean) {
-  const appSchema = env.DATABASE_SCHEMA ?? "app",
-    schema = env.MASTRA_DATABASE_SCHEMA ?? "mastra",
-    vectorSchema = env.VECTOR_DATABASE_SCHEMA ?? "vectors";
+  const appSchema = env.DATABASE_SCHEMA ?? "app";
+  const schema = env.MASTRA_DATABASE_SCHEMA ?? "mastra";
+  const vectorSchema = env.VECTOR_DATABASE_SCHEMA ?? "vectors";
   if (new Set([appSchema, schema, vectorSchema]).size !== 3)
     throw new Error("App, Mastra and vector schemas must be distinct");
   const storageUrl = admin

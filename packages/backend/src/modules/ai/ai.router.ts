@@ -99,7 +99,13 @@ export function createAiConversationRouter({
         threadId: readThreadId(req.body),
       });
       if (result.isErr()) {
-        return res.status(resultStatus(result)).json({ message: result.error.message });
+        const error = result.error;
+        return res.status(resultStatus(result)).json({
+          message: error.message,
+          ...(error.layerName === "AIAllowanceService" && error.code === "TOO_MANY_REQUESTS"
+            ? { code: "AI_ALLOWANCE_EXCEEDED" }
+            : {}),
+        });
       }
       pipeUIMessageStreamToResponse({
         response: res,

@@ -208,7 +208,11 @@ function AiConversationMessages() {
         ) : null}
         {error ? (
           <p role="alert" className="text-sm text-danger">
-            {t("ai.conversation.error")}
+            {t(
+              error.message.includes("AI_ALLOWANCE_EXCEEDED")
+                ? "ai.conversation.allowance"
+                : "ai.conversation.error"
+            )}
           </p>
         ) : null}
         <div ref={bottomRef} />

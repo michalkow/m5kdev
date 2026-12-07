@@ -239,3 +239,10 @@ Default role labels: `needs-triage`, `needs-info`, `ready-for-agent`, `ready-for
 ### Domain docs
 
 Single-context: one root `GLOSSARY.md` and `docs/adr/`. See `docs/agents/domain.md`.
+
+
+## AI prompts and operations
+
+Put each use case in a synchronous `create<UseCase>Prompt` factory in a `.prompt.ts` file. Keep app-authored instructions, task or ordered models, generation settings and repair budget together. Use `createGeneratePromptParams` for direct generation and `defineAgentPrompt` for native Agent instructions, including any observer/reflector additions. Supply trusted attribution separately at execution.
+
+For structured output, pass an explicit permissive `safeSchema` to generation. Add a local `strictSchema` only for an essential downstream invariant. A required URL can be generated with `z.string()` and checked locally with `z.url()`. Provider support for length and format constraints varies. Keep repairs opt-in and distinguish safe structure errors from strict validation failures.
