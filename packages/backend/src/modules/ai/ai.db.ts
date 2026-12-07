@@ -34,6 +34,13 @@ export const aiUsage = appDatabaseSchema.table("ai_usage", {
   outputTokens: integer("output_tokens"),
   totalTokens: integer("total_tokens"),
   cost: doublePrecision("cost"),
+  operationId: text("operation_id"),
+  executionId: text("execution_id"),
+  scope: text("scope"),
+  status: text("status"),
+  generationId: text("generation_id"),
+  reportedModel: text("reported_model"),
+  reportedProvider: text("reported_provider"),
   traceId: text("trace_id"),
   createdAt: timestamp("created_at", { withTimezone: true, mode: "date" })
     .notNull()

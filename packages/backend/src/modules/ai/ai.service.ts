@@ -29,9 +29,11 @@ import { withSpan } from "../../utils/telemetry";
 import type { RequiredServiceActor } from "../base/base.actor";
 import type { ServerResult, ServerResultAsync } from "../base/base.dto";
 import { BaseService } from "../base/base.service";
+import type { ModelSelection } from "./ai.models";
 import type { Prompt } from "./ai.prompt";
 import { extractObjectPrompt, repairJsonPrompt, repairZodPrompt } from "./ai.prompts";
 import type { AiUsageRepository, AiUsageRow, AiVectorRepository } from "./ai.repository";
+import { type AIAttribution, ManagedModels, type RuntimeOptions } from "./ai.runtime";
 import { type PresetModels, resolveModels, resolveRetryModels } from "./ai.utils";
 import type { IdeogramV3GenerateInput, IdeogramV3GenerateOutput } from "./ideogram/ideogram.dto";
 import type { IdeogramService } from "./ideogram/ideogram.service";
@@ -90,15 +92,11 @@ export type AIServiceGenerateParams<T extends ZodType> = Omit<
   };
 
 export type AIServiceGenerateTextParams = Omit<
-  AIServiceGenerateParams<ZodString>,
-  | "schema"
-  | "objectType"
-  | "safeSchema"
-  | "repairAttempts"
-  | "initialRepairAttempts"
-  | "repairModels"
-  | "repairModel"
->;
+  GenerateTextParams,
+  "prompt" | "messages" | "model" | "output" | "maxRetries" | "prepareStep"
+> &
+  GenerateTextInput &
+  ModelSelection & { removeMDash?: boolean };
 
 export type AIServiceGenerateObjectParams<T extends ZodType> = Omit<
   AIServiceGenerateParams<T>,
@@ -118,7 +116,7 @@ export type AIServiceGenerateExtractedObjectParams<T extends ZodType> =
     extractor?: Omit<AIServiceExtractObjectParams<T>, "text">;
   };
 
-export type AIServiceOptions = {
+export type AIServiceOptions = RuntimeOptions & {
   defaultModelSuffix?: string;
   retryAttempts?: number;
   retryModels?: string[];
@@ -270,6 +268,7 @@ export class AIService<MastraInstance extends Mastra> extends BaseService<
     arrayToPseudoXML,
   };
 
+  private readonly runtime?: ManagedModels;
   mastra?: MastraInstance;
   openrouter?: OpenRouterProvider;
   replicate?: Replicate;
@@ -290,6 +289,21 @@ export class AIService<MastraInstance extends Mastra> extends BaseService<
     this.openrouter = libs.openrouter;
     this.replicate = libs.replicate;
     this.options = options;
+    if (libs.openrouter && repositories.aiUsage) {
+      this.runtime = new ManagedModels(
+        libs.openrouter,
+        repositories.aiUsage,
+        options,
+        undefined,
+        (error, attemptId) =>
+          this.logger.error({ label: "AI accounting finalization failed", error, attemptId })
+      );
+    }
+  }
+
+  get models(): ManagedModels {
+    if (!this.runtime) throw new Error("OpenRouter and durable AI accounting must be configured");
+    return this.runtime;
   }
 
   // #region: Utils
@@ -690,13 +704,13 @@ export class AIService<MastraInstance extends Mastra> extends BaseService<
   // #region: Embeddings
   async embed(
     text: string,
+    attribution: AIAttribution,
     model: string = OPENAI_TEXT_EMBEDDING_3_SMALL
   ): ServerResultAsync<{ embedding: number[] }> {
     const result = await this.throwablePromise(() =>
-      embed({
-        model: this.prepareEmbeddingModel(model),
-        value: text,
-      })
+      this.models.operation(attribution, "embed", () =>
+        embed({ model: this.models.embedding(model), value: text, maxRetries: 0 })
+      )
     );
     if (result.isErr()) return err(result.error);
     return ok(result.value);
@@ -704,13 +718,17 @@ export class AIService<MastraInstance extends Mastra> extends BaseService<
 
   async embedMany(
     chunks: { text: string }[],
+    attribution: AIAttribution,
     model: string = OPENAI_TEXT_EMBEDDING_3_SMALL
   ): ServerResultAsync<{ embeddings: number[][] }> {
     const result = await this.throwablePromise(() =>
-      embedMany({
-        model: this.prepareEmbeddingModel(model),
-        values: chunks.map((chunk) => chunk.text),
-      })
+      this.models.operation(attribution, "embedMany", () =>
+        embedMany({
+          model: this.models.embedding(model),
+          values: chunks.map((chunk) => chunk.text),
+          maxRetries: 0,
+        })
+      )
     );
     if (result.isErr()) return err(result.error);
     return ok(result.value);
@@ -718,6 +736,7 @@ export class AIService<MastraInstance extends Mastra> extends BaseService<
 
   async embedDocument(
     value: string,
+    attribution: AIAttribution,
     options?: Parameters<ReturnType<typeof MDocument.fromText>["chunk"]>[0],
     type: "text" | "markdown" | "html" | "json" = "text",
     model: string = OPENAI_TEXT_EMBEDDING_3_SMALL
@@ -737,7 +756,7 @@ export class AIService<MastraInstance extends Mastra> extends BaseService<
       if (chunksResult.isErr()) return err(chunksResult.error);
       const chunks = chunksResult.value;
 
-      const embeddings = await this.embedMany(chunks, model);
+      const embeddings = await this.embedMany(chunks, attribution, model);
       if (embeddings.isErr()) return err(embeddings.error);
       return ok({ embeddings: embeddings.value.embeddings, chunks });
     }
@@ -745,6 +764,7 @@ export class AIService<MastraInstance extends Mastra> extends BaseService<
   }
 
   async upsertEmbedDocument(params: {
+    attribution: AIAttribution;
     indexName: string;
     value: string;
     options?: Parameters<ReturnType<typeof MDocument.fromText>["chunk"]>[0];
@@ -757,6 +777,7 @@ export class AIService<MastraInstance extends Mastra> extends BaseService<
 
     const embeddings = await this.embedDocument(
       params.value,
+      params.attribution,
       params.options,
       params.type,
       params.model
@@ -1034,10 +1055,28 @@ export class AIService<MastraInstance extends Mastra> extends BaseService<
     }
   }
 
-  async generateText(params: AIServiceGenerateTextParams): ServerResultAsync<string> {
-    return withSpan({ name: "service.ai.generateText" }, async () => {
-      return this.generate(params as AIServiceGenerateParams<ZodString>);
-    });
+  async generateText(
+    params: AIServiceGenerateTextParams,
+    attribution: AIAttribution
+  ): ServerResultAsync<string> {
+    const {
+      task,
+      models,
+      primaryRetries,
+      adjustForHealth,
+      removeMDash = true,
+      ...settings
+    } = params;
+    return this.throwablePromise(() =>
+      this.models.operation(attribution, "generateText", async () => {
+        const result = await generateText({
+          ...settings,
+          model: this.models.language({ task, models, primaryRetries, adjustForHealth }),
+          maxRetries: 0,
+        });
+        return removeMDash ? result.text.replaceAll("—", "-") : result.text;
+      })
+    );
   }
 
   async generateObject<T extends ZodType>(
@@ -1098,7 +1137,7 @@ export class AIService<MastraInstance extends Mastra> extends BaseService<
         messages,
         ...rest
       } = params;
-      const textResult = await this.generateText({ ...rest, removeMDash, prompt, messages });
+      const textResult = await this.generate(params as AIServiceGenerateParams<ZodString>);
       if (textResult.isErr()) return err(textResult.error);
 
       return this.extractObject({

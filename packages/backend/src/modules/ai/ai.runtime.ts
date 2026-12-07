@@ -1,0 +1,397 @@
+import { AsyncLocalStorage } from "node:async_hooks";
+import { randomUUID } from "node:crypto";
+import type { OpenRouterProvider } from "@openrouter/ai-sdk-provider";
+import type { EmbeddingModel, LanguageModel } from "ai";
+import type { ZodType } from "zod";
+import { type ModelSelection, resolveTaskModels, type TaskModelLists } from "./ai.models";
+
+type Language = Extract<LanguageModel, { specificationVersion: "v4" }>;
+type Embedding = Extract<EmbeddingModel, { specificationVersion: "v4" }>;
+type StreamResult = Awaited<ReturnType<Language["doStream"]>>;
+type Part = StreamResult["stream"] extends ReadableStream<infer T> ? T : never;
+
+export type AIAttribution =
+  | { kind: "user"; userId: string; organizationId?: string | null }
+  | { kind: "organization"; organizationId: string }
+  | { kind: "platform" };
+
+export type AIOperation = Readonly<{
+  id: string;
+  attribution: Readonly<AIAttribution>;
+  feature: string;
+}>;
+export type AttemptStart = {
+  id: string;
+  operationId: string;
+  executionId: string;
+  attribution: AIAttribution;
+  feature: string;
+  model: string;
+  createdAt: Date;
+};
+export type AttemptEnd = {
+  status: "failed" | "succeeded" | "cancelled";
+  generationId?: string;
+  reportedModel?: string;
+  reportedProvider?: string;
+  traceId?: string;
+  inputTokens?: number;
+  outputTokens?: number;
+  totalTokens?: number;
+  cost?: number;
+};
+export type AttemptJournal = {
+  start(row: AttemptStart): Promise<void>;
+  finish(id: string, value: AttemptEnd): Promise<void>;
+};
+export type RuntimeOptions = {
+  taskModels?: TaskModelLists;
+  modelFailureThreshold?: number;
+  modelFailureInitialSkipRuns?: number;
+  modelFailureMaxSkipRuns?: number;
+};
+type ModelOptions = { safeSchema?: ZodType; spendDispatch?: () => void };
+type ModelState = { failures: number; nextProbe: number };
+export class SafeOutputError extends Error {
+  constructor(cause: unknown) {
+    super("AI output failed the safe schema", { cause });
+  }
+}
+
+function record(value: unknown): Record<string, unknown> {
+  return typeof value === "object" && value !== null
+    ? Object.fromEntries(Object.entries(value))
+    : {};
+}
+function measured(value: unknown) {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
+}
+function string(value: unknown) {
+  return typeof value === "string" ? value : undefined;
+}
+
+function measurements(raw: unknown, metadata: unknown): Partial<AttemptEnd> {
+  const usage = record(raw);
+  const provider = record(record(metadata).openrouter);
+  return {
+    inputTokens: measured(usage.prompt_tokens),
+    outputTokens: measured(usage.completion_tokens),
+    totalTokens: measured(usage.total_tokens),
+    cost: measured(usage.cost) ?? measured(record(provider.usage).cost),
+    reportedProvider: string(provider.provider),
+    traceId: string(provider.traceId),
+  };
+}
+function retryable(error: unknown, signal?: AbortSignal) {
+  if (signal?.aborted || (error instanceof Error && error.name === "AbortError")) return false;
+  const object = record(error);
+  const status = object.statusCode ?? object.status ?? object.code;
+  return (
+    status === 408 ||
+    status === 429 ||
+    (typeof status === "number" && status >= 500) ||
+    object.isRetryable === true ||
+    (error instanceof TypeError && /network|fetch|socket/i.test(error.message)) ||
+    ["ECONNRESET", "ETIMEDOUT", "EAI_AGAIN"].includes(String(status))
+  );
+}
+function safeText(schema: ZodType | undefined, text: string) {
+  if (!schema) return;
+  try {
+    schema.parse(JSON.parse(text));
+  } catch (error) {
+    throw new SafeOutputError(error);
+  }
+}
+
+export class ManagedModels {
+  private readonly scope = new AsyncLocalStorage<AIOperation>();
+  private readonly health = {
+    text: new Map<string, ModelState>(),
+    structured: new Map<string, ModelState>(),
+  };
+  private readonly runs = { text: 0, structured: 0 };
+  constructor(
+    private readonly provider: OpenRouterProvider,
+    private readonly journal: AttemptJournal,
+    private readonly options: RuntimeOptions = {},
+    private readonly admit?: (attribution: AIAttribution) => Promise<void>,
+    private readonly reportAccountingError?: (error: unknown, attemptId: string) => void
+  ) {}
+
+  current(): AIOperation {
+    const operation = this.scope.getStore();
+    if (!operation) throw new Error("AI dispatch requires an attributed operation");
+    return operation;
+  }
+  async operation<T>(
+    attribution: AIAttribution,
+    feature: string,
+    run: () => Promise<T>
+  ): Promise<T> {
+    if (this.scope.getStore()) return run();
+    const scope = Object.freeze({
+      id: randomUUID(),
+      attribution: Object.freeze({ ...attribution }),
+      feature,
+    });
+    await this.admit?.(scope.attribution);
+    return this.scope.run(scope, run);
+  }
+  private async start(scope: AIOperation, executionId: string, model: string, feature: string) {
+    const id = randomUUID();
+    await this.journal.start({
+      id,
+      operationId: scope.id,
+      executionId,
+      attribution: scope.attribution,
+      feature,
+      model,
+      createdAt: new Date(),
+    });
+    return id;
+  }
+  private async finish(id: string, value: AttemptEnd) {
+    for (let write = 0; write < 3; write++) {
+      try {
+        await this.journal.finish(id, value);
+        return;
+      } catch (error) {
+        if (write === 2) this.reportAccountingError?.(error, id);
+      }
+    }
+  }
+
+  language(
+    selection: ModelSelection,
+    config: ModelOptions = {},
+    bound?: AIOperation,
+    feature?: string
+  ): Language {
+    const baseline = resolveTaskModels(selection, this.options.taskModels);
+    const primaryRetries = selection.primaryRetries ?? 1;
+    if (!Number.isSafeInteger(primaryRetries) || primaryRetries < 0)
+      throw new Error("Invalid primary retry count");
+    const execute = async <T>(
+      signal: AbortSignal | undefined,
+      structured: boolean,
+      dispatch: (
+        model: ReturnType<OpenRouterProvider["chat"]>,
+        end: (result: AttemptEnd) => Promise<void>
+      ) => Promise<T>
+    ) => {
+      const scope = bound ?? this.current();
+      const executionId = randomUUID();
+      const kind = structured ? "structured" : "text";
+      const run = config.spendDispatch ? this.runs[kind] : ++this.runs[kind];
+      const health = this.health[kind];
+      const cooling = (model: string) => Number((health.get(model)?.nextProbe ?? 0) > run);
+      const models =
+        selection.adjustForHealth === false
+          ? baseline
+          : [...baseline].sort((a, b) => cooling(a) - cooling(b));
+      for (const [index, model] of models.entries()) {
+        const limit = index === 0 ? primaryRetries : 0;
+        for (let retry = 0; retry <= limit; retry++) {
+          signal?.throwIfAborted();
+          config.spendDispatch?.();
+          const prepared = this.provider.chat(model, { usage: { include: true } });
+          const id = await this.start(scope, executionId, model, feature ?? scope.feature);
+          let finalized = false;
+          const end = async (result: AttemptEnd) => {
+            if (finalized) return;
+            finalized = true;
+            await this.finish(id, result);
+          };
+          try {
+            const result = await dispatch(prepared, end);
+            if (selection.adjustForHealth !== false) health.delete(model);
+            return result;
+          } catch (error) {
+            await end({ status: signal?.aborted ? "cancelled" : "failed" });
+            const transient = retryable(error, signal);
+            if (!transient && !(error instanceof SafeOutputError)) throw error;
+            if (transient && retry < limit) continue;
+            if (selection.adjustForHealth !== false) {
+              const failures = (health.get(model)?.failures ?? 0) + 1;
+              const delta = failures - (this.options.modelFailureThreshold ?? 2);
+              const skips =
+                delta < 0
+                  ? 0
+                  : Math.min(
+                      (this.options.modelFailureInitialSkipRuns ?? 5) * 2 ** delta,
+                      this.options.modelFailureMaxSkipRuns ?? 40
+                    );
+              health.set(model, { failures, nextProbe: run + skips + 1 });
+            }
+            if (index === models.length - 1) throw error;
+            break;
+          }
+        }
+      }
+      throw new Error("No AI model available");
+    };
+    return {
+      specificationVersion: "v4",
+      provider: "openrouter",
+      modelId: baseline[0],
+      supportedUrls: this.provider.chat(baseline[0]).supportedUrls,
+      doGenerate: (options) =>
+        execute(
+          options.abortSignal,
+          !!config.safeSchema || options.responseFormat?.type === "json",
+          async (model, end) => {
+            const result = await model.doGenerate(protectedCall(options));
+            await end({
+              status: "succeeded",
+              generationId: result.response?.id,
+              reportedModel: result.response?.modelId,
+              ...measurements(result.usage.raw, result.providerMetadata),
+            });
+            if (!result.content.some((part) => part.type === "tool-call"))
+              safeText(
+                config.safeSchema,
+                result.content.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("")
+              );
+            return result;
+          }
+        ),
+      doStream: (options) =>
+        execute(
+          options.abortSignal,
+          !!config.safeSchema || options.responseFormat?.type === "json",
+          async (model, end) => {
+            const result = await model.doStream(protectedCall(options));
+            return observeStream(result, end, options.abortSignal, config.safeSchema);
+          }
+        ),
+    };
+  }
+
+  embedding(modelId: string, feature = "embedding", bound?: AIOperation): Embedding {
+    const model = this.provider.textEmbeddingModel(modelId);
+    return {
+      specificationVersion: "v4",
+      provider: model.provider,
+      modelId,
+      maxEmbeddingsPerCall: model.maxEmbeddingsPerCall,
+      supportsParallelCalls: model.supportsParallelCalls,
+      doEmbed: async (options) => {
+        options.abortSignal?.throwIfAborted();
+        const id = await this.start(bound ?? this.current(), randomUUID(), modelId, feature);
+        try {
+          const result = await model.doEmbed(options);
+          const body = record(result.response?.body);
+          const data = measurements(body.usage, result.providerMetadata);
+          await this.finish(id, {
+            ...data,
+            status: "succeeded",
+            generationId: string(body.id),
+            reportedModel: string(body.model),
+            totalTokens: data.totalTokens ?? result.usage?.tokens,
+          });
+          return result;
+        } catch (error) {
+          await this.finish(id, { status: options.abortSignal?.aborted ? "cancelled" : "failed" });
+          throw error;
+        }
+      },
+    };
+  }
+}
+
+function protectedCall(options: Parameters<Language["doGenerate"]>[0]) {
+  const router = options.providerOptions?.openrouter;
+  if (!router) return options;
+  const { model: _model, models: _models, usage: _usage, stream: _stream, ...rest } = router;
+  return {
+    ...options,
+    providerOptions: {
+      ...options.providerOptions,
+      openrouter: { ...rest, usage: { include: true } },
+    },
+  };
+}
+
+/** Read the preamble before returning so an acquisition error can still select a fallback. */
+async function observeStream(
+  result: StreamResult,
+  end: (row: AttemptEnd) => Promise<void>,
+  signal?: AbortSignal,
+  schema?: ZodType
+): Promise<StreamResult> {
+  const reader = result.stream.getReader();
+  const buffered: Part[] = [];
+  let generationId: string | undefined, reportedModel: string | undefined;
+  let finished = false;
+  async function next() {
+    const { value, done } = await reader.read();
+    if (done) {
+      if (!finished) throw new Error("Provider stream ended without a finish event");
+      return;
+    }
+    if (value.type === "error") throw value.error;
+    if (value.type === "response-metadata") {
+      generationId = value.id ?? generationId;
+      reportedModel = value.modelId ?? reportedModel;
+    }
+    if (value.type === "finish") {
+      finished = true;
+      await end({
+        status: value.finishReason.unified === "error" ? "failed" : "succeeded",
+        generationId,
+        reportedModel,
+        ...measurements(value.usage.raw, value.providerMetadata),
+      });
+      if (value.finishReason.unified === "error") throw new Error("Provider stream failed");
+    }
+    return value;
+  }
+  const fail = async (error: unknown) => {
+    await reader.cancel(error).catch(() => {});
+    await end({ status: signal?.aborted ? "cancelled" : "failed", generationId, reportedModel });
+  };
+  try {
+    let text = "",
+      tool = false;
+    while (!finished) {
+      const part = await next();
+      if (!part) break;
+      buffered.push(part);
+      if (part.type === "tool-call" || part.type === "tool-input-start") tool = true;
+      if (schema && !tool) {
+        if (part.type === "text-delta") text += part.delta;
+        continue;
+      }
+      if (!["stream-start", "response-metadata", "raw"].includes(part.type)) break;
+    }
+    if (schema && !tool) safeText(schema, text);
+  } catch (error) {
+    await fail(error);
+    throw error;
+  }
+  let position = 0;
+  return {
+    ...result,
+    stream: new ReadableStream<Part>({
+      async pull(controller) {
+        try {
+          if (position < buffered.length) {
+            controller.enqueue(buffered[position++]);
+            return;
+          }
+          const part = await next();
+          if (part) controller.enqueue(part);
+          else controller.close();
+        } catch (error) {
+          await fail(error);
+          controller.error(error);
+        }
+      },
+      async cancel(reason) {
+        await reader.cancel(reason);
+        await end({ status: "cancelled", generationId, reportedModel });
+      },
+    }),
+  };
+}

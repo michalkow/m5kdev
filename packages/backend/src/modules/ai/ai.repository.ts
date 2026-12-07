@@ -6,6 +6,7 @@ import { err, ok } from "neverthrow";
 import type { ServerResultAsync } from "../base/base.dto";
 import { BaseExternaRepository, BaseTableRepository } from "../base/base.repository";
 import { aiUsage } from "./ai.db";
+import type { AttemptEnd, AttemptJournal, AttemptStart } from "./ai.runtime";
 
 const schema = { aiUsage };
 type Schema = typeof schema;
@@ -30,12 +31,27 @@ export interface CreateAiUsageInput {
   metadata?: unknown;
 }
 
-export class AiUsageRepository extends BaseTableRepository<
-  Orm,
-  Schema,
-  Record<string, never>,
-  Schema["aiUsage"]
-> {
+export class AiUsageRepository
+  extends BaseTableRepository<Orm, Schema, Record<string, never>, Schema["aiUsage"]>
+  implements AttemptJournal
+{
+  async start({ attribution, ...attempt }: AttemptStart): Promise<void> {
+    const written = await this.create({
+      ...attempt,
+      provider: "openrouter",
+      status: "started",
+      scope: attribution.kind,
+      userId: attribution.kind === "user" ? attribution.userId : null,
+      organizationId: attribution.kind === "platform" ? null : attribution.organizationId,
+    });
+    if (written.isErr()) throw written.error;
+  }
+
+  async finish(id: string, value: AttemptEnd): Promise<void> {
+    const written = await this.update({ id, ...value });
+    if (written.isErr()) throw written.error;
+  }
+
   async getUsage(
     userId: string
   ): ServerResultAsync<Pick<AiUsageRow, "inputTokens" | "outputTokens" | "totalTokens" | "cost">> {
