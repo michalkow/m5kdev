@@ -2,8 +2,8 @@ export type AITask = "chat" | "structured" | "research";
 export type TaskModelLists = Partial<Record<AITask, readonly string[]>>;
 
 export const defaultTaskModels = {
-  chat: ["openai/gpt-4.1-mini", "google/gemini-omni-1.2-flash"],
-  structured: ["openai/gpt-4.1-mini", "google/gemini-omni-1.2-flash"],
+  chat: ["openai/gpt-4.1-mini", "google/gemini-3.1-flash-lite"],
+  structured: ["openai/gpt-4.1-mini", "google/gemini-3.1-flash-lite"],
   research: ["perplexity/sonar-pro", "perplexity/sonar"],
 } as const satisfies Record<AITask, readonly string[]>;
 

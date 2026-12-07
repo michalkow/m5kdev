@@ -20,7 +20,7 @@ Use the framework entry points `agentGenerate`, `agentObject`, and `agentStream`
 
 `agentGenerate` exposes the full native generation result, `agentObject` exposes a schema-inferred object, and `agentStream` exposes the native stream result. Use the framework's `ServerResult` convention for acquisition/execution errors; errors after stream acquisition also need the stream's completion/error contract. Frontend stream integration and failure handling are defined in [ADR-0047](0047-ai-owns-retries-and-fails-streams-by-default.md).
 
-Reject new foreground work before provider dispatch when accounting/allowance storage is unavailable. If generation already succeeded and its final usage write fails, preserve the result and retry only the accounting write. Never regenerate to repair metering.
+Reject new foreground work before provider dispatch when accounting/allowance storage is unavailable. If generation already succeeded and its final usage write fails, preserve the result and retry only the accounting write. New admissions use the spending recorded at the time of the check. While a terminal write is pending, the amount remains unknown and another operation can be admitted. Once recorded, the charge counts toward its dispatch month.
 
 All app-authored instructions use the complete prompt-factory convention, including any additions to Mastra's built-in observation/reflection instructions. Mastra retains its own internal templates. This preserves the thin integration rather than requiring replacement of native Memory's implementation.
 

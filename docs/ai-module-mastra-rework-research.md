@@ -1,6 +1,6 @@
 # AI module and Mastra rework: research council synthesis
 
-Date: 2026-12-07. Status: research and proposed design; no runtime implementation or dependency upgrade is included.
+The council inspected framework revision [86754262](https://github.com/michalkow/m5kdev/tree/867542625ce9ebd86bf3127bb51c4e2aafc70026) on 2026-12-07. Descriptions of existing behavior refer to that revision. The proposal examples predate the implementation.
 
 Subsequent implementation decisions are recorded in [ADR-0048](adr/0048-ai-controls-usage-with-native-mastra.md) and [ADR-0044](adr/0044-ai-model-selection-uses-reviewed-lists.md). They make semantic recall, observational Memory, and separate monthly User/Organization allowances first-release requirements; the research recommendation below remains the historical council synthesis.
 
@@ -359,6 +359,8 @@ The coordinator checked the source references, coverage and formatting of the co
 Sources below merge material supplied by the council. Pinned implementation links and current documentation are deliberately distinct.
 
 ### Independent briefs
+
+The full briefs are available to participants in the original T3 workspace. The proposal summaries above are available to every repository reader.
 
 - [C1] Sol 6.1 full independent proposal.
 - [C2] Grok 4.7 full independent proposal.
