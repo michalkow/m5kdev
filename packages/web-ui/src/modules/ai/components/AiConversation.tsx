@@ -1,4 +1,5 @@
 import { Avatar, Button, Disclosure, EmptyState, Input, Label, TextField } from "@heroui/react";
+import { isIncompleteDraft } from "@m5kdev/frontend/modules/ai/hooks/failedDraft";
 import { useAiChat } from "@m5kdev/frontend/modules/ai/hooks/useAiChat";
 import { useSession } from "@m5kdev/frontend/modules/auth/hooks/useSession";
 import { Sparkles } from "lucide-react";
@@ -17,6 +18,7 @@ export interface AiConversationProps {
   readonly threadId: string;
   readonly agentId: string;
   readonly children?: ReactNode;
+  readonly preservePartial?: boolean;
   readonly showToolCalls?: ShowToolCalls;
 }
 
@@ -24,9 +26,10 @@ function AiConversationRoot({
   threadId,
   agentId,
   children,
+  preservePartial,
   showToolCalls = true,
 }: AiConversationProps) {
-  const chat = useAiChat({ agentId, threadId });
+  const chat = useAiChat({ agentId, threadId, preservePartial });
   return (
     <AiConversationProvider value={{ ...chat, threadId, agentId, showToolCalls }}>
       <div className="flex h-full min-h-0 w-full flex-col">
@@ -195,6 +198,7 @@ function AiConversationMessages() {
               </Avatar>
               <div className="prose prose-sm max-w-[80%] text-sm">
                 {assistantParts(message.parts, showToolCalls)}
+                {isIncompleteDraft(message) && <p>{t("ai.conversation.incomplete")}</p>}
               </div>
             </div>
           );

@@ -87,7 +87,12 @@ export function createAiConversationRouter({
 
     try {
       const actor = createActorFromContext({ user, session }, "user");
+      const abort = new AbortController();
+      res.once("close", () => {
+        if (!res.writableFinished) abort.abort();
+      });
       const result = await aiService.streamChat({
+        abortSignal: abort.signal,
         actor,
         agentId,
         messages,

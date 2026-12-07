@@ -389,6 +389,7 @@
   "locale.name.en": "English",
   "locale.name.en_GB": "English (UK)",
   "locale.name.pl": "Polski",
+  "ai.conversation.incomplete": "Incomplete response",
   "ai.conversation.empty": "No messages yet",
   "ai.conversation.prompt": "Message",
   "ai.conversation.send": "Send",
