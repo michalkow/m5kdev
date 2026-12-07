@@ -367,6 +367,14 @@ and root `AGENTS.md`. Support registration stays Conditional.
 There is no registry `id` for this upgrade. Model-backed and custom Support
 assistants are Manual. `m5kdev update` only advances Managed `@m5kdev/*` pins.
 
+## 0.49.0 upgrades
+
+1. [Private Guest Support](../guides/v0.49.0-guest-support-migration.md)
+
+Every Support server must export the Guest schema and apply its additive database
+migration before startup. Guest intake remains opt-in. There is no registry `id`;
+schema, ownership handling and client integration are Manual / Conditional.
+
 ## Package rule
 
 Keep scaffolding and managed updates in this package. Product modules, grants,
