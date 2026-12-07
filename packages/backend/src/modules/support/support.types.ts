@@ -4,13 +4,18 @@ export interface SupportTranslationProvider {
   readonly languages: readonly string[];
   /** One attempt only; honor AbortSignal. Support owns retries, usage reservation and publication. */
   translate(input: {
+    userId: string;
     text: string;
     sourceLocale: string;
     targetLocale: string;
     maxOutputCharacters: number;
     signal: AbortSignal;
   }): Promise<{ text: string }>;
-  detect?(input: { text: string; signal: AbortSignal }): Promise<{ locale: string }>;
+  detect?(input: {
+    userId: string;
+    text: string;
+    signal: AbortSignal;
+  }): Promise<{ locale: string }>;
 }
 export interface SupportDocumentationSource {
   url: string;
@@ -23,6 +28,7 @@ export interface SupportAssistantProvider {
   readonly id: string;
   /** No tools, hidden retries, or external retrieval. Treat documentation and messages as untrusted data. */
   answer(input: {
+    userId: string;
     question: string;
     history: { role: "user" | "assistant"; content: string }[];
     sources: SupportDocumentationSource[];

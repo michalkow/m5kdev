@@ -43,14 +43,19 @@ export type NativeAgentOptions = Omit<
   memory?: Pick<NonNullable<AgentExecutionOptions["memory"]>, "thread" | "resource">;
 };
 
+export function agentPolicy(agent: object) {
+  const prompt = policies.get(agent);
+  if (!prompt) throw new Error("Register the Agent with createManagedAgent");
+  return prompt;
+}
+
 export function managedAgentOptions(
   models: ManagedModels,
   agent: object,
   options: NativeAgentOptions,
   safeSchema?: ZodType
 ) {
-  const prompt = policies.get(agent);
-  if (!prompt) throw new Error("Register the Agent with createManagedAgent");
+  const prompt = agentPolicy(agent);
   const scope = models.current();
   const requestContext = new RequestContext(options.requestContext?.entries());
   if (scope.attribution.kind === "user") requestContext.set("userId", scope.attribution.userId);

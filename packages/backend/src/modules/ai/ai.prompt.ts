@@ -1,13 +1,6 @@
 import mustache from "mustache";
-import type { ZodTypeAny } from "zod";
 
 import type { ModelSelection } from "./ai.models";
-import type {
-  AIServiceGenerateExtractedObjectParams,
-  AIServiceGenerateObjectParams,
-  AIServiceGenerateTextParams,
-} from "./ai.service";
-
 export type PromptSettings = {
   name?: string;
   type?: "text" | "chat";
@@ -44,40 +37,10 @@ export class Prompt<C extends Record<string, string>> {
   }
 }
 
-type GeneratePromptKind = "text" | "object" | "extracted";
-
-export type GeneratePromptParamsFor<
-  K extends GeneratePromptKind,
-  S extends ZodTypeAny = ZodTypeAny,
-> = K extends "text"
-  ? AIServiceGenerateTextParams
-  : K extends "object"
-    ? AIServiceGenerateObjectParams<S>
-    : AIServiceGenerateExtractedObjectParams<S>;
-
-export function createGeneratePromptParams<K extends "text", T>(
-  processor: (context: T) => GeneratePromptParamsFor<K>
-): (context: T, override?: Partial<GeneratePromptParamsFor<K>>) => GeneratePromptParamsFor<K>;
-export function createGeneratePromptParams<
-  K extends "object" | "extracted",
-  T,
-  S extends ZodTypeAny,
->(
-  processor: (context: T) => GeneratePromptParamsFor<K, S>
-): (context: T, override?: Partial<GeneratePromptParamsFor<K, S>>) => GeneratePromptParamsFor<K, S>;
-export function createGeneratePromptParams<K extends GeneratePromptKind, T, S extends ZodTypeAny>(
-  processor: (context: T) => GeneratePromptParamsFor<K, S>
-): (
-  context: T,
-  override?: Partial<GeneratePromptParamsFor<K, S>>
-) => GeneratePromptParamsFor<K, S> {
-  return (context, override) => {
-    const params = processor(context);
-    return {
-      ...params,
-      ...override,
-    };
-  };
+export function createGeneratePromptParams<Args extends unknown[], Params extends ModelSelection>(
+  factory: (...args: Args) => Params
+): (...args: Args) => Params {
+  return factory;
 }
 
 /** Keeps the Agent instructions and model policy together in an app-owned prompt file. */

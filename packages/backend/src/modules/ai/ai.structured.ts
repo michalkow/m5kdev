@@ -1,0 +1,83 @@
+import { generateText, Output } from "ai";
+import {type ZodType,z} from "zod";
+import type { ModelSelection } from "./ai.models";
+import { type ManagedModels, SafeOutputError } from "./ai.runtime";
+import { createRepairPrompt } from "./ai-repair.prompt";
+
+export type OutputPolicy<T extends ZodType> = (
+  | { safeSchema: T; strictSchema?: never }
+  | { safeSchema: ZodType; strictSchema: T }
+) & { repairBudget?: number; repairModels?: readonly string[] };
+
+export class StrictOutputError extends Error {
+  constructor(public readonly issues: z.core.$ZodIssue[]) {
+    super("AI output passed the safe schema and failed strict validation");
+  }
+}
+class RepairBudgetExhausted extends Error {}
+
+export async function validateOutput<T extends ZodType>(
+  runtime: ManagedModels,
+  policy: ModelSelection & OutputPolicy<T>,
+  taskContext: unknown,
+  initial: unknown,
+  abortSignal?: AbortSignal
+): Promise<z.output<T>> {
+  let remaining = policy.repairBudget ?? 0;
+  if (!Number.isSafeInteger(remaining) || remaining < 0) throw new Error("Invalid repair budget");
+  let value = initial;
+  for (;;) {
+    if (!policy.strictSchema) {
+      try {
+        return await z.parseAsync<T>(policy.safeSchema,value);
+      } catch (error) {
+        throw new SafeOutputError(error);
+      }
+    }
+    const safe = await policy.safeSchema.safeParseAsync(value);
+    if (!safe.success) throw new SafeOutputError(safe.error);
+    const strict = await policy.strictSchema.safeParseAsync(safe.data);
+    if (strict.success) return strict.data;
+    const failure = new StrictOutputError(strict.error.issues);
+    if (!remaining) throw failure;
+    const prompt = createRepairPrompt({
+      selection: {
+        task: policy.task,
+        models: policy.repairModels ?? policy.models,
+        primaryRetries: policy.primaryRetries,
+      },
+      taskContext,
+      safeValue: safe.data,
+      issues: strict.error.issues,
+    });
+    try {
+      const result = await generateText({
+        model: runtime.language(
+          prompt,
+          {
+            safeSchema: policy.safeSchema,
+            spendDispatch() {
+              if (!remaining) throw new RepairBudgetExhausted();
+              remaining--;
+            },
+          },
+          runtime.current(),
+          "structured.repair"
+        ),
+        system: prompt.instructions,
+        prompt: prompt.prompt,
+        output: Output.object({ schema: policy.safeSchema }),
+        maxRetries: 0,
+        abortSignal,
+      });
+      value = result.output;
+    } catch (error) {
+      if (
+        error instanceof RepairBudgetExhausted ||
+        (!remaining && error instanceof SafeOutputError)
+      )
+        throw failure;
+      throw error;
+    }
+  }
+}

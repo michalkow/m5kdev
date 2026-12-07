@@ -1634,8 +1634,9 @@ export class SupportService extends BasePermissionService<
         const signal = AbortSignal.timeout(budget.timeoutMs);
         const attempt =
           work.purpose === "detect" && provider.detect
-            ? provider.detect({ text: message.body, signal })
+            ? provider.detect({ userId: work.userId, text: message.body, signal })
             : provider.translate({
+                userId: work.userId,
                 text: message.body,
                 sourceLocale: message.authoredLocale ?? claimed.value.current.uiLocale,
                 targetLocale: work.locale,
@@ -2247,7 +2248,12 @@ export class SupportService extends BasePermissionService<
         signal.addEventListener("abort", () => reject(new Error("timeout")), { once: true })
       );
       const raw = await Promise.race([
-        provider.answer({ ...payload, maxOutputCharacters: budget.maxOutputCharacters, signal }),
+        provider.answer({
+          ...payload,
+          userId: work.userId,
+          maxOutputCharacters: budget.maxOutputCharacters,
+          signal,
+        }),
         aborted,
       ]);
       const parsed = z

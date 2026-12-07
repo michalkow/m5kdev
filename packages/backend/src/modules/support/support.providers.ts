@@ -23,7 +23,8 @@ export function createSupportProviders(
             languages: translation.languages,
             translate: async (input) => {
               const result = await ai.generateObject(
-                createSupportTranslationPrompt(input, translation.model)
+                createSupportTranslationPrompt(input, translation.model),
+                { kind: "user", userId: input.userId }
               );
               if (result.isErr()) throw result.error;
               return result.value;
@@ -33,7 +34,8 @@ export function createSupportProviders(
                 createSupportDetectionPrompt(
                   { ...input, languages: translation.languages },
                   translation.model
-                )
+                ),
+                { kind: "user", userId: input.userId }
               );
               if (result.isErr()) throw result.error;
               return result.value;
@@ -47,7 +49,8 @@ export function createSupportProviders(
             id: assistant.model,
             answer: async (input) => {
               const result = await ai.generateObject(
-                createSupportAnswerPrompt(input, assistant.model)
+                createSupportAnswerPrompt(input, assistant.model),
+                { kind: "user", userId: input.userId }
               );
               if (result.isErr()) throw result.error;
               return result.value;
