@@ -110,3 +110,133 @@ it("demotes an explicit model for five fresh calls, then probes it in declared p
   expect(ends.at(-1)?.cost).toBeUndefined();
   expect(ends.at(-1)?.totalTokens).toBeUndefined();
 });
+
+it("admits different subjects independently inside one tool and scopes standalone maintenance", async () => {
+  const admissions: unknown[] = [];
+  const provider = createOpenRouter({ apiKey: "fixture" });
+  const models = new ManagedModels(
+    provider,
+    { async start() {}, async finish() {} },
+    {},
+    async (who) => {
+      admissions.push(who);
+    }
+  );
+  const alice = { kind: "user" as const, userId: "alice", organizationId: "one" };
+  const bob = { kind: "user" as const, userId: "bob", organizationId: "one" };
+  await models.operation(alice, "outer", async () => {
+    const outer = models.current();
+    await models.operation({ ...alice }, "tool", async () => {
+      expect(models.current()).toBe(outer);
+    });
+    await models.operation(bob, "queued", async () => {
+      expect(models.current().id).not.toBe(outer.id);
+      expect(models.current().attribution).toEqual(bob);
+    });
+    const memory = Object.assign(Object.create(null), {
+      async saveMessages() {
+        expect(models.current().attribution).toEqual(bob);
+      },
+    });
+    await models.saveMemoryMessages(bob, memory, []);
+    expect(models.current()).toBe(outer);
+  });
+  expect(admissions).toEqual([alice, bob]);
+});
+
+it("demotes after exhausted post-output provider failures without replaying either stream", async () => {
+  const calls: string[] = [];
+  const statuses: string[] = [];
+  const provider = createOpenRouter({
+    apiKey: "fixture",
+    fetch: async (_url, init) => {
+      const model = JSON.parse(String(init?.body)).model;
+      calls.push(model);
+      const base = { id: "g", model };
+      const parts = [
+        { ...base, choices: [{ index: 0, delta: { content: "started" }, finish_reason: null }] },
+        model === "primary"
+          ? { error: { code: 502, message: "fixture" } }
+          : {
+              ...base,
+              choices: [{ index: 0, delta: {}, finish_reason: "stop" }],
+              usage: { prompt_tokens: 2, completion_tokens: 1, total_tokens: 3, cost: 0.01 },
+            },
+      ];
+      return new Response(
+        parts.map((part) => "data: " + JSON.stringify(part) + "\n\n").join("") + "data: [DONE]\n\n",
+        { headers: { "content-type": "text/event-stream" } }
+      );
+    },
+  });
+  const models = new ManagedModels(provider, {
+    async start() {},
+    async finish(_id, row) {
+      statuses.push(row.status);
+    },
+  });
+  const model = models.language({ task: "chat", models: ["primary", "fallback"] });
+  for (let n = 0; n < 3; n++) {
+    await models.operation({ kind: "platform" }, "generate", async () => {
+      const result = await model.doStream({
+        prompt: [{ role: "user", content: [{ type: "text", text: "hello" }] }],
+      });
+      const parts: string[] = [];
+      const reader = result.stream.getReader();
+      const consume = async () => {
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) return;
+          parts.push(value.type);
+        }
+      };
+      if (n < 2) await expect(consume()).rejects.toBeDefined();
+      else await consume();
+      expect(parts).toContain("text-delta");
+    });
+  }
+  expect(calls).toEqual(["primary", "primary", "fallback"]);
+  expect(statuses).toEqual(["failed", "failed", "succeeded"]);
+});
+
+it("keeps the selected model, reviewed prompt and usage request when passing native provider options", async () => {
+  const calls: Record<string, unknown>[] = [];
+  const runtime = new ManagedModels(
+    createOpenRouter({
+      apiKey: "fixture",
+      fetch: async (_url, init) => {
+        calls.push(JSON.parse(String(init?.body)));
+        return Response.json({
+          id: "result",
+          model: "primary",
+          choices: [{ message: { role: "assistant", content: "done" }, finish_reason: "stop" }],
+        });
+      },
+    }),
+    { async start() {}, async finish() {} }
+  );
+  await runtime.operation({ kind: "platform" }, "protected", () =>
+    generateText({
+      model: runtime.language({ task: "chat", models: ["primary"] }),
+      prompt: "Reviewed instructions",
+      maxRetries: 0,
+      providerOptions: {
+        openrouter: {
+          model: "different",
+          models: ["another"],
+          messages: [],
+          usage: { include: false },
+          provider: { sort: "latency" },
+        },
+      },
+    })
+  );
+  expect(calls).toHaveLength(1);
+  expect(calls[0]).toMatchObject({
+    model: "primary",
+    messages: [{ role: "user", content: "Reviewed instructions" }],
+    usage: { include: true },
+    provider: { sort: "latency" },
+  });
+  expect(calls[0]).not.toHaveProperty("models");
+});

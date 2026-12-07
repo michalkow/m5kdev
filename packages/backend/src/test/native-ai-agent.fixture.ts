@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
 import { Agent } from "@mastra/core/agent";
 import { createOpenRouter } from "@openrouter/ai-sdk-provider";
-import { createManagedAgent, managedAgentOptions } from "../modules/ai/ai.mastra";
+import {
+  createManagedAgent,
+  managedAgentOptions,
+  managedMemoryOptions,
+} from "../modules/ai/ai.mastra";
 import { type AttemptStart, ManagedModels } from "../modules/ai/ai.runtime";
 
 async function verify() {
@@ -24,6 +28,15 @@ async function verify() {
     },
     async finish() {},
   });
+  assert.throws(
+    () =>
+      managedMemoryOptions(models, {
+        embeddingModel: "embed",
+        // @ts-expect-error Untyped callers cannot supply an unmanaged title generator.
+        memory: { options: { generateTitle: { model: "raw/model" } } },
+      }),
+    /Managed Memory titles/
+  );
   const agent = createManagedAgent(
     models,
     { id: "assistant", name: "Assistant" },

@@ -14,9 +14,9 @@ Count exhausted provider failures and unusable safe structure after that model's
 
 ## Existing behavior to preserve or adapt
 
-Inspection of [AIService](../../packages/backend/src/modules/ai/ai.service.ts) and its [tests](../../packages/backend/src/modules/ai/tests/ai.service.test.ts) establishes invocation-count cooldown, not wall-clock cooldown: defaults are two failures followed by five fresh text/object generation calls before probing, increasing to 10/20/40 skipped calls on failed probes. Retries/repairs keep the current run counter, and usable output clears failure state. State is local to each service instance, with separate text/object maps.
+Inspection of [AIService](https://github.com/michalkow/m5kdev/blob/867542625ce9ebd86bf3127bb51c4e2aafc70026/packages/backend/src/modules/ai/ai.service.ts) and its [tests](https://github.com/michalkow/m5kdev/blob/867542625ce9ebd86bf3127bb51c4e2aafc70026/packages/backend/src/modules/ai/tests/ai.service.test.ts) establishes invocation-count cooldown, not wall-clock cooldown: defaults are two failures followed by five fresh text/object generation calls before probing, increasing to 10/20/40 skipped calls on failed probes. Retries/repairs keep the current run counter, and usable output clears failure state. State is local to each service instance, with separate text/object maps.
 
-[Selection](../../packages/backend/src/modules/ai/ai.utils.ts) currently demotes affected candidates rather than removing them. Explicit `models`/`model` selections bypass that adjustment, and the existing direct-generation path counts some application-specific strict failures. The new contract above deliberately removes those bypass/classification limitations and extends health policy to native-backed execution.
+[Selection](https://github.com/michalkow/m5kdev/blob/867542625ce9ebd86bf3127bb51c4e2aafc70026/packages/backend/src/modules/ai/ai.utils.ts) currently demotes affected candidates rather than removing them. Explicit `models`/`model` selections bypass that adjustment, and the existing direct-generation path counts some application-specific strict failures. The new contract above deliberately removes those bypass/classification limitations and extends health policy to native-backed execution.
 
 ## Considered Options
 

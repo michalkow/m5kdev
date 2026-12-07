@@ -26,6 +26,7 @@ it("answers from applicable released docs and suppresses an answer after a human
   let entered: () => void = () => {};
   let gate = false;
   let suppliedHistory: string[] = [];
+  const subjects: Array<[string | null, string | null]> = [];
   const support = new SupportService(
     { support: new SupportRepository({ orm, schema }) },
     {},
@@ -35,7 +36,8 @@ it("answers from applicable released docs and suppresses an answer after a human
       documentation: { applicationVersion: "local-v1", allowedOrigins: ["https://help.local"] },
       assistant: {
         id: "local-grounded",
-        answer: async ({ documentation, history }) => {
+        answer: async ({ documentation, history, userId, organizationId }) => {
+          subjects.push([userId, organizationId]);
           const matches = await documentation.search("Reset password");
           const sources = await Promise.all(
             matches.map((match) => documentation.read(match.documentId))
@@ -110,10 +112,18 @@ it("answers from applicable released docs and suppresses an answer after a human
     if (settings.isErr()) throw settings.error;
     const created = await support.createCase(
       { clientId: "ai", subject: "Password", body: "How do I reset a password?" },
-      ctx("user")
+      {
+        actor: createServiceActor({
+          userId: "user",
+          userRole: "user",
+          organizationId: "acme",
+          organizationRole: "owner",
+        }),
+      }
     );
     if (created.isErr()) throw created.error;
     await support.processWork();
+    expect(subjects).toEqual([["user", "acme"]]);
     const view = await support.getCase({ id: created.value.id }, ctx("user"));
     if (view.isErr()) throw view.error;
     expect(view.value.messages[1].authorKind).toBe("ai");

@@ -17,6 +17,7 @@ export function createManagedAgent<const Id extends string>(
   config: Omit<AgentConfig<Id>, "instructions" | "model" | "maxRetries" | "defaultOptions">,
   prompt: AgentPrompt
 ): Agent<Id> {
+  if ("defaultOptions" in config) throw new Error("Specify Agent options on the managed execution");
   const agent = new Agent({
     ...config,
     instructions: prompt.instructions,
@@ -57,7 +58,24 @@ export function managedAgentOptions(
 ): AgentExecutionOptions & { model: ReturnType<ManagedModels["language"]> } {
   const prompt = agentPolicy(agent);
   const scope = models.current();
-  const requestContext = new RequestContext(options.requestContext?.entries());
+  // Structural typing allows a wider native options object to reach this boundary.
+  for (const key of [
+    "instructions",
+    "system",
+    "structuredOutput",
+    "prepareStep",
+    "inputProcessors",
+  ]) {
+    if (key in options) throw new Error("Managed Agent execution owns " + key);
+  }
+  if (options.memory && "options" in options.memory)
+    throw new Error("Configure managed Memory on the registered Agent");
+  const requestContext = new RequestContext();
+  for (const [key, value] of options.requestContext?.entries() ?? []) {
+    if (key !== "userId" && key !== "organizationId") requestContext.set(key, value);
+  }
+  if (scope.attribution.kind !== "platform" && scope.attribution.organizationId)
+    requestContext.set("organizationId", scope.attribution.organizationId);
   if (scope.attribution.kind === "user") requestContext.set("userId", scope.attribution.userId);
   contexts.set(requestContext, scope);
   return {
@@ -88,11 +106,24 @@ export function managedMemoryOptions(
         "model" | "instruction" | "modelSettings"
       >;
     memory: Omit<SharedMemoryConfig, "embedder" | "options"> & {
-      options?: Omit<NonNullable<SharedMemoryConfig["options"]>, "observationalMemory">;
+      options?: Omit<
+        NonNullable<SharedMemoryConfig["options"]>,
+        "observationalMemory" | "generateTitle" | "threads"
+      > & {
+        generateTitle?: boolean;
+      };
     };
     observationalMemory?: Omit<ObservationalMemoryOptions, "model" | "observation" | "reflection">;
   }
 ): SharedMemoryConfig {
+  if (
+    config.memory.options?.generateTitle !== undefined &&
+    typeof config.memory.options.generateTitle !== "boolean"
+  ) {
+    throw new Error(
+      "Managed Memory titles use the Agent model. Set generateTitle to true or false."
+    );
+  }
   const embedder = models.embedding(config.embeddingModel, "memory.embedding");
   function maintenance(prompt: MaintenancePrompt | undefined, feature: string) {
     return {

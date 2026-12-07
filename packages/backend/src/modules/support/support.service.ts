@@ -1854,9 +1854,15 @@ export class SupportService extends BasePermissionService<
         const signal = AbortSignal.timeout(budget.timeoutMs);
         const attempt =
           work.purpose === "detect" && provider.detect
-            ? provider.detect({ userId: work.userId, text: message.body, signal })
+            ? provider.detect({
+                userId: work.userId,
+                organizationId: claimed.value.current.organizationId,
+                text: message.body,
+                signal,
+              })
             : provider.translate({
                 userId: work.userId,
+                organizationId: claimed.value.current.organizationId,
                 text: message.body,
                 sourceLocale: message.authoredLocale ?? claimed.value.current.uiLocale,
                 targetLocale: work.locale,
@@ -2522,7 +2528,12 @@ export class SupportService extends BasePermissionService<
         },
         tx
       );
-      return { state: "run" as const, work: updated, usageId: usage.id };
+      return {
+        state: "run" as const,
+        work: updated,
+        organizationId: current.organizationId,
+        usageId: usage.id,
+      };
     });
     if (claimed.isErr()) return err(claimed.error);
     if (claimed.value.state !== "run" || !provider || !budget || !docs || !corpus) {
@@ -2598,6 +2609,7 @@ export class SupportService extends BasePermissionService<
         provider.answer({
           ...payload,
           userId: work.userId,
+          organizationId: claimed.value.organizationId,
           documentation: documentation.tools,
           maxOutputCharacters: budget.maxOutputCharacters,
           signal,

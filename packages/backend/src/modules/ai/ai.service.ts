@@ -34,7 +34,12 @@ import {
   type RuntimeOptions,
   SafeOutputError,
 } from "./ai.runtime";
-import { type OutputPolicy, StrictOutputError, validateOutput } from "./ai.structured";
+import {
+  type OutputPolicy,
+  repairBudget,
+  StrictOutputError,
+  validateOutput,
+} from "./ai.structured";
 import type { IdeogramV3GenerateInput, IdeogramV3GenerateOutput } from "./ideogram/ideogram.dto";
 import type { IdeogramService } from "./ideogram/ideogram.service";
 
@@ -183,6 +188,8 @@ export class AIService<MastraInstance extends Mastra> extends BaseService<
     this.openrouter = libs.openrouter;
     this.replicate = libs.replicate;
     this.options = options;
+    if (options?.allowances && !services.allowances)
+      throw new Error("AI allowance configuration requires the allowance service");
     if (libs.openrouter && repositories.aiUsage) {
       this.runtime = new ManagedModels(
         libs.openrouter,
@@ -328,6 +335,20 @@ export class AIService<MastraInstance extends Mastra> extends BaseService<
   // #endregion: Utils
 
   // #region: Agent
+  async scheduledAttribution(
+    creatorUserId?: string | null,
+    organizationId?: string | null
+  ): ServerResultAsync<AIAttribution> {
+    if (creatorUserId) {
+      if (!this.repository.aiUsage)
+        return this.error("INTERNAL_SERVER_ERROR", "AI usage repository is required");
+      const exists = await this.repository.aiUsage.userExists(creatorUserId);
+      if (exists.isErr()) return err(exists.error);
+      if (exists.value) return ok({ kind: "user", userId: creatorUserId, organizationId });
+    }
+    return ok(organizationId ? { kind: "organization", organizationId } : { kind: "platform" });
+  }
+
   async agentGenerate(
     agentId: string,
     input: Parameters<Agent["generate"]>[0],
@@ -469,6 +490,8 @@ export class AIService<MastraInstance extends Mastra> extends BaseService<
       this.models.operation(attribution, "generateText", async () => {
         const result = await generateText({
           ...settings,
+          prepareStep: undefined,
+          output: undefined,
           model: this.models.language({ task, models, primaryRetries, adjustForHealth }),
           maxRetries: 0,
         });
@@ -494,8 +517,10 @@ export class AIService<MastraInstance extends Mastra> extends BaseService<
     } = params;
     return this.structuredResult(() =>
       this.models.operation(attribution, "generateObject", async () => {
+        repairBudget(params.repairBudget);
         const result = await generateText({
           ...settings,
+          prepareStep: undefined,
           model: this.models.language(
             { task, models, primaryRetries, adjustForHealth },
             { safeSchema }
@@ -524,6 +549,7 @@ export class AIService<MastraInstance extends Mastra> extends BaseService<
     return this.structuredResult(() =>
       this.models.operation(attribution, agentId, async () => {
         const agent = this.getMastra().getAgent(agentId);
+        repairBudget(policy.repairBudget);
         const managed = managedAgentOptions(this.models, agent, options, policy.safeSchema);
         const result = await agent.generate(input, {
           ...managed,
@@ -532,7 +558,7 @@ export class AIService<MastraInstance extends Mastra> extends BaseService<
         return validateOutput<T>(
           this.models,
           { ...agentPolicy(agent), ...policy },
-          input,
+          { instructions: agentPolicy(agent).instructions, input },
           result.object,
           options.abortSignal
         );

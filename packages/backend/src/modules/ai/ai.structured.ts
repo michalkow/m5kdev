@@ -21,6 +21,11 @@ export class StrictOutputError extends Error {
 }
 class RepairBudgetExhausted extends Error {}
 
+export function repairBudget(value = 0): number {
+  if (!Number.isSafeInteger(value) || value < 0) throw new Error("Invalid repair budget");
+  return value;
+}
+
 export async function validateOutput<T extends ZodType>(
   runtime: ManagedModels,
   policy: ModelSelection & OutputPolicy<T>,
@@ -28,8 +33,7 @@ export async function validateOutput<T extends ZodType>(
   initial: unknown,
   abortSignal?: AbortSignal
 ): Promise<z.output<T>> {
-  let remaining = policy.repairBudget ?? 0;
-  if (!Number.isSafeInteger(remaining) || remaining < 0) throw new Error("Invalid repair budget");
+  let remaining = repairBudget(policy.repairBudget);
   let value = initial;
   for (;;) {
     if (safeOnly<T>(policy)) {
@@ -69,7 +73,7 @@ export async function validateOutput<T extends ZodType>(
           runtime.current(),
           "structured.repair"
         ),
-        system: prompt.instructions,
+        system: prompt.system,
         prompt: prompt.prompt,
         output: Output.object({ schema: policy.safeSchema }),
         maxRetries: 0,

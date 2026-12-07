@@ -15,8 +15,15 @@ export interface SupportModels {
   translation?: { model: string; languages: readonly string[] };
   assistant?: { model: string; search: SupportSearchConfig; maxSteps?: number };
 }
-function supportAttribution(userId: string | null): AIAttribution {
-  return userId ? { kind: "user", userId } : { kind: "platform" };
+function supportAttribution({
+  userId,
+  organizationId,
+}: {
+  userId: string | null;
+  organizationId: string | null;
+}): AIAttribution {
+  if (userId) return { kind: "user", userId, organizationId };
+  return organizationId ? { kind: "organization", organizationId } : { kind: "platform" };
 }
 /** Adapts the existing AI service; Support owns all retries and usage reservations. */
 export function createSupportProviders({
@@ -69,7 +76,7 @@ export function createSupportProviders({
             translate: async (input) => {
               const result = await ai.generateObject(
                 createSupportTranslationPrompt(input, translation.model),
-                supportAttribution(input.userId)
+                supportAttribution(input)
               );
               if (result.isErr()) throw result.error;
               return result.value;
@@ -80,7 +87,7 @@ export function createSupportProviders({
                   { ...input, languages: translation.languages },
                   translation.model
                 ),
-                supportAttribution(input.userId)
+                supportAttribution(input)
               );
               if (result.isErr()) throw result.error;
               return result.value;
@@ -93,7 +100,7 @@ export function createSupportProviders({
           assistant: {
             id: assistant.model,
             answer: (input) =>
-              ai.models.operation(supportAttribution(input.userId), "support.answer", async () => {
+              ai.models.operation(supportAttribution(input), "support.answer", async () => {
                 const prompt = createSupportAnswerPrompt(input, assistant.model);
                 const agent = createManagedAgent(
                   ai.models,

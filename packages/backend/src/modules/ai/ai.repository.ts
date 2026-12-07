@@ -8,7 +8,7 @@ import type { ServerResultAsync } from "../base/base.dto";
 import { BaseExternaRepository, BaseTableRepository } from "../base/base.repository";
 import type { EntityAllowance, UsageSubject } from "./ai.allowances";
 import { aiAllowanceOverrides, aiUsage } from "./ai.db";
-import type { AIAttribution, AttemptEnd, AttemptJournal, AttemptStart } from "./ai.runtime";
+import type { AttemptEnd, AttemptJournal, AttemptStart } from "./ai.runtime";
 
 const schema = { aiUsage };
 type Schema = typeof schema;
@@ -17,38 +17,19 @@ type Orm = NodePgDatabase<Schema>;
 export type AiUsageRow = InferSelectModel<Schema["aiUsage"]>;
 export type AiUsageInsert = InferInsertModel<Schema["aiUsage"]>;
 
-export interface CreateAiUsageInput {
-  userId?: string;
-  memberId?: string | null;
-  teamId?: string;
-  organizationId?: string;
-  feature: string;
-  provider: string;
-  model: string;
-  inputTokens?: number;
-  outputTokens?: number;
-  totalTokens?: number;
-  cost?: number;
-  traceId?: string;
-  metadata?: unknown;
-}
-
 export class AiUsageRepository
   extends BaseTableRepository<Orm, Schema, Record<string, never>, Schema["aiUsage"]>
   implements AttemptJournal
 {
-  async scheduledAttribution(
-    creatorUserId?: string | null,
-    organizationId?: string | null
-  ): ServerResultAsync<AIAttribution> {
-    if (creatorUserId) {
-      const match = await this.throwableQuery(() =>
-        this.orm.select({ id: users.id }).from(users).where(eq(users.id, creatorUserId)).limit(1)
-      );
-      if (match.isErr()) return err(match.error);
-      if (match.value.length) return ok({ kind: "user", userId: creatorUserId, organizationId });
-    }
-    return ok(organizationId ? { kind: "organization", organizationId } : { kind: "platform" });
+  async userExists(userId: string): ServerResultAsync<boolean> {
+    return this.throwableQuery(async () => {
+      const match = await this.orm
+        .select({ id: users.id })
+        .from(users)
+        .where(eq(users.id, userId))
+        .limit(1);
+      return match.length !== 0;
+    });
   }
 
   async start({ attribution, ...attempt }: AttemptStart): Promise<void> {

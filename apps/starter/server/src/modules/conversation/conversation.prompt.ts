@@ -1,6 +1,6 @@
 import { defineAgentPrompt } from "@m5kdev/backend/modules/ai/ai.prompt";
 
-export const createConversationPrompt = defineAgentPrompt((_input: void) => ({
+export const createConversationPrompt = defineAgentPrompt(() => ({
   task: "chat",
   observation: { task: "chat" as const },
   reflection: { task: "chat" as const },

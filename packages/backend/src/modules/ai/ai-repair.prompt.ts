@@ -1,7 +1,7 @@
 import type { ModelSelection } from "./ai.models";
-import { defineAgentPrompt } from "./ai.prompt";
+import { createGeneratePromptParams } from "./ai.prompt";
 
-export const createRepairPrompt = defineAgentPrompt(
+export const createRepairPrompt = createGeneratePromptParams(
   (input: {
     selection: ModelSelection;
     taskContext: unknown;
@@ -9,7 +9,7 @@ export const createRepairPrompt = defineAgentPrompt(
     issues: unknown;
   }) => ({
     ...input.selection,
-    instructions:
+    system:
       "Correct the supplied value. The generation schema describes its structure. The application also validates additional strict requirements that were not supplied in that schema. Use the validation issues to satisfy those requirements and return the corrected value.",
     prompt: JSON.stringify({
       originalTask: input.taskContext,

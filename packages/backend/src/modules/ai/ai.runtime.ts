@@ -125,12 +125,32 @@ export class ManagedModels {
     if (!operation) throw new Error("AI dispatch requires an attributed operation");
     return operation;
   }
+  private inheritedOperation(attribution: AIAttribution) {
+    const scope = this.scope.getStore();
+    if (!scope) return;
+    const owner = scope.attribution;
+    if (owner.kind === "platform" && attribution.kind === "platform") return scope;
+    if (
+      owner.kind === "organization" &&
+      attribution.kind === "organization" &&
+      owner.organizationId === attribution.organizationId
+    )
+      return scope;
+    if (
+      owner.kind === "user" &&
+      attribution.kind === "user" &&
+      owner.userId === attribution.userId &&
+      (owner.organizationId ?? null) === (attribution.organizationId ?? null)
+    )
+      return scope;
+    return undefined;
+  }
   async operation<T>(
     attribution: AIAttribution,
     feature: string,
     run: () => Promise<T>
   ): Promise<T> {
-    if (this.scope.getStore()) return run();
+    if (this.inheritedOperation(attribution)) return run();
     const scope = Object.freeze({
       id: randomUUID(),
       attribution: Object.freeze({ ...attribution }),
@@ -145,7 +165,7 @@ export class ManagedModels {
     messages: Parameters<MastraMemory["saveMessages"]>[0]["messages"]
   ) {
     const scope =
-      this.scope.getStore() ??
+      this.inheritedOperation(attribution) ??
       Object.freeze({
         id: randomUUID(),
         attribution: Object.freeze({ ...attribution }),
@@ -193,7 +213,8 @@ export class ManagedModels {
       structured: boolean,
       dispatch: (
         model: ReturnType<OpenRouterProvider["chat"]>,
-        end: (result: AttemptEnd) => Promise<void>
+        end: (result: AttemptEnd) => Promise<void>,
+        exhausted: () => void
       ) => Promise<T>
     ) => {
       const scope = bound ?? this.current();
@@ -207,6 +228,20 @@ export class ManagedModels {
           ? baseline
           : [...baseline].sort((a, b) => cooling(a) - cooling(b));
       for (const [index, model] of models.entries()) {
+        const exhausted = () => {
+          if (selection.adjustForHealth !== false) {
+            const failures = (health.get(model)?.failures ?? 0) + 1;
+            const delta = failures - (this.options.modelFailureThreshold ?? 2);
+            const skips =
+              delta < 0
+                ? 0
+                : Math.min(
+                    (this.options.modelFailureInitialSkipRuns ?? 5) * 2 ** delta,
+                    this.options.modelFailureMaxSkipRuns ?? 40
+                  );
+            health.set(model, { failures, nextProbe: run + skips + 1 });
+          }
+        };
         const limit = index === 0 ? primaryRetries : 0;
         for (let retry = 0; retry <= limit; retry++) {
           signal?.throwIfAborted();
@@ -217,29 +252,18 @@ export class ManagedModels {
           const end = async (result: AttemptEnd) => {
             if (finalized) return;
             finalized = true;
+            if (result.status === "succeeded" && selection.adjustForHealth !== false)
+              health.delete(model);
             await this.finish(id, result);
           };
           try {
-            const result = await dispatch(prepared, end);
-            if (selection.adjustForHealth !== false) health.delete(model);
-            return result;
+            return await dispatch(prepared, end, exhausted);
           } catch (error) {
             await end({ status: signal?.aborted ? "cancelled" : "failed" });
             const transient = retryable(error, signal);
             if (!transient && !(error instanceof SafeOutputError)) throw error;
             if (transient && retry < limit) continue;
-            if (selection.adjustForHealth !== false) {
-              const failures = (health.get(model)?.failures ?? 0) + 1;
-              const delta = failures - (this.options.modelFailureThreshold ?? 2);
-              const skips =
-                delta < 0
-                  ? 0
-                  : Math.min(
-                      (this.options.modelFailureInitialSkipRuns ?? 5) * 2 ** delta,
-                      this.options.modelFailureMaxSkipRuns ?? 40
-                    );
-              health.set(model, { failures, nextProbe: run + skips + 1 });
-            }
+            exhausted();
             if (index === models.length - 1) throw error;
             break;
           }
@@ -258,17 +282,24 @@ export class ManagedModels {
           !!config.safeSchema || options.responseFormat?.type === "json",
           async (model, end) => {
             const result = await model.doGenerate(protectedCall(options));
-            await end({
-              status: "succeeded",
+            const usage = {
               generationId: result.response?.id,
               reportedModel: result.response?.modelId,
               ...measurements(result.usage.raw, result.providerMetadata),
-            });
-            if (!result.content.some((part) => part.type === "tool-call"))
-              safeText(
-                config.safeSchema,
-                result.content.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("")
-              );
+            };
+            try {
+              if (!result.content.some((part) => part.type === "tool-call"))
+                safeText(
+                  config.safeSchema,
+                  result.content
+                    .flatMap((part) => (part.type === "text" ? [part.text] : []))
+                    .join("")
+                );
+            } catch (error) {
+              await end({ status: "failed", ...usage });
+              throw error;
+            }
+            await end({ status: "succeeded", ...usage });
             return result;
           }
         ),
@@ -276,9 +307,9 @@ export class ManagedModels {
         execute(
           options.abortSignal,
           !!config.safeSchema || options.responseFormat?.type === "json",
-          async (model, end) => {
+          async (model, end, exhausted) => {
             const result = await model.doStream(protectedCall(options));
-            return observeStream(result, end, options.abortSignal, config.safeSchema);
+            return observeStream(result, end, exhausted, options.abortSignal, config.safeSchema);
           }
         ),
     };
@@ -295,7 +326,7 @@ export class ManagedModels {
         const scope = this.current();
         const id = await this.start(scope, randomUUID(), modelId, scope.feature);
         try {
-          const result = await model.doGenerate(options);
+          const result = await model.doGenerate(protectedCall(options, false));
           await this.finish(id, {
             ...measurements(undefined, result.providerMetadata),
             ...result.usage,
@@ -323,7 +354,7 @@ export class ManagedModels {
         options.abortSignal?.throwIfAborted();
         const id = await this.start(bound ?? this.current(), randomUUID(), modelId, feature);
         try {
-          const result = await model.doEmbed(options);
+          const result = await model.doEmbed(protectedCall(options, false));
           const body = record(result.response?.body);
           const data = measurements(body.usage, result.providerMetadata);
           await this.finish(id, {
@@ -343,23 +374,36 @@ export class ManagedModels {
   }
 }
 
-function protectedCall(options: Parameters<Language["doGenerate"]>[0]) {
+function protectedCall<
+  T extends { providerOptions?: Parameters<Language["doGenerate"]>[0]["providerOptions"] },
+>(options: T, includeUsage = true): T {
   const router = options.providerOptions?.openrouter;
   if (!router) return options;
-  const { model: _model, models: _models, usage: _usage, stream: _stream, ...rest } = router;
-  return {
-    ...options,
-    providerOptions: {
-      ...options.providerOptions,
-      openrouter: { ...rest, usage: { include: true } },
-    },
-  };
+  // OpenRouter merges provider options into the serialized request after the SDK standard fields.
+  const allowed = { ...router };
+  for (const field of [
+    "model",
+    "models",
+    "usage",
+    "stream",
+    "messages",
+    "prompt",
+    "input",
+    "response_format",
+    "tools",
+    "tool_choice",
+  ]) {
+    delete allowed[field];
+  }
+  if (includeUsage) allowed.usage = { include: true };
+  return { ...options, providerOptions: { ...options.providerOptions, openrouter: allowed } };
 }
 
 /** Read the preamble before returning so an acquisition error can still select a fallback. */
 async function observeStream(
   result: StreamResult,
   end: (row: AttemptEnd) => Promise<void>,
+  exhausted: () => void,
   signal?: AbortSignal,
   schema?: ZodType
 ): Promise<StreamResult> {
@@ -367,11 +411,15 @@ async function observeStream(
   const buffered: Part[] = [];
   let generationId: string | undefined;
   let reportedModel: string | undefined;
-  let finished = false;
+  let terminal: AttemptEnd | undefined;
+  let released = false;
   async function next() {
     const { value, done } = await reader.read();
     if (done) {
-      if (!finished) throw new Error("Provider stream ended without a finish event");
+      if (!terminal)
+        throw Object.assign(new Error("Provider stream ended without a finish event"), {
+          isRetryable: true,
+        });
       return;
     }
     if (value.type === "error") throw value.error;
@@ -380,25 +428,31 @@ async function observeStream(
       reportedModel = value.modelId ?? reportedModel;
     }
     if (value.type === "finish") {
-      finished = true;
-      await end({
+      terminal = {
         status: value.finishReason.unified === "error" ? "failed" : "succeeded",
         generationId,
         reportedModel,
         ...measurements(value.usage.raw, value.providerMetadata),
-      });
-      if (value.finishReason.unified === "error") throw new Error("Provider stream failed");
+      };
+      if (terminal.status === "failed")
+        throw Object.assign(new Error("Provider stream failed"), { isRetryable: true });
+      if (released) await end(terminal);
     }
     return value;
   }
   const fail = async (error: unknown) => {
     await reader.cancel(error).catch(() => {});
-    await end({ status: signal?.aborted ? "cancelled" : "failed", generationId, reportedModel });
+    await end({
+      ...terminal,
+      status: signal?.aborted ? "cancelled" : "failed",
+      generationId,
+      reportedModel,
+    });
   };
   try {
     let text = "";
     let tool = false;
-    while (!finished) {
+    while (!terminal) {
       const part = await next();
       if (!part) break;
       buffered.push(part);
@@ -410,6 +464,8 @@ async function observeStream(
       if (!["stream-start", "response-metadata", "raw"].includes(part.type)) break;
     }
     if (schema && !tool) safeText(schema, text);
+    released = true;
+    if (terminal) await end(terminal);
   } catch (error) {
     await fail(error);
     throw error;
@@ -428,6 +484,7 @@ async function observeStream(
           if (part) controller.enqueue(part);
           else controller.close();
         } catch (error) {
+          if (retryable(error, signal)) exhausted();
           await fail(error);
           controller.error(error);
         }

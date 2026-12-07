@@ -19,6 +19,10 @@ jest.mock("@ai-sdk/react", () => ({
   useChat: jest.fn(),
 }));
 
+jest.mock("../hooks/useAiStream", () => ({
+  createAiStreamChat: (options: ConstructorParameters<typeof MockChat>[0]) => new MockChat(options),
+}));
+
 jest.mock("ai", () => ({
   DefaultChatTransport: class DefaultChatTransport {
     constructor(public readonly init: TransportInit) {}
@@ -96,6 +100,7 @@ describe("getOrCreateAiChat", () => {
 
   it("sends only the last user message and memory.thread when Memory is on", () => {
     setConversationHasMemory({
+      serverUrl: "http://server.test",
       agentId: "writer",
       threadId: "thread-memory",
       memory: true,
@@ -116,6 +121,20 @@ describe("getOrCreateAiChat", () => {
       messages: history,
       body: { threadId: "thread-memory" },
     });
+
+    const otherServer = asMockChat(
+      getOrCreateAiChat({
+        serverUrl: "http://other.test",
+        agentId: "writer",
+        threadId: "thread-memory",
+      })
+    );
+    expect(
+      otherServer.init.transport.init.prepareSendMessagesRequest?.({
+        messages: history,
+        body: { threadId: "thread-memory" },
+      }).body
+    ).toEqual({ threadId: "thread-memory", messages: history });
 
     expect(prepared?.body).toEqual({
       threadId: "thread-memory",
