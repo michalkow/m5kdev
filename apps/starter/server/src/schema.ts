@@ -26,7 +26,7 @@ export {
 export { mcpAllowlistEntries } from "@m5kdev/backend/modules/mcp/mcp.db";
 // m5k:mcp:end
 // m5k:ai:start
-export { aiUsage, chats } from "@m5kdev/backend/modules/ai/ai.db";
+export { aiAllowanceOverrides, aiUsage, chats } from "@m5kdev/backend/modules/ai/ai.db";
 // m5k:ai:end
 // m5k:files:start
 export { files } from "@m5kdev/backend/modules/file/file.db";

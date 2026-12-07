@@ -1,5 +1,5 @@
 import { generateText, Output } from "ai";
-import {type ZodType,z} from "zod";
+import { type ZodType, z } from "zod";
 import type { ModelSelection } from "./ai.models";
 import { type ManagedModels, SafeOutputError } from "./ai.runtime";
 import { createRepairPrompt } from "./ai-repair.prompt";
@@ -9,6 +9,11 @@ export type OutputPolicy<T extends ZodType> = (
   | { safeSchema: ZodType; strictSchema: T }
 ) & { repairBudget?: number; repairModels?: readonly string[] };
 
+function safeOnly<T extends ZodType>(
+  policy: OutputPolicy<T>
+): policy is Extract<OutputPolicy<T>, { safeSchema: T; strictSchema?: never }> {
+  return policy.strictSchema === undefined;
+}
 export class StrictOutputError extends Error {
   constructor(public readonly issues: z.core.$ZodIssue[]) {
     super("AI output passed the safe schema and failed strict validation");
@@ -27,9 +32,9 @@ export async function validateOutput<T extends ZodType>(
   if (!Number.isSafeInteger(remaining) || remaining < 0) throw new Error("Invalid repair budget");
   let value = initial;
   for (;;) {
-    if (!policy.strictSchema) {
+    if (safeOnly<T>(policy)) {
       try {
-        return await z.parseAsync<T>(policy.safeSchema,value);
+        return await z.parseAsync<T>(policy.safeSchema, value);
       } catch (error) {
         throw new SafeOutputError(error);
       }

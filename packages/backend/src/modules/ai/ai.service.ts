@@ -3,6 +3,7 @@ import { arrayToPseudoXML } from "@m5kdev/commons/modules/ai/ai.utils";
 import { toAISdkStream } from "@mastra/ai-sdk";
 import type { Mastra } from "@mastra/core";
 import type { Agent } from "@mastra/core/agent";
+import type { FullOutput, MastraModelOutput } from "@mastra/core/stream";
 import { MDocument } from "@mastra/rag";
 import type { OpenRouterProvider } from "@openrouter/ai-sdk-provider";
 import {
@@ -13,7 +14,6 @@ import {
   generateImage,
   generateText,
   type ModelMessage,
-  NoImageGeneratedError,
   Output,
   type UIMessage,
 } from "ai";
@@ -21,13 +21,13 @@ import { err, ok } from "neverthrow";
 import type Replicate from "replicate";
 import type { ZodType, z } from "zod";
 import { ServerError } from "../../utils/errors";
-import { withSpan } from "../../utils/telemetry";
 import type { RequiredServiceActor } from "../base/base.actor";
 import type { ServerResult, ServerResultAsync } from "../base/base.dto";
 import { BaseService } from "../base/base.service";
+import type { AIAllowanceService, AllowanceDefaults } from "./ai.allowances";
 import { agentPolicy, managedAgentOptions, type NativeAgentOptions } from "./ai.mastra";
 import type { ModelSelection } from "./ai.models";
-import type { AiUsageRepository, AiUsageRow, AiVectorRepository } from "./ai.repository";
+import type { AiUsageRepository, AiVectorRepository } from "./ai.repository";
 import {
   type AIAttribution,
   ManagedModels,
@@ -42,13 +42,10 @@ type GenerateTextParams = Parameters<typeof generateText>[0];
 type GenerateTextInput =
   | { prompt: string; messages?: never }
   | { messages: ModelMessage[]; prompt?: never };
-type AIServiceActorContext = { actor: RequiredServiceActor<"user"> };
-
-export type AIServiceGenerateImageParams = Parameters<typeof generateImage>[0] & {
-  model: string;
-  ctx?: AIServiceActorContext;
-};
-
+export type AIServiceGenerateImageParams = Omit<
+  Parameters<typeof generateImage>[0],
+  "model" | "maxRetries"
+> & { model: string };
 export type AIServiceGenerateTextParams = Omit<
   GenerateTextParams,
   "prompt" | "messages" | "model" | "output" | "maxRetries" | "prepareStep"
@@ -62,7 +59,7 @@ export type AIServiceGenerateObjectParams<T extends ZodType> = Omit<
 > &
   GenerateTextInput &
   OutputPolicy<T>;
-export type AIServiceOptions = RuntimeOptions;
+export type AIServiceOptions = RuntimeOptions & { allowances?: AllowanceDefaults };
 
 function readAgentMemory(agent: unknown): unknown | Promise<unknown> | undefined {
   if (typeof agent !== "object" || agent === null) return undefined;
@@ -160,7 +157,7 @@ function lastUserMessages(messages: UIMessage[]): UIMessage[] {
 
 export class AIService<MastraInstance extends Mastra> extends BaseService<
   { aiUsage?: AiUsageRepository; aiVector?: AiVectorRepository },
-  { ideogram?: IdeogramService }
+  { ideogram?: IdeogramService; allowances?: AIAllowanceService }
 > {
   helpers = {
     arrayToPseudoXML,
@@ -173,7 +170,7 @@ export class AIService<MastraInstance extends Mastra> extends BaseService<
   options?: AIServiceOptions;
   constructor(
     repositories: { aiUsage?: AiUsageRepository; aiVector?: AiVectorRepository },
-    services: { ideogram?: IdeogramService },
+    services: { ideogram?: IdeogramService; allowances?: AIAllowanceService },
     libs: {
       mastra?: MastraInstance | ((models: ManagedModels) => MastraInstance);
       openrouter?: OpenRouterProvider;
@@ -191,7 +188,7 @@ export class AIService<MastraInstance extends Mastra> extends BaseService<
         libs.openrouter,
         repositories.aiUsage,
         options,
-        undefined,
+        services.allowances?.admit.bind(services.allowances),
         (error, attemptId) =>
           this.logger.error({ label: "AI accounting finalization failed", error, attemptId })
       );
@@ -208,19 +205,6 @@ export class AIService<MastraInstance extends Mastra> extends BaseService<
   getMastra(): MastraInstance {
     if (!this.mastra) throw new Error("Mastra is not available");
     return this.mastra;
-  }
-
-  prepareImageModel(model: string): ReturnType<OpenRouterProvider["imageModel"]> {
-    if (!this.openrouter) throw new Error("OpenRouter is not configured");
-    return this.openrouter.imageModel(model);
-  }
-
-  async getUsage(
-    userId: string
-  ): ServerResultAsync<Pick<AiUsageRow, "inputTokens" | "outputTokens" | "totalTokens" | "cost">> {
-    if (!this.repository.aiUsage)
-      return this.error("INTERNAL_SERVER_ERROR", "AI usage repository is not available");
-    return this.repository.aiUsage.getUsage(userId);
   }
 
   async recallThreadMessages(params: {
@@ -341,46 +325,6 @@ export class AIService<MastraInstance extends Mastra> extends BaseService<
     });
   }
 
-  async trackUsage(params: {
-    ctx?: AIServiceActorContext;
-    feature: string;
-    model: string;
-    result: {
-      usage?: {
-        inputTokens?: number;
-        outputTokens?: number;
-        totalTokens?: number;
-      };
-      providerMetadata?: {
-        openrouter?: {
-          traceId?: string;
-          usage?: {
-            cost?: number;
-          };
-        };
-      };
-    };
-  }): Promise<void> {
-    if (!this.repository.aiUsage) return Promise.resolve();
-    try {
-      await this.repository.aiUsage.create({
-        userId: params.ctx?.actor?.userId,
-        memberId: params.ctx?.actor?.memberId ?? null,
-        organizationId: params.ctx?.actor?.organizationId ?? undefined,
-        teamId: params.ctx?.actor?.teamId ?? undefined,
-        model: params.model,
-        provider: "openrouter",
-        feature: params.feature,
-        traceId: params.result.providerMetadata?.openrouter?.traceId?.toString(),
-        inputTokens: params.result.usage?.inputTokens ?? 0,
-        outputTokens: params.result.usage?.outputTokens ?? 0,
-        totalTokens: params.result.usage?.totalTokens ?? 0,
-        cost: (params.result?.providerMetadata?.openrouter?.usage as any)?.cost ?? 0,
-      });
-    } catch (error) {
-      this.logger.error({ label: "AI: trackUsage", error });
-    }
-  }
   // #endregion: Utils
 
   // #region: Agent
@@ -389,7 +333,7 @@ export class AIService<MastraInstance extends Mastra> extends BaseService<
     input: Parameters<Agent["generate"]>[0],
     attribution: AIAttribution,
     options: NativeAgentOptions = {}
-  ) {
+  ): ServerResultAsync<FullOutput<undefined>> {
     return this.throwablePromise(() =>
       this.models.operation(attribution, agentId, () => {
         const agent = this.getMastra().getAgent(agentId);
@@ -403,7 +347,7 @@ export class AIService<MastraInstance extends Mastra> extends BaseService<
     input: Parameters<Agent["stream"]>[0],
     attribution: AIAttribution,
     options: NativeAgentOptions = {}
-  ) {
+  ): ServerResultAsync<MastraModelOutput<undefined>> {
     return this.throwablePromise(() =>
       this.models.operation(attribution, agentId, () => {
         const agent = this.getMastra().getAgent(agentId);
@@ -611,28 +555,15 @@ export class AIService<MastraInstance extends Mastra> extends BaseService<
   }
 
   async generateImage(
-    params: AIServiceGenerateImageParams
+    params: AIServiceGenerateImageParams,
+    attribution: AIAttribution
   ): ServerResultAsync<GenerateImageResult> {
-    return withSpan({ name: "service.ai.generateImage" }, async () => {
-      const { model, ctx, ...rest } = params;
-      const preparedModel = this.prepareImageModel(model);
-
-      try {
-        const result = await generateImage({ ...rest, model: preparedModel });
-        await this.trackUsage({
-          ctx,
-          model,
-          feature: "generateImage",
-          result,
-        });
-        return ok(result);
-      } catch (error) {
-        if (NoImageGeneratedError.isInstance(error)) {
-          return this.error("BAD_GATEWAY", "AI: No image generated", { cause: error });
-        }
-        return this.error("BAD_GATEWAY", "AI: No image generated: Unknown error", { cause: error });
-      }
-    });
+    const { model, ...options } = params;
+    return this.throwablePromise(() =>
+      this.models.operation(attribution, "generateImage", () =>
+        generateImage({ ...options, model: this.models.image(model), maxRetries: 0 })
+      )
+    );
   }
 
   // #endregion: AI SDK

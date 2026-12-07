@@ -11,6 +11,7 @@ import {
   type ModuleServicesContext,
   type ModuleTRPCContext,
 } from "../base/base.module";
+import { AIAllowanceService } from "./ai.allowances";
 import type * as aiTables from "./ai.db";
 import { AiUsageRepository, AiVectorRepository } from "./ai.repository";
 import { createAiConversationRouter } from "./ai.router";
@@ -46,6 +47,7 @@ type AIModuleRepositories = {
 };
 type AIModuleServices<MastraInstance extends Mastra> = {
   ai: AIService<MastraInstance>;
+  aiAllowances: AIAllowanceService;
   ideogram?: IdeogramService;
 };
 type AIModuleRouters<Namespace extends string> = {
@@ -106,11 +108,16 @@ export class AIModule<
       ? new IdeogramService({ ideogram: repositories.ideogram }, undefined as never)
       : undefined;
 
+    const aiAllowances = new AIAllowanceService(
+      repositories.aiUsage,
+      this.config.options?.allowances
+    );
     return {
+      aiAllowances,
       ...(ideogram ? { ideogram } : {}),
       ai: new AIService<MastraInstance>(
         { aiUsage: repositories.aiUsage, aiVector: repositories.aiVector },
-        ideogram ? { ideogram } : {},
+        { ideogram, allowances: aiAllowances },
         this.config.libs,
         this.config.options
       ),
@@ -122,7 +129,7 @@ export class AIModule<
     services,
   }: ModuleTRPCContext<AIModuleDeps, AIModuleServices<MastraInstance>>) {
     const namespace = (this.config.namespace ?? "ai") as Namespace;
-    return createBackendRouterMap(namespace, createAITRPC(trpc, services.ai));
+    return createBackendRouterMap(namespace, createAITRPC(trpc, services.aiAllowances));
   }
 
   override express({

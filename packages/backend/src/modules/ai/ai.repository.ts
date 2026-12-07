@@ -1,14 +1,14 @@
 import type { PgVector } from "@mastra/pg";
 import type { InferInsertModel, InferSelectModel } from "drizzle-orm";
-import { eq, sql } from "drizzle-orm";
+import { and, eq, gte, lt, sql } from "drizzle-orm";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import { err, ok } from "neverthrow";
+import { users } from "../auth/auth.db";
 import type { ServerResultAsync } from "../base/base.dto";
 import { BaseExternaRepository, BaseTableRepository } from "../base/base.repository";
-import { users } from "../auth/auth.db";
-import type { AIAttribution } from "./ai.runtime";
-import { aiUsage } from "./ai.db";
-import type { AttemptEnd, AttemptJournal, AttemptStart } from "./ai.runtime";
+import type { EntityAllowance, UsageSubject } from "./ai.allowances";
+import { aiAllowanceOverrides, aiUsage } from "./ai.db";
+import type { AIAttribution, AttemptEnd, AttemptJournal, AttemptStart } from "./ai.runtime";
 
 const schema = { aiUsage };
 type Schema = typeof schema;
@@ -37,13 +37,18 @@ export class AiUsageRepository
   extends BaseTableRepository<Orm, Schema, Record<string, never>, Schema["aiUsage"]>
   implements AttemptJournal
 {
-  async scheduledAttribution(creatorUserId?:string | null,organizationId?:string | null):ServerResultAsync<AIAttribution> {
-    if(creatorUserId) {
-      const match=await this.throwableQuery(()=>this.orm.select({id:users.id}).from(users).where(eq(users.id,creatorUserId)).limit(1));
-      if(match.isErr()) return err(match.error);
-      if(match.value.length) return ok({kind:"user",userId:creatorUserId,organizationId});
+  async scheduledAttribution(
+    creatorUserId?: string | null,
+    organizationId?: string | null
+  ): ServerResultAsync<AIAttribution> {
+    if (creatorUserId) {
+      const match = await this.throwableQuery(() =>
+        this.orm.select({ id: users.id }).from(users).where(eq(users.id, creatorUserId)).limit(1)
+      );
+      if (match.isErr()) return err(match.error);
+      if (match.value.length) return ok({ kind: "user", userId: creatorUserId, organizationId });
     }
-    return ok(organizationId?{kind:"organization",organizationId}:{kind:"platform"});
+    return ok(organizationId ? { kind: "organization", organizationId } : { kind: "platform" });
   }
 
   async start({ attribution, ...attempt }: AttemptStart): Promise<void> {
@@ -63,23 +68,54 @@ export class AiUsageRepository
     if (written.isErr()) throw written.error;
   }
 
-  async getUsage(
-    userId: string
-  ): ServerResultAsync<Pick<AiUsageRow, "inputTokens" | "outputTokens" | "totalTokens" | "cost">> {
-    const usageResult = await this.throwableQuery(() =>
-      this.orm
+  async monthlyUsage(subject: UsageSubject, start: Date, end: Date) {
+    const t = this.table;
+    const who =
+      subject.kind === "platform"
+        ? eq(t.scope, "platform")
+        : eq(subject.kind === "user" ? t.userId : t.organizationId, subject.id);
+    return this.throwableQuery(async () => {
+      const [row] = await this.orm
         .select({
-          inputTokens: sql<number>`SUM(${this.table.inputTokens})`.mapWith(Number),
-          outputTokens: sql<number>`SUM(${this.table.outputTokens})`.mapWith(Number),
-          totalTokens: sql<number>`SUM(${this.table.totalTokens})`.mapWith(Number),
-          cost: sql<number>`SUM(${this.table.cost})`.mapWith(Number),
+          attempts: sql<number>`count(*)`.mapWith(Number),
+          missingCost: sql<number>`count(*) filter (where ${t.cost} is null)`.mapWith(Number),
+          cost: sql<number>`coalesce(sum(${t.cost}::numeric),0)`.mapWith(Number),
+          inputTokens: sql<number>`sum(${t.inputTokens})`.mapWith(Number),
+          outputTokens: sql<number>`sum(${t.outputTokens})`.mapWith(Number),
+          totalTokens: sql<number>`sum(${t.totalTokens})`.mapWith(Number),
         })
-        .from(this.table)
-        .where(eq(this.table.userId, userId))
-    );
-    if (usageResult.isErr()) return err(usageResult.error);
-    const [usage] = usageResult.value;
-    return ok(usage);
+        .from(t)
+        .where(and(who, gte(t.createdAt, start), lt(t.createdAt, end)));
+      return row;
+    });
+  }
+
+  async allowanceOverride(subject: EntityAllowance) {
+    const t = aiAllowanceOverrides;
+    return this.throwableQuery(async () => {
+      const rows = await this.orm
+        .select({ limit: t.monthlyUsd })
+        .from(t)
+        .where(eq(subject.kind === "user" ? t.userId : t.organizationId, subject.id));
+      return rows.length ? rows[0].limit : undefined;
+    });
+  }
+  async setAllowanceOverride(subject: EntityAllowance, limit: number | null | "inherit") {
+    const t = aiAllowanceOverrides;
+    const target = subject.kind === "user" ? t.userId : t.organizationId;
+    return this.throwableQuery(async () => {
+      if (limit === "inherit") {
+        await this.orm.delete(t).where(eq(target, subject.id));
+        return;
+      }
+      await this.orm
+        .insert(t)
+        .values({
+          monthlyUsd: limit,
+          ...(subject.kind === "user" ? { userId: subject.id } : { organizationId: subject.id }),
+        })
+        .onConflictDoUpdate({ target, set: { monthlyUsd: limit } });
+    });
   }
 }
 

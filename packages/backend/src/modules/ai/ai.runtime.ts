@@ -2,7 +2,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import type { MastraMemory } from "@mastra/core/memory";
 import type { OpenRouterProvider } from "@openrouter/ai-sdk-provider";
-import type { EmbeddingModel, LanguageModel } from "ai";
+import type { EmbeddingModel, ImageModel, LanguageModel } from "ai";
 import type { ZodType } from "zod";
 import { type ModelSelection, resolveTaskModels, type TaskModelLists } from "./ai.models";
 
@@ -139,9 +139,19 @@ export class ManagedModels {
     await this.admit?.(scope.attribution);
     return this.scope.run(scope, run);
   }
-  saveMemoryMessages(attribution:AIAttribution,memory:MastraMemory,messages:Parameters<MastraMemory["saveMessages"]>[0]["messages"]) {
-    const scope=this.scope.getStore() ?? Object.freeze({id:randomUUID(),attribution:Object.freeze({...attribution}),feature:"memory.save"});
-    return this.scope.run(scope,()=>memory.saveMessages({messages}));
+  saveMemoryMessages(
+    attribution: AIAttribution,
+    memory: MastraMemory,
+    messages: Parameters<MastraMemory["saveMessages"]>[0]["messages"]
+  ) {
+    const scope =
+      this.scope.getStore() ??
+      Object.freeze({
+        id: randomUUID(),
+        attribution: Object.freeze({ ...attribution }),
+        feature: "memory.save",
+      });
+    return this.scope.run(scope, () => memory.saveMessages({ messages }));
   }
 
   private async start(scope: AIOperation, executionId: string, model: string, feature: string) {
@@ -271,6 +281,33 @@ export class ManagedModels {
             return observeStream(result, end, options.abortSignal, config.safeSchema);
           }
         ),
+    };
+  }
+
+  image(modelId: string): Extract<ImageModel, { specificationVersion: "v4" }> {
+    const model = this.provider.imageModel(modelId);
+    return {
+      specificationVersion: "v4",
+      provider: model.provider,
+      modelId,
+      maxImagesPerCall: model.maxImagesPerCall,
+      doGenerate: async (options) => {
+        const scope = this.current();
+        const id = await this.start(scope, randomUUID(), modelId, scope.feature);
+        try {
+          const result = await model.doGenerate(options);
+          await this.finish(id, {
+            ...measurements(undefined, result.providerMetadata),
+            ...result.usage,
+            status: "succeeded",
+            reportedModel: result.response.modelId,
+          });
+          return result;
+        } catch (error) {
+          await this.finish(id, { status: options.abortSignal?.aborted ? "cancelled" : "failed" });
+          throw error;
+        }
+      },
     };
   }
 

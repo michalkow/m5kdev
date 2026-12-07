@@ -16,7 +16,7 @@ export function createManagedAgent<const Id extends string>(
   models: ManagedModels,
   config: Omit<AgentConfig<Id>, "instructions" | "model" | "maxRetries" | "defaultOptions">,
   prompt: AgentPrompt
-) {
+): Agent<Id> {
   const agent = new Agent({
     ...config,
     instructions: prompt.instructions,
@@ -54,7 +54,7 @@ export function managedAgentOptions(
   agent: object,
   options: NativeAgentOptions,
   safeSchema?: ZodType
-) {
+): AgentExecutionOptions & { model: ReturnType<ManagedModels["language"]> } {
   const prompt = agentPolicy(agent);
   const scope = models.current();
   const requestContext = new RequestContext(options.requestContext?.entries());
