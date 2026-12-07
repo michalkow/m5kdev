@@ -10,3 +10,11 @@ it("returns a native result with a single attributed provider request", () => {
     }
   );
 });
+
+it("attributes native observer and reflector dispatches across overlapping users", () => {
+  execFileSync(
+    process.execPath,
+    ["--import", "tsx", join(__dirname, "../../../test/native-ai-memory.fixture.ts")],
+    { timeout: 30000 }
+  );
+});

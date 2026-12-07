@@ -369,12 +369,17 @@ assistants are Manual. `m5kdev update` only advances Managed `@m5kdev/*` pins.
 
 ## 0.49.0 upgrades
 
-1. [Managed AI and monthly allowances](../guides/v0.50.0-managed-ai-migration.md)
 1. [Private Guest Support](../guides/v0.49.0-guest-support-migration.md)
 
 Every Support server must export the Guest schema and apply its additive database
 migration before startup. Guest intake remains opt-in. There is no registry `id`;
 schema, ownership handling and client integration are Manual / Conditional.
+
+## 0.50.0 upgrades
+
+1. [Managed AI and monthly allowances](../guides/v0.50.0-managed-ai-migration.md)
+
+AI consumers must migrate prompt factories, attribution and native Agent calls before adopting the new runtime.
 
 ## Package rule
 
