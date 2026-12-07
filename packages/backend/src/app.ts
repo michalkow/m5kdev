@@ -25,7 +25,7 @@ import { transformer } from "@m5kdev/commons/utils/trpc";
 import type { AnyRouter, TRPCCreateRouterOptions } from "@trpc/server";
 import * as trpcExpress from "@trpc/server/adapters/express";
 import { toNodeHandler } from "better-auth/node";
-import cors, { type CorsOptions } from "cors";
+import cors, { type CorsOptions, type CorsOptionsDelegate } from "cors";
 import { is } from "drizzle-orm";
 import { drizzle, type NodePgDatabase } from "drizzle-orm/node-postgres";
 import { getTableConfig, PgTable, type PgTableWithColumns } from "drizzle-orm/pg-core";
@@ -375,7 +375,7 @@ export type BackendAppConfig = {
     mountPath?: string;
   };
   schema?: AppDbSchema;
-  cors?: (defaults: CorsOptions) => CorsOptions;
+  cors?: (defaults: CorsOptions) => CorsOptions | CorsOptionsDelegate<Request>;
   json?: (defaults: JsonParserOptions) => JsonParserOptions;
   onShutdown?: () => void | Promise<void>;
   spa?: SpaConfig;

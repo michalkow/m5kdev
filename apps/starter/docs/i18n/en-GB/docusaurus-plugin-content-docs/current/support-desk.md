@@ -9,6 +9,14 @@ Select **Users**, **Organizations**, or **Waitlist** in the sidebar to open anot
 
 The Support desk is available to platform administrators. Organisation administration does not grant platform support access. The desk covers private requests from all Users, including Users without an active organisation.
 
+When guest intake is enabled, the desk also includes private requests from external
+products. Use **Product** to filter by the configured product context. Each guest
+conversation shows its product and **Unverified guest contact** details. Email and
+external identity details are context only: they do not prove account ownership or
+link conversations from different devices. Replies, private notes, assignment,
+translation and human takeover work in the same desk. A new proactive conversation
+still selects a signed-in User; guests start their own conversations.
+
 ## Find and answer a request
 
 The **Inbox** opens on unresolved, active conversations across the platform. Select a row to see the conversation beside the list. On a narrow screen the conversation fills the inbox. Use **Back to conversations** to return to the list.
@@ -63,3 +71,21 @@ Closing a User blocks their Support access and autonomous replies while staff re
 Save general settings and support hours separately. Saving one section keeps unsaved edits in the other section on screen; those edits are saved only when you select that section’s **Save**. While a save is in progress, wait for it to finish before saving again. If a save fails, your entries remain available to correct and retry. **My working locale** remains your personal preference.
 
 If another admin has saved newer settings, your save is rejected and your entries remain on screen. Select **Load current settings** and review **Current saved settings**. Editing is paused until you choose whether to keep or discard your edits. Select **Keep my edits** to retain the fields you changed and load current saved values for the other fields, then save the section you intend to update. Select **Discard my edits** to replace all unsaved entries with the current saved settings. Nothing is retried or saved automatically. If loading fails, your entries remain; try **Load current settings** again. Another admin saving again can cause another conflict.
+
+## FAQ
+
+### Why does an attachment-only reply fail when preview is selected?
+
+A publication preview needs message text. Add a caption before using **Preview
+translation**, or turn preview off and choose **Send** to send files without text.
+A rejected preview does not publish its attachments. If the error remains,
+ask your app operator to check the visible message.
+
+### Why is the Support recipient unavailable?
+
+Guest access may have expired or been revoked, or the operator may have disabled
+that product. New public replies and automation stop for that Guest; existing
+records and authorised internal notes remain available under the retention
+policy. Further customer help needs a new private history and request. Email does
+not recover the old access. For User-owned requests, check whether the requester
+account is closed or banned. If the cause is unclear, ask your app operator.

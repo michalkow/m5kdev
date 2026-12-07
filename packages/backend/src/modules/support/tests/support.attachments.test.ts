@@ -94,6 +94,20 @@ it("shares sealed staff Files only with the Case participant and removes issued 
         })
       ).status
     ).toBe(200);
+    const preview = await support.sendMessage(
+      {
+        id: created.value.id,
+        clientId: "attachment-preview",
+        body: "",
+        preview: true,
+        attachmentIds: [upload.value.fileId],
+      },
+      ctx("staff", "admin")
+    );
+    expect(preview.isErr() && preview.error.code).toBe("BAD_REQUEST");
+    const beforeApproval = await support.getCase({ id: created.value.id }, ctx("user"));
+    if (beforeApproval.isErr()) throw beforeApproval.error;
+    expect(beforeApproval.value.messages.flatMap((message) => message.attachmentIds)).toEqual([]);
     // Simulate a process disappearing after object bytes land, before DB finalization.
     const putObject = store.putS3Object.bind(store);
     let interruptedKey = "";

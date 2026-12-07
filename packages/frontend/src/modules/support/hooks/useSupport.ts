@@ -17,15 +17,17 @@ export function useSupport(
   active = true,
   { source = "web" }: { source?: string } = {}
 ) {
-  const [filters, setFilters] = useQueryStates({
+  const [urlFilters, setFilters] = useQueryStates({
     supportSince: parseAsString.withDefault(""),
     supportView: parseAsString.withDefault("active"),
+    supportProduct: parseAsString.withDefault(""),
     q: parseAsString.withDefault(""),
     status: parseAsString.withDefault(""),
     priority: parseAsString.withDefault(""),
     waitingOn: parseAsString.withDefault(""),
     assignee: parseAsString.withDefault(""),
   });
+  const filters = { ...urlFilters, supportProduct: urlFilters.supportProduct.slice(0, 100) };
   const { i18n } = useTranslation();
   const session = useSession();
   const trpc = useAppTRPC<SupportAppRouter>();
@@ -60,6 +62,7 @@ export function useSupport(
         ...(admin
           ? {
               search: filters.q || undefined,
+              product: filters.supportProduct || undefined,
               active: filters.supportView !== "all",
               status:
                 filters.status === "open" || filters.status === "resolved"

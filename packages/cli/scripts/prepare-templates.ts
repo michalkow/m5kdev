@@ -183,6 +183,7 @@ const FEATURE_MANIFEST = {
         "apps/docs/docs/support.md",
         "apps/docs/docs/support-desk.md",
         "apps/docs/docs/support-api.md",
+        "apps/docs/docs/support-guests.md",
         "apps/docs/scripts/support-manifest.mjs",
         "scripts/support-native-reference.mjs",
       ],

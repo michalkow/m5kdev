@@ -4,7 +4,79 @@ sidebar_position: 1
 
 # Standalone Support clients
 
-Use an existing m5kdev backend from an app that does not use m5kdev's React stack. This example uses only standard `fetch`, so the same requests fit a React Native screen or a different frontend. First have the server operator [compose Support](./index.md#composition) and provide the API URL and an enabled User sign-in flow. Use an HTTPS URL on a real device; `localhost` on a phone is the phone, not your development computer.
+Use an existing m5kdev backend from an app that does not use m5kdev's React stack. This example uses only standard `fetch`, so the same requests fit a React Native screen or a different frontend. First have the server operator [compose Support](./index.md#composition) and provide the API URL plus either an enabled User sign-in flow or a configured guest product. Use an HTTPS URL on a real device; `localhost` on a phone is the phone, not your development computer.
+
+## Guest device-local support
+
+If the operator enables a guest product, use its guest API instead of signing in
+with a local User. The product key and allowed browser origins come from the
+operator; they are public routing configuration, not credentials. The example
+below assumes a token has already been restored from private, local-account-scoped
+storage, or is absent for a new history.
+
+```js
+const GUEST = "https://api.example.com/api/v1/support/guest/nospoilers";
+let guestToken; // restore from the current local account's private storage
+
+async function guestRequest(path, { method = "GET", body } = {}) {
+  const response = await fetch(`${GUEST}${path}`, {
+    method,
+    credentials: "omit",
+    headers: {
+      ...(guestToken ? { Authorization: `Bearer ${guestToken}` } : {}),
+      ...(body === undefined ? {} : { "Content-Type": "application/json" }),
+    },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
+  const result = await response.json();
+  if (!response.ok) {
+    throw Object.assign(new Error(result.message ?? "Support request failed"), {
+      status: response.status,
+      code: result.code,
+    });
+  }
+  return result;
+}
+
+// Only after the customer explicitly starts a new device-local history:
+const session = await guestRequest("/sessions", {
+  method: "POST",
+  body: { email: "customer@example.com", name: "Customer", uiLocale: "en" },
+});
+guestToken = session.token;
+// Persist token + expiresAt successfully before accepting messages.
+
+const created = await guestRequest("/cases", {
+  method: "POST",
+  body: { clientId: "YOUR_SAVED_COMMAND_UUID", body: "How do I count inventory?", source: "partner-web" },
+});
+const history = await guestRequest(`/cases/${encodeURIComponent(created.id)}`);
+```
+
+Reuse an existing token on later visits instead of creating a session on each
+mount. All guest dates are ISO strings. The shared
+`@m5kdev/commons/modules/support/support-client.schema` exports wire schemas and
+inferred types for clients that use the framework's shared contracts; a legacy
+client can use ordinary `fetch` without installing any framework package.
+
+`GET /openapi.json` on the guest base describes the customer-only contract.
+Conversations, messages, changes, reads, human requests, uploads/downloads,
+translations, feedback, availability and unread counts use the same relative
+paths and recovery rules described below. Guest clients must not send `userId`,
+`experienceId`, private-note visibility or publication previews. Always use the
+same guest/product base for later operations.
+
+Keep the token out of URLs and telemetry. Email, name and supplied external IDs
+remain unverified contact information; matching them never links histories. Scope
+local storage and active state to the current local account, and abort pending
+requests and polling on logout/account switches. Poll serially only while the
+screen is active. Native clients should persist tokens in secure storage.
+
+On 401, stop synchronization, preserve the unsent draft and let the customer
+explicitly start a new history. Lost or expired credentials cannot be recovered
+by entering an email, and web/mobile histories do not merge. A session creation
+failure must not start an automatic retry/bootstrap loop. On 429, wait before an
+explicit retry; creating new identities is not a recovery strategy.
 
 ## Sign in and call the API
 

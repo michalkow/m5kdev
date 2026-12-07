@@ -1431,6 +1431,9 @@ importers:
       '@posthog/ai':
         specifier: 'catalog:'
         version: 6.2.0(@modelcontextprotocol/sdk@1.29.0(@cfworker/json-schema@4.1.1)(zod@4.4.3))(@opentelemetry/api@1.9.1)(@opentelemetry/exporter-trace-otlp-proto@0.223.0(@opentelemetry/api@1.9.1))(@opentelemetry/sdk-trace-base@2.12.0(@opentelemetry/api@1.9.1))(axios@1.18.1)(handlebars@4.7.9)(posthog-node@5.68.2(@opentelemetry/api@1.9.1))(ws@8.21.1)
+      '@types/cors':
+        specifier: 'catalog:'
+        version: 2.8.17
       '@types/pg':
         specifier: 'catalog:'
         version: 8.23.1
@@ -1516,9 +1519,6 @@ importers:
       '@trpc/server':
         specifier: 'catalog:'
         version: 11.4.3(typescript@6.0.3)
-      '@types/cors':
-        specifier: 'catalog:'
-        version: 2.8.17
       '@types/express':
         specifier: 'catalog:'
         version: 5.0.6
@@ -1710,25 +1710,46 @@ importers:
       '@tanstack/react-query':
         specifier: 'catalog:'
         version: 5.83.0(react@19.2.3)
+      zod:
+        specifier: 'catalog:'
+        version: 4.4.3
     devDependencies:
       '@m5kdev/config':
         specifier: workspace:*
         version: link:../config
+      '@types/jest':
+        specifier: 'catalog:'
+        version: 30.0.0
       '@types/react':
         specifier: 'catalog:'
         version: 19.2.17
+      '@types/react-dom':
+        specifier: 'catalog:'
+        version: 19.2.3(@types/react@19.2.17)
       expo:
         specifier: ~56.0.5
         version: 56.0.16(@babel/core@7.29.7)(@expo/dom-webview@56.0.6)(@expo/metro-runtime@56.0.17)(expo-router@56.2.15)(react-dom@19.2.3(react@19.2.3))(react-native-web@0.21.2(react-dom@19.2.3(react@19.2.3))(react@19.2.3))(react-native-worklets@0.8.3(@babel/core@7.29.7)(@react-native/metro-config@0.85.3(@babel/core@7.29.7))(react-native@0.85.3(@babel/core@7.29.7)(@react-native/metro-config@0.85.3(@babel/core@7.29.7))(@types/react@19.2.17)(react@19.2.3))(react@19.2.3))(react-native@0.85.3(@babel/core@7.29.7)(@react-native/metro-config@0.85.3(@babel/core@7.29.7))(@types/react@19.2.17)(react@19.2.3))(react@19.2.3)(typescript@6.0.3)
       expo-notifications:
         specifier: ~56.0.18
         version: 56.0.24(expo@56.0.16)(react-native@0.85.3(@babel/core@7.29.7)(@react-native/metro-config@0.85.3(@babel/core@7.29.7))(@types/react@19.2.17)(react@19.2.3))(react@19.2.3)(typescript@6.0.3)
+      jest:
+        specifier: 'catalog:'
+        version: 30.1.3(@types/node@20.19.11)
+      jest-environment-jsdom:
+        specifier: 'catalog:'
+        version: 30.1.2
       react:
         specifier: 'catalog:'
         version: 19.2.3
+      react-dom:
+        specifier: 'catalog:'
+        version: 19.2.3(react@19.2.3)
       react-native:
         specifier: 0.85.3
         version: 0.85.3(@babel/core@7.29.7)(@react-native/metro-config@0.85.3(@babel/core@7.29.7))(@types/react@19.2.17)(react@19.2.3)
+      ts-jest:
+        specifier: 'catalog:'
+        version: 29.4.9(@babel/core@7.29.7)(@jest/transform@30.2.0)(@jest/types@30.4.1)(babel-jest@30.1.2(@babel/core@7.29.7))(jest-util@30.4.1)(jest@30.1.3(@types/node@20.19.11))(typescript@6.0.3)
       tsdown:
         specifier: 'catalog:'
         version: 0.21.7(@emnapi/core@1.11.2)(@emnapi/runtime@1.11.2)(@tsdown/css@0.21.7)(oxc-resolver@11.24.2)(synckit@0.11.13)(typescript@6.0.3)
@@ -1759,6 +1780,9 @@ importers:
       '@tanstack/react-query':
         specifier: 'catalog:'
         version: 5.83.0(react@19.2.3)
+      '@tanstack/react-table':
+        specifier: 'catalog:'
+        version: 8.21.2(react-dom@19.2.3(react@19.2.3))(react@19.2.3)
       '@trpc/tanstack-react-query':
         specifier: 'catalog:'
         version: 11.4.3(@tanstack/react-query@5.83.0(react@19.2.3))(@trpc/client@11.4.3(@trpc/server@11.4.3(typescript@6.0.3))(typescript@6.0.3))(@trpc/server@11.4.3(typescript@6.0.3))(react-dom@19.2.3(react@19.2.3))(react@19.2.3)(typescript@6.0.3)
@@ -1781,9 +1805,6 @@ importers:
       '@m5kdev/config':
         specifier: workspace:*
         version: link:../config
-      '@tanstack/react-table':
-        specifier: 'catalog:'
-        version: 8.21.2(react-dom@19.2.3(react@19.2.3))(react@19.2.3)
       '@trpc/client':
         specifier: 'catalog:'
         version: 11.4.3(@trpc/server@11.4.3(typescript@6.0.3))(typescript@6.0.3)
@@ -2171,12 +2192,12 @@ importers:
       '@storybook/react-vite':
         specifier: 'catalog:'
         version: 10.3.5(esbuild@0.28.1)(react-dom@19.2.3(react@19.2.3))(react@19.2.3)(rollup@4.62.2)(storybook@10.3.5(@testing-library/dom@10.4.1)(prettier@3.9.5)(react@19.2.3))(typescript@6.0.3)(vite@7.0.4(@types/node@26.1.1)(jiti@2.7.0)(lightningcss@1.32.0)(terser@5.49.0)(tsx@4.23.1)(yaml@2.9.0))(webpack@5.108.4(esbuild@0.28.1)(lightningcss@1.32.0)(postcss@8.5.19))
-      '@total-typescript/shoehorn':
-        specifier: 'catalog:'
-        version: 0.1.2
       '@tailwindcss/vite':
         specifier: 'catalog:'
         version: 4.1.17(vite@7.0.4(@types/node@26.1.1)(jiti@2.7.0)(lightningcss@1.32.0)(terser@5.49.0)(tsx@4.23.1)(yaml@2.9.0))
+      '@total-typescript/shoehorn':
+        specifier: 'catalog:'
+        version: 0.1.2
       '@trpc/server':
         specifier: 'catalog:'
         version: 11.4.3(typescript@6.0.3)
@@ -24535,7 +24556,7 @@ snapshots:
 
   '@modelcontextprotocol/core@2.0.0':
     dependencies:
-      zod: 4.4.3
+      zod: 4.5.4
 
   '@modelcontextprotocol/sdk@1.29.0(@cfworker/json-schema@4.1.1)(zod@4.4.3)':
     dependencies:
@@ -30506,8 +30527,8 @@ snapshots:
       '@babel/parser': 7.29.7
       eslint: 9.39.5(jiti@2.7.0)
       hermes-parser: 0.25.1
-      zod: 4.4.3
-      zod-validation-error: 4.0.2(zod@4.4.3)
+      zod: 4.5.4
+      zod-validation-error: 4.0.2(zod@4.5.4)
     transitivePeerDependencies:
       - supports-color
 
@@ -39235,9 +39256,9 @@ snapshots:
     dependencies:
       zod: 3.25.76
 
-  zod-validation-error@4.0.2(zod@4.4.3):
+  zod-validation-error@4.0.2(zod@4.5.4):
     dependencies:
-      zod: 4.4.3
+      zod: 4.5.4
 
   zod@3.25.76: {}
 

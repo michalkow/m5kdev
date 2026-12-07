@@ -86,7 +86,8 @@
     "trpc-to-openapi": "catalog:",
     "uuid": "catalog:",
     "web-push": "catalog:",
-    "parse5": "catalog:"
+    "parse5": "catalog:",
+    "@types/cors": "catalog:"
   },
   "peerDependencies": {
     "@trpc/server": "catalog:",
@@ -102,7 +103,6 @@
   },
   "devDependencies": {
     "@jest/globals": "catalog:",
-    "@types/cors": "catalog:",
     "@types/express": "catalog:",
     "@types/jest": "catalog:",
     "@types/luxon": "catalog:",
