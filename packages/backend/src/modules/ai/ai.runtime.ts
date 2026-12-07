@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
+import type { MastraMemory } from "@mastra/core/memory";
 import type { OpenRouterProvider } from "@openrouter/ai-sdk-provider";
 import type { EmbeddingModel, LanguageModel } from "ai";
 import type { ZodType } from "zod";
@@ -138,6 +139,11 @@ export class ManagedModels {
     await this.admit?.(scope.attribution);
     return this.scope.run(scope, run);
   }
+  saveMemoryMessages(attribution:AIAttribution,memory:MastraMemory,messages:Parameters<MastraMemory["saveMessages"]>[0]["messages"]) {
+    const scope=this.scope.getStore() ?? Object.freeze({id:randomUUID(),attribution:Object.freeze({...attribution}),feature:"memory.save"});
+    return this.scope.run(scope,()=>memory.saveMessages({messages}));
+  }
+
   private async start(scope: AIOperation, executionId: string, model: string, feature: string) {
     const id = randomUUID();
     await this.journal.start({

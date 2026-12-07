@@ -1,0 +1,133 @@
+import { Agent, type AgentConfig, type AgentExecutionOptions } from "@mastra/core/agent";
+import type { ObservationalMemoryOptions, SharedMemoryConfig } from "@mastra/core/memory";
+import { RequestContext } from "@mastra/core/request-context";
+import type { ZodType } from "zod";
+import type { ModelSelection } from "./ai.models";
+import type { AIOperation, ManagedModels } from "./ai.runtime";
+
+type AgentPrompt = ModelSelection & {
+  instructions: string;
+  modelSettings?: AgentExecutionOptions["modelSettings"];
+};
+const policies = new WeakMap<object, AgentPrompt>();
+const contexts = new WeakMap<RequestContext, AIOperation>();
+
+export function createManagedAgent<const Id extends string>(
+  models: ManagedModels,
+  config: Omit<AgentConfig<Id>, "instructions" | "model" | "maxRetries" | "defaultOptions">,
+  prompt: AgentPrompt
+) {
+  const agent = new Agent({
+    ...config,
+    instructions: prompt.instructions,
+    model: models.language(prompt),
+    maxRetries: 0,
+  });
+  policies.set(agent, prompt);
+  return agent;
+}
+
+export type NativeAgentOptions = Omit<
+  AgentExecutionOptions,
+  | "model"
+  | "instructions"
+  | "system"
+  | "structuredOutput"
+  | "maxProcessorRetries"
+  | "prepareStep"
+  | "inputProcessors"
+  | "modelSettings"
+  | "memory"
+> & {
+  modelSettings?: Omit<NonNullable<AgentExecutionOptions["modelSettings"]>, "maxRetries">;
+  memory?: Pick<NonNullable<AgentExecutionOptions["memory"]>, "thread" | "resource">;
+};
+
+export function managedAgentOptions(
+  models: ManagedModels,
+  agent: object,
+  options: NativeAgentOptions,
+  safeSchema?: ZodType
+) {
+  const prompt = policies.get(agent);
+  if (!prompt) throw new Error("Register the Agent with createManagedAgent");
+  const scope = models.current();
+  const requestContext = new RequestContext(options.requestContext?.entries());
+  if (scope.attribution.kind === "user") requestContext.set("userId", scope.attribution.userId);
+  contexts.set(requestContext, scope);
+  return {
+    ...options,
+    requestContext,
+    model: models.language(prompt, { safeSchema }, scope),
+    modelSettings: { ...prompt.modelSettings, ...options.modelSettings, maxRetries: 0 },
+    maxProcessorRetries: 0,
+  };
+}
+
+type MaintenancePrompt = ModelSelection & {
+  instruction?: string;
+  modelSettings?: AgentExecutionOptions["modelSettings"];
+};
+export function managedMemoryOptions(
+  models: ManagedModels,
+  config: {
+    embeddingModel: string;
+    observation?: MaintenancePrompt &
+      Omit<
+        NonNullable<ObservationalMemoryOptions["observation"]>,
+        "model" | "instruction" | "modelSettings"
+      >;
+    reflection?: MaintenancePrompt &
+      Omit<
+        NonNullable<ObservationalMemoryOptions["reflection"]>,
+        "model" | "instruction" | "modelSettings"
+      >;
+    memory: Omit<SharedMemoryConfig, "embedder" | "options"> & {
+      options?: Omit<NonNullable<SharedMemoryConfig["options"]>, "observationalMemory">;
+    };
+    observationalMemory?: Omit<ObservationalMemoryOptions, "model" | "observation" | "reflection">;
+  }
+): SharedMemoryConfig {
+  const embedder = models.embedding(config.embeddingModel, "memory.embedding");
+  function maintenance(prompt: MaintenancePrompt | undefined, feature: string) {
+    return {
+      ...prompt,
+      model: ({ requestContext }: { requestContext: RequestContext }) =>
+        models.language(
+          prompt ?? { task: "chat" },
+          {},
+          contexts.get(requestContext) ?? models.current(),
+          feature
+        ),
+      modelSettings: { ...prompt?.modelSettings, maxRetries: 0 },
+    };
+  }
+  return {
+    ...config.memory,
+    embedder: {
+      ...embedder,
+      specificationVersion: "v3",
+      async doEmbed(options) {
+        const result = await embedder.doEmbed(options);
+        return {
+          ...result,
+          warnings: result.warnings.map((w) =>
+            w.type === "deprecated" ? { type: "other" as const, message: w.message } : w
+          ),
+        };
+      },
+    },
+    embedderOptions: { ...config.memory.embedderOptions, maxRetries: 0 },
+    options: {
+      ...config.memory.options,
+      observationalMemory:
+        config.observationalMemory || config.observation || config.reflection
+          ? {
+              ...config.observationalMemory,
+              observation: maintenance(config.observation, "memory.observe"),
+              reflection: maintenance(config.reflection, "memory.reflect"),
+            }
+          : false,
+    },
+  };
+}

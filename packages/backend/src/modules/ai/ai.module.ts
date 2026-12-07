@@ -24,7 +24,7 @@ export type AIModuleConfig<MastraInstance extends Mastra, Namespace extends stri
   namespace?: Namespace;
   enableIdeogram?: boolean;
   libs: {
-    mastra?: MastraInstance;
+    mastra?: MastraInstance | ((models: import("./ai.runtime").ManagedModels) => MastraInstance);
     openrouter?: OpenRouterProvider;
     replicate?: Replicate;
   };

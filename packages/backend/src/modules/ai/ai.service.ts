@@ -1,14 +1,13 @@
 import { OPENAI_TEXT_EMBEDDING_3_SMALL } from "@m5kdev/commons/modules/ai/ai.constants";
 import { arrayToPseudoXML } from "@m5kdev/commons/modules/ai/ai.utils";
 import { safeParseJson } from "@m5kdev/commons/utils/json";
-import { handleChatStream } from "@mastra/ai-sdk";
+import { toAISdkStream } from "@mastra/ai-sdk";
 import type { Mastra } from "@mastra/core";
-import type { AgentExecutionOptions } from "@mastra/core/agent";
-import { RequestContext } from "@mastra/core/request-context";
-import type { FullOutput, MastraModelOutput } from "@mastra/core/stream";
+import type { Agent } from "@mastra/core/agent";
 import { MDocument } from "@mastra/rag";
 import type { OpenRouterChatSettings, OpenRouterProvider } from "@openrouter/ai-sdk-provider";
 import {
+  convertToModelMessages,
   embed,
   embedMany,
   type GenerateImageResult,
@@ -29,6 +28,7 @@ import { withSpan } from "../../utils/telemetry";
 import type { RequiredServiceActor } from "../base/base.actor";
 import type { ServerResult, ServerResultAsync } from "../base/base.dto";
 import { BaseService } from "../base/base.service";
+import { managedAgentOptions, type NativeAgentOptions } from "./ai.mastra";
 import type { ModelSelection } from "./ai.models";
 import type { Prompt } from "./ai.prompt";
 import { extractObjectPrompt, repairJsonPrompt, repairZodPrompt } from "./ai.prompts";
@@ -38,17 +38,6 @@ import { type PresetModels, resolveModels, resolveRetryModels } from "./ai.utils
 import type { IdeogramV3GenerateInput, IdeogramV3GenerateOutput } from "./ideogram/ideogram.dto";
 import type { IdeogramService } from "./ideogram/ideogram.service";
 
-type MastraAgentGenerateOptions = AgentExecutionOptions;
-type MessageListInput = { role: "user" | "assistant" | "system"; content: string }[];
-type MastraAgentObjectGeneration<T extends ZodType> = MastraAgentGenerateOptions & {
-  schema: T;
-  prompt?: string;
-  messages?: MessageListInput;
-  extractor?: {
-    model?: string;
-    prompt?: Prompt<{ text: string }>;
-  };
-};
 type GenerateTextParams = Parameters<typeof generateText>[0];
 type GenerateTextInput =
   | { prompt: string; messages?: never }
@@ -233,29 +222,6 @@ function lastUserMessages(messages: UIMessage[]): UIMessage[] {
   return [];
 }
 
-interface StreamFinishUsage {
-  usage?: {
-    inputTokens?: number;
-    outputTokens?: number;
-    totalTokens?: number;
-  };
-  providerMetadata?: {
-    openrouter?: {
-      traceId?: string;
-      usage?: {
-        cost?: number;
-      };
-    };
-  };
-}
-
-function isStreamFinishUsage(value: unknown): value is StreamFinishUsage {
-  if (typeof value !== "object" || value === null) return false;
-  if (!("usage" in value)) return false;
-  const usage = Reflect.get(value, "usage");
-  return typeof usage === "object" && usage !== null;
-}
-
 function positiveInteger(value: number | undefined, fallback: number): number {
   return value === undefined || !Number.isFinite(value) ? fallback : Math.max(1, Math.floor(value));
 }
@@ -281,11 +247,15 @@ export class AIService<MastraInstance extends Mastra> extends BaseService<
   constructor(
     repositories: { aiUsage?: AiUsageRepository; aiVector?: AiVectorRepository },
     services: { ideogram?: IdeogramService },
-    libs: { mastra?: MastraInstance; openrouter?: OpenRouterProvider; replicate?: Replicate },
+    libs: {
+      mastra?: MastraInstance | ((models: ManagedModels) => MastraInstance);
+      openrouter?: OpenRouterProvider;
+      replicate?: Replicate;
+    },
     options?: AIServiceOptions
   ) {
     super(repositories, services);
-    this.mastra = libs.mastra;
+
     this.openrouter = libs.openrouter;
     this.replicate = libs.replicate;
     this.options = options;
@@ -299,6 +269,7 @@ export class AIService<MastraInstance extends Mastra> extends BaseService<
           this.logger.error({ label: "AI accounting finalization failed", error, attemptId })
       );
     }
+    this.mastra = typeof libs.mastra === "function" ? libs.mastra(this.models) : libs.mastra;
   }
 
   get models(): ManagedModels {
@@ -461,6 +432,7 @@ export class AIService<MastraInstance extends Mastra> extends BaseService<
   }
 
   async streamChat(params: {
+    abortSignal?: AbortSignal;
     actor: RequiredServiceActor<"user">;
     agentId: string;
     messages: UIMessage[];
@@ -499,23 +471,18 @@ export class AIService<MastraInstance extends Mastra> extends BaseService<
         }
       : { messages: params.messages };
 
-    return this.throwablePromise(() =>
-      handleChatStream({
-        mastra,
-        agentId: params.agentId,
+    const result = await this.agentStream(
+      params.agentId,
+      await convertToModelMessages(streamParams.messages),
+      { kind: "user", userId: params.actor.userId, organizationId: params.actor.organizationId },
+      { memory: streamParams.memory, abortSignal: params.abortSignal }
+    );
+    if (result.isErr()) return err(result.error);
+    return ok(
+      toAISdkStream(result.value, {
+        from: "agent",
         version: "v7",
-        params: streamParams,
-        defaultOptions: {
-          onFinish: (result: unknown) => {
-            if (!isStreamFinishUsage(result)) return;
-            void this.trackUsage({
-              ctx: { actor: params.actor },
-              feature: params.agentId,
-              model: "mastra",
-              result,
-            });
-          },
-        },
+        onError: () => "AI generation failed",
       })
     );
   }
@@ -597,107 +564,32 @@ export class AIService<MastraInstance extends Mastra> extends BaseService<
   // #endregion: Utils
 
   // #region: Agent
-  async agentUse(
-    agent: string,
-    options: MastraAgentGenerateOptions & { prompt?: string; messages?: MessageListInput },
-    ctx?: AIServiceActorContext & { model?: string }
-  ): ServerResultAsync<Awaited<ReturnType<MastraModelOutput<any>["getFullOutput"]>>> {
-    this.logger.info("AGENT USE");
-    const { prompt, messages, ...rest } = options;
-    const payload = messages || prompt;
-    if (!payload) return this.error("BAD_REQUEST", "No prompt or messages provided");
-    const requestContext = options.requestContext ?? new RequestContext();
-
-    if (ctx?.actor) {
-      requestContext.set("userId", ctx.actor.userId);
-    }
-    if (ctx?.model) {
-      requestContext.set("model", ctx.model);
-    }
-
-    const mastraResult = this.throwable(() => ok(this.getMastra()));
-    if (mastraResult.isErr()) return err(mastraResult.error);
-    const mAgent = mastraResult.value.getAgent(agent);
-
-    const result = await this.throwablePromise(() =>
-      mAgent.generate(payload as any, {
-        ...rest,
-        requestContext: rest.requestContext ?? requestContext,
+  async agentGenerate(
+    agentId: string,
+    input: Parameters<Agent["generate"]>[0],
+    attribution: AIAttribution,
+    options: NativeAgentOptions = {}
+  ) {
+    return this.throwablePromise(() =>
+      this.models.operation(attribution, agentId, () => {
+        const agent = this.getMastra().getAgent(agentId);
+        return agent.generate(input, managedAgentOptions(this.models, agent, options));
       })
     );
-    if (result.isErr()) return err(result.error);
-    this.logger.info("AGENT USE DONE");
-
-    if (this.repository.aiUsage) {
-      const createUsageResult = await this.repository.aiUsage.create({
-        userId: ctx?.actor?.userId,
-        memberId: ctx?.actor?.memberId ?? null,
-        organizationId: ctx?.actor?.organizationId ?? undefined,
-        teamId: ctx?.actor?.teamId ?? undefined,
-        model: ctx?.model ?? "unknown",
-        provider: "openrouter",
-        feature: agent,
-        traceId: result.value.traceId,
-        inputTokens: result.value.usage.inputTokens,
-        outputTokens: result.value.usage.outputTokens,
-        totalTokens: result.value.usage.totalTokens,
-        cost: (result.value?.providerMetadata?.openrouter?.usage as any)?.cost ?? 0,
-      });
-      if (createUsageResult.isErr()) return err(createUsageResult.error);
-    }
-    this.logger.info("AGENT USE CREATED USAGE");
-    return ok(result.value);
   }
 
-  async agentText(
-    agent: string,
-    options: MastraAgentGenerateOptions & { prompt?: string; messages?: MessageListInput },
-    ctx?: AIServiceActorContext & { model?: string }
-  ): ServerResultAsync<string> {
-    const result = await this.agentUse(agent, options, ctx);
-    if (result.isErr())
-      return this.error("SERVICE_UNAVAILABLE", "AI: Agent text failed", { cause: result.error });
-    return ok(result.value.text);
-  }
-
-  async agentTextResult(
-    agent: string,
-    options: MastraAgentGenerateOptions & { prompt?: string; messages?: MessageListInput },
-    ctx?: AIServiceActorContext & { model?: string }
-  ): ServerResultAsync<FullOutput<any>> {
-    const result = await this.agentUse(agent, options, ctx);
-    if (result.isErr()) return err(result.error);
-    return ok(result.value);
-  }
-
-  async agentObject<T extends ZodType<any>>(
-    agent: string,
-    options: MastraAgentObjectGeneration<T>,
-    ctx?: AIServiceActorContext & { model?: string }
-  ): ServerResultAsync<z.infer<T>> {
-    const result = await this.agentObjectResult(agent, options, ctx);
-    if (result.isErr()) return err(result.error);
-    return ok(result.value);
-  }
-
-  async agentObjectResult<T extends ZodType<any>>(
-    agent: string,
-    options: MastraAgentObjectGeneration<T>,
-    ctx?: AIServiceActorContext & { model?: string }
-  ): ServerResultAsync<z.infer<T>> {
-    const { schema, extractor, ...rest } = options;
-    const text = await this.agentText(agent, rest, ctx);
-    if (text.isErr())
-      return this.error("SERVICE_UNAVAILABLE", "AI: Agent object failed", { cause: text.error });
-
-    const result = await this.extractObject({
-      ...extractor,
-      schema,
-      text: text.value,
-    });
-    if (result.isErr())
-      return this.error("SERVICE_UNAVAILABLE", "AI: Agent object failed", { cause: result.error });
-    return ok(result.value);
+  async agentStream(
+    agentId: string,
+    input: Parameters<Agent["stream"]>[0],
+    attribution: AIAttribution,
+    options: NativeAgentOptions = {}
+  ) {
+    return this.throwablePromise(() =>
+      this.models.operation(attribution, agentId, () => {
+        const agent = this.getMastra().getAgent(agentId);
+        return agent.stream(input, managedAgentOptions(this.models, agent, options));
+      })
+    );
   }
   // #endregion: Agent
 

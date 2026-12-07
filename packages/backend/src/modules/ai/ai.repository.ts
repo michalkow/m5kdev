@@ -5,6 +5,8 @@ import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import { err, ok } from "neverthrow";
 import type { ServerResultAsync } from "../base/base.dto";
 import { BaseExternaRepository, BaseTableRepository } from "../base/base.repository";
+import { users } from "../auth/auth.db";
+import type { AIAttribution } from "./ai.runtime";
 import { aiUsage } from "./ai.db";
 import type { AttemptEnd, AttemptJournal, AttemptStart } from "./ai.runtime";
 
@@ -35,6 +37,15 @@ export class AiUsageRepository
   extends BaseTableRepository<Orm, Schema, Record<string, never>, Schema["aiUsage"]>
   implements AttemptJournal
 {
+  async scheduledAttribution(creatorUserId?:string | null,organizationId?:string | null):ServerResultAsync<AIAttribution> {
+    if(creatorUserId) {
+      const match=await this.throwableQuery(()=>this.orm.select({id:users.id}).from(users).where(eq(users.id,creatorUserId)).limit(1));
+      if(match.isErr()) return err(match.error);
+      if(match.value.length) return ok({kind:"user",userId:creatorUserId,organizationId});
+    }
+    return ok(organizationId?{kind:"organization",organizationId}:{kind:"platform"});
+  }
+
   async start({ attribution, ...attempt }: AttemptStart): Promise<void> {
     const written = await this.create({
       ...attempt,

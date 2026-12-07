@@ -50,12 +50,11 @@ import { DOCUMENTATION_HOST } from "../../documentation";
 // m5k:docs-server:end
 // m5k:ai:start
 import {
-  conversationStorage,
-  mastra,
+  persistence,
+  createConversationMastra,
   openrouter,
-  verifyConversationPersistence,
 } from "./modules/conversation/conversation.mastra";
-import { conversationVectorSchema } from "./modules/conversation/conversation.persistence";
+
 // m5k:ai:end
 // m5k:workflows:start
 import { DemoWorkflowModule } from "./modules/demo-workflow/demo-workflow.module";
@@ -159,16 +158,13 @@ export const builtBackendApp = createBackendApp(
     // m5k:mcp:end
     // m5k:ai:start
     new AIModule({
-      libs: { mastra, openrouter },
-      vectorStore: {
-        connectionString: process.env.VECTOR_DATABASE_URL || databaseUrl,
-        schemaName: conversationVectorSchema,
-      },
+      libs: { mastra: createConversationMastra, openrouter },
+      vectorStore: persistence.vector,
     }),
     defineBackendModule({
       id: "conversation-persistence",
-      startup: verifyConversationPersistence,
-      shutdown: () => conversationStorage.close(),
+      startup: persistence.ready,
+      shutdown: persistence.close,
     }),
     // m5k:ai:end
     // m5k:files:start
