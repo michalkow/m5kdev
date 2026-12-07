@@ -1,3 +1,4 @@
+import { resolveTaskModels } from "@m5kdev/backend/modules/ai/ai.models";
 import { Mastra } from "@mastra/core";
 import { Agent } from "@mastra/core/agent";
 import { Memory } from "@mastra/memory";
@@ -11,6 +12,7 @@ import {
   conversationVectorSchema,
   createConversationStorage,
 } from "./conversation.persistence";
+import { createConversationPrompt } from "./conversation.prompt";
 
 export const conversationStorage = createConversationStorage();
 
@@ -49,8 +51,7 @@ export async function verifyConversationPersistence(): Promise<void> {
   }
 }
 
-/** Cheap OpenRouter chat model for the starter Conversation example. */
-const STARTER_CHAT_MODEL = "google/gemini-2.5-flash";
+const prompt = createConversationPrompt();
 
 export const openrouter = createOpenRouter({
   apiKey: process.env.OPENROUTER_API_KEY ?? "",
@@ -59,9 +60,9 @@ export const openrouter = createOpenRouter({
 const assistant = new Agent({
   id: STARTER_ASSISTANT_AGENT_ID,
   name: "Assistant",
-  instructions: "You are a helpful assistant for this starter app. Keep answers concise.",
+  instructions: prompt.instructions,
   memory: new Memory({ storage: conversationStorage, options: { semanticRecall: false } }),
-  model: openrouter.chat(STARTER_CHAT_MODEL, {
+  model: openrouter.chat(resolveTaskModels(prompt)[0], {
     usage: { include: true },
   }),
 });

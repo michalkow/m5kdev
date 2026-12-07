@@ -1,7 +1,7 @@
 import mustache from "mustache";
 import type { ZodTypeAny } from "zod";
 
-import { logger } from "../../utils/logger";
+import type { ModelSelection } from "./ai.models";
 import type {
   AIServiceGenerateExtractedObjectParams,
   AIServiceGenerateObjectParams,
@@ -40,9 +40,7 @@ export class Prompt<C extends Record<string, string>> {
   }
 
   compile(context: C): string {
-    const result = mustache.render(this.prompt.trim(), context);
-    logger.debug(`[PROMPT]: ${result.trim()}`);
-    return result.trim();
+    return mustache.render(this.prompt.trim(), context).trim();
   }
 }
 
@@ -80,4 +78,11 @@ export function createGeneratePromptParams<K extends GeneratePromptKind, T, S ex
       ...override,
     };
   };
+}
+
+/** Keeps the Agent instructions and model policy together in an app-owned prompt file. */
+export function defineAgentPrompt<Input, P extends ModelSelection & { instructions: string }>(
+  factory: (input: Input) => P
+): (input: Input) => P {
+  return factory;
 }
