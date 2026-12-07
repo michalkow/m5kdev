@@ -181,7 +181,9 @@ new SupportModule({
 });
 ```
 
-The model-backed assistant runs a Mastra Agent with two native tools,
+The built-in assistant uses `AIService.agentObject` to run a managed Mastra Agent. Review its instructions, model policy, tool descriptions and output schema together in `support-answer.prompt.ts`. Translation and locale detection use `AIService.generateObject`. The AI service records provider-reported tokens and USD for the trusted requester or organization. Support reserves each additional Agent step against its own limits.
+
+The assistant uses two native tools,
 `searchDocumentation` and `readDocumentation`. It can reformulate a question
 before answering. No MCP server or second documentation site is required.
 Register `AIModule` with `vectorStore: {}` (or an explicitly owned `PgVector`),

@@ -25,6 +25,6 @@ await client.ai.setAllowance.mutate({
 
 `cost` sums reported prices. `missingCost` counts attempts without a price. `attempts` includes those attempts, and available tokens still count. A single call for a User in an Organization appears in both reports. Adding those two totals would count that charge twice.
 
-`limit`, `source`, `enforced` and `reached` describe the applicable allowance. A new [Conversation](conversation.md) request can return `TOO_MANY_REQUESTS` once an enforced limit is reached. Work already admitted and Memory maintenance can continue. Ask an administrator to adjust your limit, or wait until the next UTC calendar month.
+`limit`, `source`, `enforced` and `reached` describe the applicable allowance. In Starter, enforcement is opt-in. If `enforced` is false, reports still show usage and saved overrides. A new AI request can return `TOO_MANY_REQUESTS` once an enforced limit is reached. Work already admitted and Memory maintenance can continue. Ask an administrator to adjust your limit, or wait until the next UTC calendar month.
 
 Sign in again after `UNAUTHORIZED`. For `FORBIDDEN`, check the selected Organization and your role. For `BAD_REQUEST`, check the date, subject and limit.

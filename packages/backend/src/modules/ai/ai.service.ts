@@ -1,6 +1,9 @@
 import { OPENAI_TEXT_EMBEDDING_3_SMALL } from "@m5kdev/commons/modules/ai/ai.constants";
 import { arrayToPseudoXML } from "@m5kdev/commons/modules/ai/ai.utils";
-import { toAISdkStream } from "@mastra/ai-sdk";
+
+// The pinned adapter ESM entry imports smoothStream, which Core 1.51 does not export.
+import mastraSdk = require("@mastra/ai-sdk");
+
 import type { Mastra } from "@mastra/core";
 import type { Agent } from "@mastra/core/agent";
 import type { FullOutput, MastraModelOutput } from "@mastra/core/stream";
@@ -290,7 +293,7 @@ export class AIService<MastraInstance extends Mastra> extends BaseService<
     );
     if (result.isErr()) return err(result.error);
     return ok(
-      toAISdkStream(result.value, {
+      mastraSdk.toAISdkStream(result.value, {
         from: "agent",
         version: "v7",
         onError: () => "AI generation failed",
@@ -501,6 +504,14 @@ export class AIService<MastraInstance extends Mastra> extends BaseService<
   }
 
   async generateObject<T extends ZodType>(
+    params: AIServiceGenerateObjectParams<ZodType> & { strictSchema: T },
+    attribution: AIAttribution
+  ): ServerResultAsync<z.output<T>>;
+  async generateObject<T extends ZodType>(
+    params: AIServiceGenerateObjectParams<T>,
+    attribution: AIAttribution
+  ): ServerResultAsync<z.output<T>>;
+  async generateObject<T extends ZodType>(
     params: AIServiceGenerateObjectParams<T>,
     attribution: AIAttribution
   ): ServerResultAsync<z.output<T>> {
@@ -540,29 +551,48 @@ export class AIService<MastraInstance extends Mastra> extends BaseService<
   }
 
   async agentObject<T extends ZodType>(
-    agentId: string,
+    target: string | Agent,
+    input: Parameters<Agent["generate"]>[0],
+    attribution: AIAttribution,
+    policy: OutputPolicy<ZodType> & { strictSchema: T },
+    options?: NativeAgentOptions
+  ): ServerResultAsync<z.output<T>>;
+  async agentObject<T extends ZodType>(
+    target: string | Agent,
+    input: Parameters<Agent["generate"]>[0],
+    attribution: AIAttribution,
+    policy: OutputPolicy<T>,
+    options?: NativeAgentOptions
+  ): ServerResultAsync<z.output<T>>;
+  async agentObject<T extends ZodType>(
+    target: string | Agent,
     input: Parameters<Agent["generate"]>[0],
     attribution: AIAttribution,
     policy: OutputPolicy<T>,
     options: NativeAgentOptions = {}
   ): ServerResultAsync<z.output<T>> {
     return this.structuredResult(() =>
-      this.models.operation(attribution, agentId, async () => {
-        const agent = this.getMastra().getAgent(agentId);
-        repairBudget(policy.repairBudget);
-        const managed = managedAgentOptions(this.models, agent, options, policy.safeSchema);
-        const result = await agent.generate(input, {
-          ...managed,
-          structuredOutput: { schema: policy.safeSchema },
-        });
-        return validateOutput<T>(
-          this.models,
-          { ...agentPolicy(agent), ...policy },
-          { instructions: agentPolicy(agent).instructions, input },
-          result.object,
-          options.abortSignal
-        );
-      })
+      this.models.operation(
+        attribution,
+        typeof target === "string" ? target : target.id,
+        async () => {
+          const agent = typeof target === "string" ? this.getMastra().getAgent(target) : target;
+          repairBudget(policy.repairBudget);
+          const managed = managedAgentOptions(this.models, agent, options, policy.safeSchema);
+          const result = await agent.generate(input, {
+            ...managed,
+            structuredOutput: { schema: policy.safeSchema, errorStrategy: "strict" },
+          });
+          const prompt = agentPolicy(agent);
+          return validateOutput<T>(
+            this.models,
+            { ...prompt, ...policy },
+            { instructions: prompt.instructions, input },
+            result.object,
+            options.abortSignal
+          );
+        }
+      )
     );
   }
 

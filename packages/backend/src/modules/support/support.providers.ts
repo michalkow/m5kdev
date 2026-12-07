@@ -3,7 +3,7 @@ import { createTool } from "@mastra/core/tools";
 import type { PgVector } from "@mastra/pg";
 import { embedMany } from "ai";
 import { z } from "zod";
-import { createManagedAgent, managedAgentOptions } from "../ai/ai.mastra";
+import { createManagedAgent } from "../ai/ai.mastra";
 import type { AIAttribution } from "../ai/ai.runtime";
 import type { AIService } from "../ai/ai.service";
 import { PgSupportDocumentationSearch, type SupportSearchConfig } from "./support.search";
@@ -19,13 +19,13 @@ function supportAttribution({ userId, organizationId }: SupportUsageOwner): AIAt
   if (userId) return { kind: "user", userId, organizationId };
   return organizationId ? { kind: "organization", organizationId } : { kind: "platform" };
 }
-/** Adapts the existing AI service; Support owns all retries and usage reservations. */
+/** Support reserves case work and tool steps. The AI service meters provider dispatches. */
 export function createSupportProviders({
   ai,
   models,
   vectors,
 }: {
-  ai: Pick<AIService<Mastra>, "generateObject" | "models">;
+  ai: Pick<AIService<Mastra>, "generateObject" | "agentObject" | "models">;
   models: SupportModels;
   vectors?: PgVector;
 }): Pick<SupportConfig, "translation" | "assistant"> & { search?: PgSupportDocumentationSearch } {
@@ -94,49 +94,50 @@ export function createSupportProviders({
       ? {
           assistant: {
             id: assistant.model,
-            answer: (input) =>
-              ai.models.operation(supportAttribution(input), "support.answer", async () => {
-                const prompt = createSupportAnswerPrompt(input, assistant.model);
-                const agent = createManagedAgent(
-                  ai.models,
-                  {
-                    id: "support-documentation",
-                    name: "Support documentation assistant",
-                    tools: {
-                      searchDocumentation: createTool({
-                        id: "searchDocumentation",
-                        description:
-                          "Find relevant published product guides by meaning. Reformulate the query when needed.",
-                        inputSchema: z.object({ query: z.string().trim().min(1).max(1000) }),
-                        execute: ({ query }) => input.documentation.search(query),
+            answer: async (input) => {
+              const prompt = createSupportAnswerPrompt(input, assistant.model);
+              const agent = createManagedAgent(
+                ai.models,
+                {
+                  id: "support.answer",
+                  name: "Support documentation assistant",
+                  tools: {
+                    searchDocumentation: createTool({
+                      id: "searchDocumentation",
+                      description: prompt.toolDescriptions.searchDocumentation,
+                      inputSchema: z.object({ query: z.string().trim().min(1).max(1000) }),
+                      execute: ({ query }) => input.documentation.search(query),
+                    }),
+                    readDocumentation: createTool({
+                      id: "readDocumentation",
+                      description: prompt.toolDescriptions.readDocumentation,
+                      inputSchema: z.object({
+                        documentId: z.string(),
+                        offset: z.number().int().min(0).optional(),
                       }),
-                      readDocumentation: createTool({
-                        id: "readDocumentation",
-                        description:
-                          "Read a guide returned by searchDocumentation. Continue with nextOffset for longer guides.",
-                        inputSchema: z.object({
-                          documentId: z.string(),
-                          offset: z.number().int().min(0).optional(),
-                        }),
-                        execute: ({ documentId, offset }) =>
-                          input.documentation.read(documentId, offset),
-                      }),
-                    },
+                      execute: ({ documentId, offset }) =>
+                        input.documentation.read(documentId, offset),
+                    }),
                   },
-                  prompt
-                );
-                const result = await agent.generate(prompt.prompt, {
-                  ...managedAgentOptions(ai.models, agent, {}, prompt.safeSchema),
+                },
+                prompt
+              );
+              const result = await ai.agentObject(
+                agent,
+                prompt.prompt,
+                supportAttribution(input),
+                { safeSchema: prompt.safeSchema },
+                {
                   abortSignal: input.signal,
                   maxSteps: assistant.maxSteps ?? 6,
-                  maxProcessorRetries: 0,
-                  prepareStep: async ({ stepNumber }) => {
+                  beforeStep: async (stepNumber) => {
                     if (stepNumber > 0) await input.reserveStep();
                   },
-                  structuredOutput: { schema: prompt.safeSchema, errorStrategy: "strict" },
-                });
-                return prompt.safeSchema.parse(result.object);
-              }),
+                }
+              );
+              if (result.isErr()) throw result.error;
+              return result.value;
+            },
           },
         }
       : {}),

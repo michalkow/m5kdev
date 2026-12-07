@@ -18,6 +18,8 @@ import { shutdownTelemetry } from "@m5kdev/backend/lib/otel";
 import { shutdownPosthog } from "@m5kdev/backend/lib/posthog";
 // m5k:ai:start
 import { AIModule } from "@m5kdev/backend/modules/ai/ai.module";
+import { createMemoryPersistence } from "@m5kdev/backend/modules/ai/ai.persistence";
+import { createOpenRouter } from "@openrouter/ai-sdk-provider";
 // m5k:ai:end
 import { createBetterAuth } from "@m5kdev/backend/modules/auth/auth.lib";
 import { AuthModule } from "@m5kdev/backend/modules/auth/auth.module";
@@ -49,12 +51,8 @@ import { NOTIFICATION_KINDS } from "@starter-app/shared/modules/notification/not
 import { DOCUMENTATION_HOST } from "../../documentation";
 // m5k:docs-server:end
 // m5k:ai:start
-import {
-  persistence,
-  createConversationMastra,
-  openrouter,
-} from "./modules/conversation/conversation.mastra";
-
+import { createConversationMastra } from "./modules/conversation/conversation.mastra";
+import { conversationPersistence } from "./modules/conversation/conversation.persistence";
 // m5k:ai:end
 // m5k:workflows:start
 import { DemoWorkflowModule } from "./modules/demo-workflow/demo-workflow.module";
@@ -75,6 +73,11 @@ const redisUrl = requireEnvValue("REDIS_URL", { localDefault: "redis://127.0.0.1
 // m5k:workflows:end
 const resendApiKey = process.env.RESEND_API_KEY;
 const enableWaitlist = process.env.VITE_ENABLE_WAITLIST === "true";
+
+// m5k:ai:start
+const conversationMemory = createMemoryPersistence(conversationPersistence);
+const openrouter = createOpenRouter({ apiKey: process.env.OPENROUTER_API_KEY ?? "" });
+// m5k:ai:end
 
 const connection = { connectionString: databaseUrl };
 
@@ -158,13 +161,17 @@ export const builtBackendApp = createBackendApp(
     // m5k:mcp:end
     // m5k:ai:start
     new AIModule({
-      libs: { mastra: createConversationMastra, openrouter },
-      vectorStore: persistence.vector,
+      libs: { mastra: (models) => createConversationMastra(models, conversationMemory), openrouter },
+      options: {
+        // With enforcement enabled, administrators can set User and Organization limits.
+        allowances: process.env.AI_ENFORCE_ALLOWANCES === "true" ? {} : undefined,
+      },
+      vectorStore: conversationMemory.vector,
     }),
     defineBackendModule({
       id: "conversation-persistence",
-      startup: persistence.ready,
-      shutdown: persistence.close,
+      startup: conversationMemory.ready,
+      shutdown: conversationMemory.close,
     }),
     // m5k:ai:end
     // m5k:files:start

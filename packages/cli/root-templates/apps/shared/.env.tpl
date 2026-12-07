@@ -21,8 +21,9 @@ MASTRA_DATABASE_SCHEMA=mastra
 VECTOR_DATABASE_SCHEMA=vectors
 
 # m5k:ai:start
-# Optional OpenRouter (AI Conversation). Required to get an assistant reply.
+# OpenRouter key for Conversation, Support assistants and direct AI generation.
 OPENROUTER_API_KEY=
+AI_ENFORCE_ALLOWANCES=false
 # m5k:ai:end
 
 # m5k:support:start

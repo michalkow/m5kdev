@@ -37,6 +37,20 @@ The starter uses PostgreSQL through PgBouncer and writes local auth emails to `a
 Database tables are registered in `apps/server/src/schema.ts`; `src/drizzle.schema.ts` adds schema metadata for migration generation. After changing any `*.db.ts`, the maintainer runs `drizzle:generate`, reviews the output, then runs `drizzle:migrate`.
 // m5k:ai:start
 Run `pnpm --filter ./apps/server mastra:init` after migrations and before seed or runtime startup. App migrations own `app`; Mastra owns `mastra` and the embedding adapter owns `vectors`.
+
+### Use AI from the app
+
+Set `OPENROUTER_API_KEY` in `apps/shared/.env`. In apps with the web client, sign in and open **Conversation** to stream a reply from the native Mastra Agent. Review its instructions and Memory policy in `apps/server/src/modules/conversation/conversation.prompt.ts`. The server binds semantic recall, observation and reflection to metered models.
+
+To try direct structured generation, run:
+
+```sh
+pnpm --filter ./apps/server ai:extract-links "Read the guide at https://example.org/guide"
+```
+
+This command calls OpenRouter and records usage as a platform task. Its prompt file defines the model-facing structure, local HTTP(S) URL validation and one repair attempt. User-facing calls take attribution from the signed-in actor.
+
+To enforce monthly limits configured through the AI allowances API, set `AI_ENFORCE_ALLOWANCES=true` before starting the server. Limits are unlimited until configured. Set per-scope default USD amounts in `AIModule.options.allowances` when the app needs them.
 // m5k:ai:end
 
 ## Demo Credentials

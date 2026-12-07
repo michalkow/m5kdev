@@ -88,6 +88,9 @@ it("finds the employee guide for Polish paraphrases and reuses indexed content",
     const { search: managedSearch } = createSupportProviders({
       ai: {
         models: runtime,
+        agentObject: async () => {
+          throw Error("Unexpected agent generation");
+        },
         generateObject: async () => {
           throw Error("Unexpected text generation");
         },

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
-import { ManagedModels } from "../packages/backend/dist/src/modules/ai/ai.runtime.mjs";
+import { AIService } from "../packages/backend/dist/src/modules/ai/ai.service.mjs";
 import { createSupportProviders } from "../packages/backend/dist/src/modules/support/support.providers.mjs";
 
 const require = createRequire(new URL("../packages/backend/package.json", import.meta.url));
@@ -92,17 +92,18 @@ const vectors = new PgVector({
 });
 try {
   const attempts = [];
-  const ai = {
-    models: new ManagedModels(provider, {
-      async start(attempt) {
-        attempts.push(attempt);
+  const ai = new AIService(
+    {
+      aiUsage: {
+        async start(attempt) {
+          attempts.push(attempt);
+        },
+        async finish() {},
       },
-      async finish() {},
-    }),
-    generateObject: () => {
-      throw new Error("Support answers must use Mastra Agent");
     },
-  };
+    {},
+    { openrouter: provider }
+  );
   const { assistant } = createSupportProviders({
     ai,
     vectors,

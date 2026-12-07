@@ -123,14 +123,14 @@ export class WorkflowService extends Base {
 
     for (const queueName of Object.keys(config.queues)) {
       const queue = new Queue(queueName, {
-        connection: this.connection.duplicate(),
+        connection: this.connection,
         prefix: config.prefix,
         telemetry: this.telemetry,
       });
       this.queues.set(queueName, queue);
 
       const events = new QueueEvents(queueName, {
-        connection: this.connection.duplicate(),
+        connection: this.connection,
         prefix: config.prefix,
       });
       this.attachLifecycleListeners(events, queueName);
@@ -329,7 +329,7 @@ export class WorkflowService extends Base {
     const mergedOptions: import("bullmq").WorkerOptions = {
       ...queueConfig.defaultWorkerOptions,
       ...overrides,
-      connection: this.connection.duplicate(),
+      connection: this.connection,
       prefix: this.config.prefix,
       concurrency: overrides?.concurrency ?? queueConfig.concurrency,
       telemetry: this.telemetry,

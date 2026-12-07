@@ -13,6 +13,7 @@
     "drizzle:generate": "drizzle-kit generate",
     "drizzle:migrate": "tsx --env-file=../shared/.env db.ts migrate",
     "drizzle:studio": "drizzle-kit studio",
+    "ai:extract-links": "tsx --env-file=../shared/.env src/modules/conversation/extract-links.ts",
     "mastra:init": "tsx --env-file=../shared/.env mastra.ts",
     "drizzle:seed": "tsx --env-file=../shared/.env db.ts seed",
     "drizzle:reset": "tsx --env-file=../shared/.env db.ts reset",

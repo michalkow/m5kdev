@@ -44,6 +44,14 @@ describe("scaffoldProject", () => {
     );
     expect(await read("apps/server/src/schema.ts")).toContain("aiAllowanceOverrides");
     expect(await read("AGENTS.md")).toContain("strictSchema");
+    expect(
+      JSON.parse(await read("apps/server/package.json")).scripts["ai:extract-links"]
+    ).toContain("extract-links.ts");
+    expect(await read("apps/server/src/modules/conversation/extract-links.prompt.ts")).toContain(
+      "createGeneratePromptParams"
+    );
+    expect(await read("apps/server/src/app.ts")).toContain("AI_ENFORCE_ALLOWANCES");
+    expect(await read("README.md")).toContain("ai:extract-links");
   });
 
   it("composes optional Support with its required modules and keeps default docs independent", async () => {
@@ -769,6 +777,14 @@ describe("scaffoldProject", () => {
       "utf8"
     );
     expect(offEnv).not.toContain("OPENROUTER_API_KEY");
+    expect(offEnv).not.toContain("AI_ENFORCE_ALLOWANCES");
+    const offPackage = JSON.parse(
+      await fs.readFile(path.join(off.targetDirectory, "apps/server/package.json"), "utf8")
+    );
+    expect(offPackage.scripts["ai:extract-links"]).toBeUndefined();
+    await expect(
+      fs.stat(path.join(off.targetDirectory, "apps/docs/docs/ai-usage-api.md"))
+    ).rejects.toMatchObject({ code: "ENOENT" });
     expect(offEnv).not.toContain("m5k:");
 
     const on = await scaffoldProject({

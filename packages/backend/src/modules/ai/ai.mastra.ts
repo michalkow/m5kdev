@@ -40,6 +40,8 @@ export type NativeAgentOptions = Omit<
   | "modelSettings"
   | "memory"
 > & {
+  /** Run an app-owned check before each model step. Throw to stop execution. */
+  beforeStep?: (stepNumber: number) => void | Promise<void>;
   modelSettings?: Omit<NonNullable<AgentExecutionOptions["modelSettings"]>, "maxRetries">;
   memory?: Pick<NonNullable<AgentExecutionOptions["memory"]>, "thread" | "resource">;
 };
@@ -78,8 +80,16 @@ export function managedAgentOptions(
     requestContext.set("organizationId", scope.attribution.organizationId);
   if (scope.attribution.kind === "user") requestContext.set("userId", scope.attribution.userId);
   contexts.set(requestContext, scope);
+  const { beforeStep, ...nativeOptions } = options;
   return {
-    ...options,
+    ...nativeOptions,
+    ...(beforeStep
+      ? {
+          prepareStep: async ({ stepNumber }) => {
+            await beforeStep(stepNumber);
+          },
+        }
+      : {}),
     requestContext,
     model: models.language(prompt, { safeSchema }, scope),
     modelSettings: { ...prompt.modelSettings, ...options.modelSettings, maxRetries: 0 },

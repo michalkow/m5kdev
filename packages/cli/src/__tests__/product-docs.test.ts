@@ -56,11 +56,16 @@ describe("generated public product help", () => {
   it.each([
     { platform: "landing", modules: [], guides: ["index.md"] },
     { platform: "web", modules: [], guides: ["index.md", "posts.md", "signing-in.md"] },
-    { platform: "expo", modules: ["files", "ai"], guides: ["index.md", "signing-in.md"] },
+    {
+      platform: "expo",
+      modules: ["files", "ai"],
+      guides: ["ai-usage-api.md", "index.md", "signing-in.md"],
+    },
     {
       platform: "both",
       modules: ["files", "ai", "workflows", "notifications"],
       guides: [
+        "ai-usage-api.md",
         "conversation.md",
         "files.md",
         "index.md",

@@ -38,9 +38,10 @@ VAPID_SUBJECT=mailto:you@example.com
 # Optional: FCM (Android) — service account JSON path
 # FIREBASE_SERVICE_ACCOUNT_PATH=
 
-# Optional OpenRouter (AI Conversation). Required to get an assistant reply.
+# OpenRouter key for Conversation, Support assistants and direct AI generation.
 # m5k:ai:start
 OPENROUTER_API_KEY=
+AI_ENFORCE_ALLOWANCES=false
 # m5k:ai:end
 
 # m5k:support:start
