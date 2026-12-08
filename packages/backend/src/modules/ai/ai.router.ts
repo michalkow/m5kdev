@@ -5,6 +5,7 @@ import { captureServerError, ServerError } from "../../utils/errors";
 import type { AuthMiddleware, AuthRequest } from "../auth/auth.middleware";
 import { createActorFromContext } from "../base/base.actor";
 import type { ServerResult } from "../base/base.dto";
+import { AIAllowanceExceededError } from "./ai.allowances";
 import type { AIService } from "./ai.service";
 
 function captureRouteError(err: unknown, context: Record<string, unknown>): void {
@@ -102,9 +103,7 @@ export function createAiConversationRouter({
         const error = result.error;
         return res.status(resultStatus(result)).json({
           message: error.message,
-          ...(error.layerName === "AIAllowanceService" && error.code === "TOO_MANY_REQUESTS"
-            ? { code: "AI_ALLOWANCE_EXCEEDED" }
-            : {}),
+          ...(error instanceof AIAllowanceExceededError ? { code: "AI_ALLOWANCE_EXCEEDED" } : {}),
         });
       }
       pipeUIMessageStreamToResponse({

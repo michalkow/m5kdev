@@ -10,6 +10,20 @@ export type EntityAllowance = { kind: "user" | "organization"; id: string };
 export type UsageSubject = EntityAllowance | { kind: "platform" };
 export type AllowanceDefaults = Partial<Record<UsageSubject["kind"], number | null>>;
 
+export class AIAllowanceExceededError extends ServerError {
+  constructor(subject: UsageSubject["kind"]) {
+    const name = { user: "User", organization: "Organization", platform: "Platform" }[subject];
+    const message = name + " monthly AI allowance reached";
+    super({
+      code: "TOO_MANY_REQUESTS",
+      layer: "service",
+      layerName: "AIAllowanceService",
+      message,
+      clientMessage: message,
+    });
+  }
+}
+
 export class AIAllowanceService extends BasePermissionService<
   { usage: AiUsageRepository },
   Record<string, never>
@@ -57,19 +71,8 @@ export class AIAllowanceService extends BasePermissionService<
       subjects.push({ kind: "organization", id: attribution.organizationId });
     const month = new Date();
     for (const subject of subjects) {
-      if ((await this.summary(subject, month)).reached) {
-        const name = { user: "User", organization: "Organization", platform: "Platform" }[
-          subject.kind
-        ];
-        const message = name + " monthly AI allowance reached";
-        throw new ServerError({
-          code: "TOO_MANY_REQUESTS",
-          message,
-          clientMessage: message,
-          layer: "service",
-          layerName: "AIAllowanceService",
-        });
-      }
+      if ((await this.summary(subject, month)).reached)
+        throw new AIAllowanceExceededError(subject.kind);
     }
   }
 

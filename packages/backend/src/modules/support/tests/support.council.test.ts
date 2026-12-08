@@ -5,6 +5,7 @@ import { createServiceActor } from "../../../base/base.actor";
 import type { ResourceGrant } from "../../../base/base.grants";
 import { prepareExperienceTables } from "../../../test/experience.fixtures";
 import { createTestPool } from "../../../test/postgresql";
+import { AIAllowanceExceededError } from "../../ai/ai.allowances";
 import { users } from "../../auth/auth.db";
 import { taggings, tags } from "../../tag/tag.db";
 import * as tables from "../support.db";
@@ -913,3 +914,50 @@ it("limits an admin's unread badge to Cases allowed by its configured read grant
     await pool.end();
   }
 });
+
+it.each(["answer", "detect", "outbound"] as const)(
+  "stops %s work on its first monthly USD denial",
+  async (purpose) => {
+    const reject = jest.fn(async () => {
+      throw new AIAllowanceExceededError("user");
+    });
+    const { pool, orm, support } = await fixture({
+      assistant: { id: "blocked", answer: reject },
+      translation: { id: "blocked", languages: ["en", "pl"], detect: reject, translate: reject },
+      documentation: { applicationVersion: "v1", allowedOrigins: ["https://old.help.local"] },
+    });
+    try {
+      await settings(support, purpose !== "answer", purpose === "answer", {
+        ...budget,
+        attempts: 3,
+      });
+      if (purpose === "answer") await stage(support);
+      const current =
+        purpose === "outbound"
+          ? (
+              await support.createCase(
+                { userId: "user", clientId: "outbound", body: "Hello", uiLocale: "en" },
+                staff
+              )
+            )._unsafeUnwrap()
+          : await create(support, purpose);
+      (await support.processWork())._unsafeUnwrap();
+      const work = await orm
+        .select()
+        .from(tables.supportWork)
+        .where(eq(tables.supportWork.caseId, current.id));
+      expect(work).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ purpose, state: "failed", error: "usage-limit", attempts: 1 }),
+        ])
+      );
+      expect(reject).toHaveBeenCalledTimes(1);
+      if (purpose === "answer")
+        expect(
+          (await support.getCase({ id: current.id }, ctx()))._unsafeUnwrap().case.handling
+        ).toBe("human");
+    } finally {
+      await pool.end();
+    }
+  }
+);
