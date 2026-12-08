@@ -1,4 +1,4 @@
-import { resolveTaskModels } from "../ai.models";
+import { defaultTaskModels, resolveTaskModels } from "../ai.models";
 
 describe("reviewed AI model lists", () => {
   it("uses prompt overrides before app defaults and retains declared order", () => {
@@ -7,6 +7,6 @@ describe("reviewed AI model lists", () => {
     expect(resolveTaskModels({ task: "chat", models: ["prompt/custom"] }, defaults)).toEqual([
       "prompt/custom",
     ]);
-    expect(resolveTaskModels({ task: "research" }, defaults)[0]).toBe("perplexity/sonar-pro");
+    expect(resolveTaskModels({ task: "research" }, defaults)).toEqual(defaultTaskModels.research);
   });
 });

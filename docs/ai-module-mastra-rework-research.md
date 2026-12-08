@@ -53,7 +53,7 @@ The framework already has Mastra integration. `agentUse`/`agentText` call regist
 
 These findings come from the execution, tracking, embedding, and retry paths, the nullable usage schema, and model-resolution helpers. [R2][R3][R4][R5][R10]
 
-Starter's instructions/model are currently inline in `conversation.mastra.ts`. Support has complete direct-generation factories but uses raw instruction strings rather than `Prompt`. `Prompt.compile` itself logs the rendered prompt, so using it is not currently side-effect-free. Make rendering pure before promising deterministic, log-free factories. Routine execution logs should carry use-case/version/IDs, not prompt content. [R6][R7][R8][R13]
+At the research baseline (`86754262`), Starter kept its instructions and model inline in `conversation.mastra.ts`, Support used raw instruction strings, and `Prompt.compile` logged the rendered prompt. This PR moves Starter's instructions into `createConversationPrompt`, uses framework prompt factories in Support, and removes rendered-prompt logging from `Prompt.compile`. [R6][R7][R8][R13]
 
 The PostgreSQL foundation is already largely correct: separate app/Mastra/vector schemas, pooled runtime connections, initialization disabled at runtime, explicit direct-connection initialization, readiness checks, and resource shutdown. Factor these into reusable helpers instead of changing the ownership model. The older 0.34 migration guide's “no Memory”/LibSQL examples are historical and conflict with current Starter behavior. [R6][R9][R14][R16][R17]
 
