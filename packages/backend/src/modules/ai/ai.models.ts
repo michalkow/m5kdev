@@ -2,9 +2,9 @@ export type AITask = "chat" | "structured" | "research";
 export type TaskModelLists = Partial<Record<AITask, readonly string[]>>;
 
 export const defaultTaskModels = {
-  chat: ["openai/gpt-4.1-mini", "google/gemini-3.1-flash-lite"],
-  structured: ["openai/gpt-4.1-mini", "google/gemini-3.1-flash-lite"],
-  research: ["perplexity/sonar-pro", "perplexity/sonar"],
+  chat: ["openai/gpt-6-luna", "z-ai/glm-5.3"],
+  structured: ["deepseek/deepseek-v4.1-flash-1017", "z-ai/glm-5.3-flash"],
+  research: ["moonshotai/kimi-k3.1-pro", "z-ai/glm-5.4"],
 } as const satisfies Record<AITask, readonly string[]>;
 
 export type ModelSelection = {
