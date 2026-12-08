@@ -51,7 +51,11 @@ export type RuntimeOptions = {
   modelFailureInitialSkipRuns?: number;
   modelFailureMaxSkipRuns?: number;
 };
-type ModelOptions = { safeSchema?: ZodType; spendDispatch?: () => void };
+type ModelOptions = {
+  safeSchema?: ZodType;
+  /** Returns the strict validation error if this dispatch consumes the last repair attempt. */
+  spendRepairAttempt?: () => Error | undefined;
+};
 type ModelState = { failures: number; nextProbe: number };
 export class SafeOutputError extends Error {
   constructor(cause: unknown) {
@@ -224,7 +228,7 @@ export class ManagedModels {
       const scope = bound ?? this.current();
       const executionId = randomUUID();
       const kind = structured ? "structured" : "text";
-      const run = config.spendDispatch ? this.runs[kind] : ++this.runs[kind];
+      const run = config.spendRepairAttempt ? this.runs[kind] : ++this.runs[kind];
       const health = this.health[kind];
       const cooling = (model: string) => Number((health.get(model)?.nextProbe ?? 0) > run);
       const models =
@@ -249,7 +253,7 @@ export class ManagedModels {
         const limit = index === 0 ? primaryRetries : 0;
         for (let retry = 0; retry <= limit; retry++) {
           signal?.throwIfAborted();
-          config.spendDispatch?.();
+          const lastRepairFailure = config.spendRepairAttempt?.();
           const prepared = this.provider.chat(model, { usage: { include: true } });
           const id = await this.start(scope, executionId, model, feature ?? scope.feature);
           let finalized = false;
@@ -270,8 +274,9 @@ export class ManagedModels {
               (!transient && !modelUnavailable(error) && !(error instanceof SafeOutputError))
             )
               throw error;
-            if (transient && retry < limit) continue;
+            if (transient && retry < limit && !lastRepairFailure) continue;
             exhausted();
+            if (lastRepairFailure) throw lastRepairFailure;
             if (index === models.length - 1) throw error;
             break;
           }

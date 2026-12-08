@@ -10,6 +10,8 @@ function requireStreamFinish(stream: ReadableStream<UIMessageChunk>) {
       transform(chunk, controller) {
         if (chunk.type === "abort")
           throw new Error(chunk.reason || "The server stopped the response");
+        if (chunk.type === "finish" && chunk.finishReason === "error")
+          throw new Error("The server could not finish the response");
         if (chunk.type === "finish" || chunk.type === "error") finished = true;
         controller.enqueue(chunk);
       },

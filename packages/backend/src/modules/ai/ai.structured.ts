@@ -19,7 +19,6 @@ export class StrictOutputError extends Error {
     super("AI output passed the safe schema and failed strict validation");
   }
 }
-class RepairBudgetExhausted extends Error {}
 
 export function repairBudget(value = 0): number {
   if (!Number.isSafeInteger(value) || value < 0) throw new Error("Invalid repair budget");
@@ -66,9 +65,9 @@ export async function validateOutput<T extends ZodType>(
           prompt,
           {
             safeSchema: policy.safeSchema,
-            spendDispatch() {
-              if (!remaining) throw new RepairBudgetExhausted();
+            spendRepairAttempt() {
               remaining--;
+              return remaining === 0 ? failure : undefined;
             },
           },
           runtime.current(),
@@ -83,7 +82,6 @@ export async function validateOutput<T extends ZodType>(
       value = result.output;
     } catch (error) {
       if (error instanceof SafeOutputError && remaining > 0) continue;
-      if (error instanceof SafeOutputError || error instanceof RepairBudgetExhausted) throw failure;
       throw error;
     }
   }
