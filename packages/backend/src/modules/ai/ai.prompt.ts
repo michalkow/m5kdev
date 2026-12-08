@@ -1,13 +1,6 @@
 import mustache from "mustache";
-import type { ZodTypeAny } from "zod";
 
-import { logger } from "../../utils/logger";
-import type {
-  AIServiceGenerateExtractedObjectParams,
-  AIServiceGenerateObjectParams,
-  AIServiceGenerateTextParams,
-} from "./ai.service";
-
+import type { ModelSelection } from "./ai.models";
 export type PromptSettings = {
   name?: string;
   type?: "text" | "chat";
@@ -40,44 +33,19 @@ export class Prompt<C extends Record<string, string>> {
   }
 
   compile(context: C): string {
-    const result = mustache.render(this.prompt.trim(), context);
-    logger.debug(`[PROMPT]: ${result.trim()}`);
-    return result.trim();
+    return mustache.render(this.prompt.trim(), context).trim();
   }
 }
 
-type GeneratePromptKind = "text" | "object" | "extracted";
+export function createGeneratePromptParams<Args extends unknown[], Params extends ModelSelection>(
+  factory: (...args: Args) => Params
+): (...args: Args) => Params {
+  return factory;
+}
 
-export type GeneratePromptParamsFor<
-  K extends GeneratePromptKind,
-  S extends ZodTypeAny = ZodTypeAny,
-> = K extends "text"
-  ? AIServiceGenerateTextParams
-  : K extends "object"
-    ? AIServiceGenerateObjectParams<S>
-    : AIServiceGenerateExtractedObjectParams<S>;
-
-export function createGeneratePromptParams<K extends "text", T>(
-  processor: (context: T) => GeneratePromptParamsFor<K>
-): (context: T, override?: Partial<GeneratePromptParamsFor<K>>) => GeneratePromptParamsFor<K>;
-export function createGeneratePromptParams<
-  K extends "object" | "extracted",
-  T,
-  S extends ZodTypeAny,
->(
-  processor: (context: T) => GeneratePromptParamsFor<K, S>
-): (context: T, override?: Partial<GeneratePromptParamsFor<K, S>>) => GeneratePromptParamsFor<K, S>;
-export function createGeneratePromptParams<K extends GeneratePromptKind, T, S extends ZodTypeAny>(
-  processor: (context: T) => GeneratePromptParamsFor<K, S>
-): (
-  context: T,
-  override?: Partial<GeneratePromptParamsFor<K, S>>
-) => GeneratePromptParamsFor<K, S> {
-  return (context, override) => {
-    const params = processor(context);
-    return {
-      ...params,
-      ...override,
-    };
-  };
+/** Keeps the Agent instructions and model policy together in an app-owned prompt file. */
+export function defineAgentPrompt<Args extends unknown[], P extends ModelSelection & { instructions: string }>(
+  factory: (...args: Args) => P
+): (...args: Args) => P {
+  return factory;
 }

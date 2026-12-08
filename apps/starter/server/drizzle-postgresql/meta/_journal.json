@@ -57,6 +57,20 @@
       "when": 1796065404148,
       "tag": "0007_wandering_mister_sinister",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1796667604296,
+      "tag": "0008_open_dexter_bennett",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1796668124945,
+      "tag": "0009_superb_lily_hollister",
+      "breakpoints": true
     }
   ]
 }

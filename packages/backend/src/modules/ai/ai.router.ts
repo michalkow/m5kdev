@@ -5,6 +5,7 @@ import { captureServerError, ServerError } from "../../utils/errors";
 import type { AuthMiddleware, AuthRequest } from "../auth/auth.middleware";
 import { createActorFromContext } from "../base/base.actor";
 import type { ServerResult } from "../base/base.dto";
+import { AIAllowanceExceededError } from "./ai.allowances";
 import type { AIService } from "./ai.service";
 
 function captureRouteError(err: unknown, context: Record<string, unknown>): void {
@@ -87,14 +88,23 @@ export function createAiConversationRouter({
 
     try {
       const actor = createActorFromContext({ user, session }, "user");
+      const abort = new AbortController();
+      res.once("close", () => {
+        if (!res.writableFinished) abort.abort();
+      });
       const result = await aiService.streamChat({
+        abortSignal: abort.signal,
         actor,
         agentId,
         messages,
         threadId: readThreadId(req.body),
       });
       if (result.isErr()) {
-        return res.status(resultStatus(result)).json({ message: result.error.message });
+        const error = result.error;
+        return res.status(resultStatus(result)).json({
+          message: error.message,
+          ...(error instanceof AIAllowanceExceededError ? { code: "AI_ALLOWANCE_EXCEEDED" } : {}),
+        });
       }
       pipeUIMessageStreamToResponse({
         response: res,

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
+import { AIService } from "../packages/backend/dist/src/modules/ai/ai.service.mjs";
 import { createSupportProviders } from "../packages/backend/dist/src/modules/support/support.providers.mjs";
 
 const require = createRequire(new URL("../packages/backend/package.json", import.meta.url));
@@ -90,13 +91,19 @@ const vectors = new PgVector({
   disableInit: true,
 });
 try {
-  const ai = {
-    prepareModel: (name) => provider.chat(name),
-    prepareEmbeddingModel: (name) => provider.textEmbeddingModel(name),
-    generateObject: () => {
-      throw new Error("Support answers must use Mastra Agent");
+  const attempts = [];
+  const ai = new AIService(
+    {
+      aiUsage: {
+        async start(attempt) {
+          attempts.push(attempt);
+        },
+        async finish() {},
+      },
     },
-  };
+    {},
+    { openrouter: provider }
+  );
   const { assistant } = createSupportProviders({
     ai,
     vectors,
@@ -108,6 +115,8 @@ try {
     },
   });
   const input = {
+    userId: "alice",
+    organizationId: "acme",
     question: "Jak dodać pracowników?",
     history: [],
     locale: "pl",
@@ -153,6 +162,10 @@ try {
     ["read", "employee"],
   ]);
   assert.equal(requests, 3);
+  assert.equal(attempts.length, requests);
+  assert.equal(new Set(attempts.map((row) => row.operationId)).size, 1);
+  for (const row of attempts)
+    assert.deepEqual(row.attribution, { kind: "user", userId: "alice", organizationId: "acme" });
   assert.equal(reservations, 2);
   requests = 0;
   await assert.rejects(

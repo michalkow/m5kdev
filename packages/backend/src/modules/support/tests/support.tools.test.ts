@@ -13,6 +13,7 @@ it("keeps forged results and unsearched documents outside the agent's evidence",
   let active = true;
   const { tools, sources } = createSupportDocumentationTools({
     documents: [document],
+    owner: { userId: "alice", organizationId: "acme" },
     signal: AbortSignal.timeout(1000),
     maxCharacters: 10000,
     validateContext: async () => active,
@@ -44,6 +45,7 @@ it("keeps forged results and unsearched documents outside the agent's evidence",
 it("does not authorize a citation when its tool output exceeds the input allowance", async () => {
   const execution = createSupportDocumentationTools({
     documents: [document],
+    owner: { userId: "alice", organizationId: "acme" },
     signal: AbortSignal.timeout(1000),
     maxCharacters: 1,
     validateContext: async () => true,

@@ -155,6 +155,7 @@ const FEATURE_MANIFEST = {
         "apps/webapp/src/modules/conversation/",
         "apps/server/src/modules/conversation/",
         "apps/docs/docs/conversation.md",
+        "apps/docs/docs/ai-usage-api.md",
         "apps/server/mastra.ts",
         "apps/shared/src/modules/conversation/",
         "apps/e2e/tests/conversation.spec.ts",
@@ -267,7 +268,10 @@ function tokenize(source: string, relativePath?: string): string {
       .replaceAll("@starter-app", "{{PACKAGE_SCOPE}}")
       .replaceAll("M5 Starter", "{{APP_NAME}}")
       .replaceAll("starter-app", "{{APP_SLUG}}")
-      .replace(/^(\s*"mastra:init":.*)$/m, "// m5k:ai:start\n$1\n// m5k:ai:end")
+      .replace(
+        /^([ \t]*"(?:ai:extract-links|mastra:init)":.*)$/gm,
+        "// m5k:ai:start\n$1\n// m5k:ai:end"
+      )
       .replace(/"(@m5kdev\/[a-z-]+)": "workspace:\*"/g, `"$1": "${MANAGED_CATALOG_SPECIFIER}"`)
       .replaceAll('"catalog:"', `"${MANAGED_CATALOG_SPECIFIER}"`)
   );

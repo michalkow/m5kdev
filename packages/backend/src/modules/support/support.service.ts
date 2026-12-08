@@ -15,6 +15,7 @@ import type { ServerResultAsync } from "../../base/base.dto";
 import type { ResourceGrant } from "../../base/base.grants";
 import { BasePermissionService } from "../../base/base.service";
 import type { AppI18n } from "../../i18n/app-i18n";
+import { AIAllowanceExceededError } from "../ai/ai.allowances";
 import type { AuthService } from "../auth/auth.service";
 import type { FileService } from "../file/file.service";
 import { supportOpenNow } from "./support.calendar";
@@ -1850,12 +1851,20 @@ export class SupportService extends BasePermissionService<
       if (!claimed.value || !provider || !budget) continue;
       const { work, message, usageId } = claimed.value;
       let value: { text?: string; locale?: string } | null = null;
+      let allowanceExceeded = false;
       try {
         const signal = AbortSignal.timeout(budget.timeoutMs);
         const attempt =
           work.purpose === "detect" && provider.detect
-            ? provider.detect({ text: message.body, signal })
+            ? provider.detect({
+                userId: work.userId,
+                organizationId: claimed.value.current.organizationId,
+                text: message.body,
+                signal,
+              })
             : provider.translate({
+                userId: work.userId,
+                organizationId: claimed.value.current.organizationId,
                 text: message.body,
                 sourceLocale: message.authoredLocale ?? claimed.value.current.uiLocale,
                 targetLocale: work.locale,
@@ -1871,8 +1880,8 @@ export class SupportService extends BasePermissionService<
             ? z.object({ locale: z.string().min(2).max(35) }).safeParse(raw)
             : z.object({ text: z.string().min(1).max(budget.maxOutputCharacters) }).safeParse(raw);
         if (parsed.success) value = parsed.data;
-      } catch {
-        /* Provider failure is recorded as a bounded status, never a transcript or provider error dump. */
+      } catch (error) {
+        allowanceExceeded = error instanceof AIAllowanceExceededError;
       }
       const finished = await this.repository.support.transaction(async (tx) => {
         const latest = await this.repository.support.lockWork(work.id, tx);
@@ -1916,12 +1925,12 @@ export class SupportService extends BasePermissionService<
           return;
         }
         if (!value) {
-          const retry = latest.attempts < budget.attempts;
+          const retry = !allowanceExceeded && latest.attempts < budget.attempts;
           await this.repository.support.updateWork(
             work.id,
             {
               state: retry ? "queued" : "failed",
-              error: "provider-failed",
+              error: allowanceExceeded ? "usage-limit" : "provider-failed",
               nextAt: new Date(Date.now() + 1000 * 2 ** latest.attempts),
               leaseUntil: null,
             },
@@ -2521,7 +2530,12 @@ export class SupportService extends BasePermissionService<
         },
         tx
       );
-      return { state: "run" as const, work: updated, usageId: usage.id };
+      return {
+        state: "run" as const,
+        work: updated,
+        organizationId: current.organizationId,
+        usageId: usage.id,
+      };
     });
     if (claimed.isErr()) return err(claimed.error);
     if (claimed.value.state !== "run" || !provider || !budget || !docs || !corpus) {
@@ -2582,7 +2596,9 @@ export class SupportService extends BasePermissionService<
             this.documentationAuthorized(active.manifest)
         );
       };
+      const owner = { userId: work.userId, organizationId: claimed.value.organizationId };
       const documentation = createSupportDocumentationTools({
+        owner,
         documents: corpus.documents,
         search: docs.search,
         signal,
@@ -2596,6 +2612,7 @@ export class SupportService extends BasePermissionService<
       const raw = await Promise.race([
         provider.answer({
           ...payload,
+          ...owner,
           documentation: documentation.tools,
           maxOutputCharacters: budget.maxOutputCharacters,
           signal,
@@ -2665,7 +2682,8 @@ export class SupportService extends BasePermissionService<
         .safeParse(raw);
       if (parsed.success) answer = parsed.data;
     } catch (error) {
-      if (error instanceof SupportExecutionLimitError) terminalFailure = error.reason;
+      if (error instanceof AIAllowanceExceededError) terminalFailure = "usage-limit";
+      else if (error instanceof SupportExecutionLimitError) terminalFailure = error.reason;
     }
     const finished = await this.repository.support.transaction(async (tx) => {
       const latestWork = await this.repository.support.lockWork(work.id, tx);

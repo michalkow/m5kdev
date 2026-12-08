@@ -33,7 +33,9 @@ apps/server/src/modules/<module>/
 // m5k:mcp:end
 - Register Core Modules and app modules in `apps/server/src/app.ts` via `createBackendApp(config, [modules])`. Do not use `backendApp.use`. Optional Backend Modules (`@m5kdev/module-*`) are not scaffolded; add them only when the product needs Clay, Docx, Pdf, Social, or Video.
 // m5k:ai:start
-- `AIModule` is registered in `app.ts` with an app-owned Mastra Agent (`assistant`). Conversation HTTP lives on `/ai`. Set `OPENROUTER_API_KEY` for live replies. Do not add a Starter service wrapper around `AIService` chat.
+- Compose the OpenRouter provider, PostgreSQL persistence and `AIModule` in `src/app.ts`. Add app-owned Agents with `createManagedAgent`, and bind native memory through `managedMemoryOptions`. Conversation streams through the framework's authenticated `/ai` route.
+- Put Agent instructions, model settings and Memory additions in `conversation.prompt.ts`. For direct generation, follow `extract-links.prompt.ts`: its model-facing schema accepts strings and its local schema checks URLs used as links. Call `AIService` with trusted attribution, separate from the prompt.
+- Use `agentGenerate`, `agentObject` or `agentStream` for Agent calls. For direct calls use `generateText` or `generateObject`. The `ai:extract-links` command demonstrates an explicit platform task; derive User and Organization IDs from the trusted actor for interactive work.
 // m5k:ai:end
 - Database commands live in server `db.ts` and call Kernel `runDb` through `DATABASE_DIRECT_URL`, without importing `app.ts`. Runtime uses `DATABASE_URL` through PgBouncer. Reset requires a disposable environment and preserves Mastra/vector data.
 

@@ -1,34 +1,38 @@
-import { Chat, useChat } from "@ai-sdk/react";
+import { type Chat, useChat } from "@ai-sdk/react";
 import { DefaultChatTransport, type UIMessage } from "ai";
 import { useEffect, useMemo } from "react";
 import { useAppConfig } from "../../app/hooks/useAppConfig";
 import { hydrateConversation } from "./hydrateConversation";
+import { createAiStreamChat } from "./useAiStream";
 
 export interface UseAiChatParams {
   readonly agentId: string;
   readonly threadId: string;
+  readonly preservePartial?: boolean;
 }
 
 export interface GetOrCreateAiChatParams {
   readonly serverUrl: string;
   readonly agentId: string;
   readonly threadId: string;
+  readonly preservePartial?: boolean;
 }
 
 const chats = new Map<string, Chat<UIMessage>>();
-const hydrated = new Set<string>();
+const hydrated = new WeakSet<Chat<UIMessage>>();
 const conversationMemory = new Map<string, boolean>();
 
-function chatKey(agentId: string, threadId: string): string {
-  return `${agentId}:${threadId}`;
+function chatKey(serverUrl: string, agentId: string, threadId: string): string {
+  return JSON.stringify([serverUrl, agentId, threadId]);
 }
 
 export function setConversationHasMemory(params: {
+  readonly serverUrl: string;
   readonly agentId: string;
   readonly threadId: string;
   readonly memory: boolean;
 }): void {
-  conversationMemory.set(chatKey(params.agentId, params.threadId), params.memory);
+  conversationMemory.set(chatKey(params.serverUrl, params.agentId, params.threadId), params.memory);
 }
 
 function lastUserMessage(messages: UIMessage[]): UIMessage[] {
@@ -43,61 +47,72 @@ export function getOrCreateAiChat({
   serverUrl,
   agentId,
   threadId,
+  preservePartial = false,
 }: GetOrCreateAiChatParams): Chat<UIMessage> {
-  const key = chatKey(agentId, threadId);
-  const existing = chats.get(key);
+  const key = chatKey(serverUrl, agentId, threadId);
+  const cacheKey = JSON.stringify([serverUrl, agentId, threadId, preservePartial]);
+  const existing = chats.get(cacheKey);
   if (existing) return existing;
-  const created = new Chat<UIMessage>({
-    transport: new DefaultChatTransport({
-      api: `${serverUrl}/ai/chat/${agentId}`,
-      credentials: "include",
-      body: { threadId },
-      prepareSendMessagesRequest: ({
-        messages,
-        body,
-      }: {
-        messages: UIMessage[];
-        body?: unknown;
-      }) => {
-        const base = typeof body === "object" && body !== null ? body : {};
-        if (conversationMemory.get(key)) {
+  const created = createAiStreamChat<UIMessage>(
+    {
+      transport: new DefaultChatTransport({
+        api: `${serverUrl}/ai/chat/${agentId}`,
+        credentials: "include",
+        body: { threadId },
+        prepareSendMessagesRequest: ({
+          messages,
+          body,
+        }: {
+          messages: UIMessage[];
+          body?: unknown;
+        }) => {
+          const base = typeof body === "object" && body !== null ? body : {};
+          if (conversationMemory.get(key)) {
+            return {
+              body: {
+                ...base,
+                messages: lastUserMessage(messages),
+                memory: { thread: threadId },
+              },
+            };
+          }
           return {
             body: {
               ...base,
-              messages: lastUserMessage(messages),
-              memory: { thread: threadId },
+              messages,
             },
           };
-        }
-        return {
-          body: {
-            ...base,
-            messages,
-          },
-        };
-      },
-    }),
-  });
-  chats.set(key, created);
+        },
+      }),
+    },
+    preservePartial
+  );
+  chats.set(cacheKey, created);
   return created;
 }
 
-export function useAiChat({ agentId, threadId }: UseAiChatParams): ReturnType<typeof useChat> {
+export function useAiChat({
+  agentId,
+  threadId,
+  preservePartial = false,
+}: UseAiChatParams): ReturnType<typeof useChat> {
   const { serverUrl } = useAppConfig();
-  const key = chatKey(agentId, threadId);
+  const key = chatKey(serverUrl, agentId, threadId);
 
   const chat = useMemo(
-    () => getOrCreateAiChat({ serverUrl, agentId, threadId }),
-    [agentId, serverUrl, threadId]
+    () => getOrCreateAiChat({ serverUrl, agentId, threadId, preservePartial }),
+    [agentId, serverUrl, threadId, preservePartial]
   );
 
   useEffect(() => {
-    if (hydrated.has(key)) return;
-    hydrated.add(key);
-    void hydrateConversation({ serverUrl, agentId, threadId }).then((body) => {
-      chat.messages = body.messages;
-      setConversationHasMemory({ agentId, threadId, memory: body.memory });
-    });
+    if (hydrated.has(chat)) return;
+    hydrated.add(chat);
+    void hydrateConversation({ serverUrl, agentId, threadId })
+      .then((body) => {
+        if (chat.messages.length === 0) chat.messages = body.messages;
+        setConversationHasMemory({ serverUrl, agentId, threadId, memory: body.memory });
+      })
+      .catch(() => hydrated.delete(chat));
   }, [agentId, chat, key, serverUrl, threadId]);
 
   return useChat({ chat });

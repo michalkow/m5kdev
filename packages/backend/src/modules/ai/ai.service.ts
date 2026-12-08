@@ -1,145 +1,73 @@
 import { OPENAI_TEXT_EMBEDDING_3_SMALL } from "@m5kdev/commons/modules/ai/ai.constants";
 import { arrayToPseudoXML } from "@m5kdev/commons/modules/ai/ai.utils";
-import { safeParseJson } from "@m5kdev/commons/utils/json";
-import { handleChatStream } from "@mastra/ai-sdk";
+
+// The pinned adapter ESM entry imports smoothStream, which Core 1.51 does not export.
+import mastraSdk = require("@mastra/ai-sdk");
+
 import type { Mastra } from "@mastra/core";
-import type { AgentExecutionOptions } from "@mastra/core/agent";
-import { RequestContext } from "@mastra/core/request-context";
+import type { Agent } from "@mastra/core/agent";
 import type { FullOutput, MastraModelOutput } from "@mastra/core/stream";
 import { MDocument } from "@mastra/rag";
-import type { OpenRouterChatSettings, OpenRouterProvider } from "@openrouter/ai-sdk-provider";
+import type { OpenRouterProvider } from "@openrouter/ai-sdk-provider";
 import {
+  convertToModelMessages,
   embed,
   embedMany,
   type GenerateImageResult,
   generateImage,
   generateText,
   type ModelMessage,
-  NoImageGeneratedError,
-  NoObjectGeneratedError,
   Output,
   type UIMessage,
 } from "ai";
-import { jsonrepair } from "jsonrepair";
 import { err, ok } from "neverthrow";
 import type Replicate from "replicate";
-import type { ZodString, ZodType, z } from "zod";
+import { type ZodType, z } from "zod";
 import { ServerError } from "../../utils/errors";
-import { withSpan } from "../../utils/telemetry";
 import type { RequiredServiceActor } from "../base/base.actor";
 import type { ServerResult, ServerResultAsync } from "../base/base.dto";
 import { BaseService } from "../base/base.service";
-import type { Prompt } from "./ai.prompt";
-import { extractObjectPrompt, repairJsonPrompt, repairZodPrompt } from "./ai.prompts";
-import type { AiUsageRepository, AiUsageRow, AiVectorRepository } from "./ai.repository";
-import { type PresetModels, resolveModels, resolveRetryModels } from "./ai.utils";
+import type { AIAllowanceService, AllowanceDefaults } from "./ai.allowances";
+import { agentPolicy, managedAgentOptions, type NativeAgentOptions } from "./ai.mastra";
+import type { ModelSelection } from "./ai.models";
+import type { AiUsageRepository, AiVectorRepository } from "./ai.repository";
+import {
+  type AIAttribution,
+  ManagedModels,
+  type RuntimeOptions,
+  SafeOutputError,
+} from "./ai.runtime";
+import {
+  type OutputPolicy,
+  repairBudget,
+  StrictOutputError,
+  validateOutput,
+} from "./ai.structured";
 import type { IdeogramV3GenerateInput, IdeogramV3GenerateOutput } from "./ideogram/ideogram.dto";
 import type { IdeogramService } from "./ideogram/ideogram.service";
 
-type MastraAgentGenerateOptions = AgentExecutionOptions;
-type MessageListInput = { role: "user" | "assistant" | "system"; content: string }[];
-type MastraAgentObjectGeneration<T extends ZodType> = MastraAgentGenerateOptions & {
-  schema: T;
-  prompt?: string;
-  messages?: MessageListInput;
-  extractor?: {
-    model?: string;
-    prompt?: Prompt<{ text: string }>;
-  };
-};
 type GenerateTextParams = Parameters<typeof generateText>[0];
 type GenerateTextInput =
   | { prompt: string; messages?: never }
   | { messages: ModelMessage[]; prompt?: never };
-type AIServiceActorContext = { actor: RequiredServiceActor<"user"> };
-
-export type AIServiceGenerateImageParams = Parameters<typeof generateImage>[0] & {
-  model: string;
-  ctx?: AIServiceActorContext;
-};
-
-export type AIServiceGenerateParams<T extends ZodType> = Omit<
-  GenerateTextParams,
-  "model" | "prompt" | "messages" | "output"
-> &
-  GenerateTextInput & {
-    modelSuffix?: string;
-    removeMDash?: boolean;
-    prompt?: string;
-    messages?: ModelMessage[];
-    presetModels?: PresetModels;
-    preferredModels?: string[];
-    models?: string[];
-    model?: string;
-    schema?: T;
-    safeSchema?: ZodType<any, any, any>;
-    isRepairAttempt?: boolean;
-    repairAttempts?: number;
-    initialRepairAttempts?: number;
-    repairModels?: string[];
-    repairModel?: string;
-    ctx?: AIServiceActorContext;
-    retryAttempts?: number;
-    initialRetryAttempts?: number;
-    objectType?: "object" | "array";
-    originalContent?: GenerateTextInput;
-    webSearch?: {
-      maxResults?: number;
-      searchPrompt?: string;
-    };
-  };
-
+export type AIServiceGenerateImageParams = Omit<
+  Parameters<typeof generateImage>[0],
+  "model" | "maxRetries"
+> & { model: string };
 export type AIServiceGenerateTextParams = Omit<
-  AIServiceGenerateParams<ZodString>,
-  | "schema"
-  | "objectType"
-  | "safeSchema"
-  | "repairAttempts"
-  | "initialRepairAttempts"
-  | "repairModels"
-  | "repairModel"
->;
+  GenerateTextParams,
+  "prompt" | "messages" | "model" | "output" | "maxRetries" | "prepareStep"
+> &
+  GenerateTextInput &
+  ModelSelection & { removeMDash?: boolean };
 
 export type AIServiceGenerateObjectParams<T extends ZodType> = Omit<
-  AIServiceGenerateParams<T>,
-  "removeMDash"
->;
-
-export type AIServiceExtractObjectParams<T extends ZodType> = Omit<
-  AIServiceGenerateParams<T>,
-  "prompt"
-> & {
-  text: string;
-  prompt?: Prompt<{ text: string }>;
-};
-
-export type AIServiceGenerateExtractedObjectParams<T extends ZodType> =
-  AIServiceGenerateParams<T> & {
-    extractor?: Omit<AIServiceExtractObjectParams<T>, "text">;
-  };
-
-export type AIServiceOptions = {
-  defaultModelSuffix?: string;
-  retryAttempts?: number;
-  retryModels?: string[];
-  repairAttempts?: number;
-  repairModel?: string;
-  removeMDash?: boolean;
-  objectPreset?: PresetModels;
-  textPreset?: PresetModels;
-  modelFailureThreshold?: number;
-  modelFailureInitialSkipRuns?: number;
-  modelFailureMaxSkipRuns?: number;
-};
-
-type ModelFailureState = {
-  failures: number;
-  nextProbeRun: number;
-};
-
-const DEFAULT_MODEL_FAILURE_THRESHOLD = 2;
-const DEFAULT_MODEL_FAILURE_INITIAL_SKIP_RUNS = 5;
-const DEFAULT_MODEL_FAILURE_MAX_SKIP_RUNS = 40;
+  AIServiceGenerateTextParams,
+  "removeMDash" | "messages" | "prompt"
+> &
+  GenerateTextInput &
+  OutputPolicy<T>;
+export type AIServiceOptions = RuntimeOptions & { allowances?: AllowanceDefaults };
 
 function readAgentMemory(agent: unknown): unknown | Promise<unknown> | undefined {
   if (typeof agent !== "object" || agent === null) return undefined;
@@ -235,187 +163,58 @@ function lastUserMessages(messages: UIMessage[]): UIMessage[] {
   return [];
 }
 
-interface StreamFinishUsage {
-  usage?: {
-    inputTokens?: number;
-    outputTokens?: number;
-    totalTokens?: number;
-  };
-  providerMetadata?: {
-    openrouter?: {
-      traceId?: string;
-      usage?: {
-        cost?: number;
-      };
-    };
-  };
-}
-
-function isStreamFinishUsage(value: unknown): value is StreamFinishUsage {
-  if (typeof value !== "object" || value === null) return false;
-  if (!("usage" in value)) return false;
-  const usage = Reflect.get(value, "usage");
-  return typeof usage === "object" && usage !== null;
-}
-
-function positiveInteger(value: number | undefined, fallback: number): number {
-  return value === undefined || !Number.isFinite(value) ? fallback : Math.max(1, Math.floor(value));
-}
-
 export class AIService<MastraInstance extends Mastra> extends BaseService<
   { aiUsage?: AiUsageRepository; aiVector?: AiVectorRepository },
-  { ideogram?: IdeogramService }
+  { ideogram?: IdeogramService; allowances?: AIAllowanceService }
 > {
   helpers = {
     arrayToPseudoXML,
   };
 
+  private readonly runtime?: ManagedModels;
   mastra?: MastraInstance;
   openrouter?: OpenRouterProvider;
   replicate?: Replicate;
   options?: AIServiceOptions;
-  private readonly objectModelFailures = new Map<string, ModelFailureState>();
-  private readonly textModelFailures = new Map<string, ModelFailureState>();
-  private objectGenerationRun = 0;
-  private textGenerationRun = 0;
-
   constructor(
     repositories: { aiUsage?: AiUsageRepository; aiVector?: AiVectorRepository },
-    services: { ideogram?: IdeogramService },
-    libs: { mastra?: MastraInstance; openrouter?: OpenRouterProvider; replicate?: Replicate },
+    services: { ideogram?: IdeogramService; allowances?: AIAllowanceService },
+    libs: {
+      mastra?: MastraInstance | ((models: ManagedModels) => MastraInstance);
+      openrouter?: OpenRouterProvider;
+      replicate?: Replicate;
+    },
     options?: AIServiceOptions
   ) {
     super(repositories, services);
-    this.mastra = libs.mastra;
+
     this.openrouter = libs.openrouter;
     this.replicate = libs.replicate;
     this.options = options;
+    if (options?.allowances && !services.allowances)
+      throw new Error("AI allowance configuration requires the allowance service");
+    if (libs.openrouter && repositories.aiUsage) {
+      this.runtime = new ManagedModels(
+        libs.openrouter,
+        repositories.aiUsage,
+        options,
+        services.allowances?.admit.bind(services.allowances),
+        (error, attemptId) =>
+          this.logger.error({ label: "AI accounting finalization failed", error, attemptId })
+      );
+    }
+    this.mastra = typeof libs.mastra === "function" ? libs.mastra(this.models) : libs.mastra;
+  }
+
+  get models(): ManagedModels {
+    if (!this.runtime) throw new Error("OpenRouter and durable AI accounting must be configured");
+    return this.runtime;
   }
 
   // #region: Utils
   getMastra(): MastraInstance {
     if (!this.mastra) throw new Error("Mastra is not available");
     return this.mastra;
-  }
-
-  private getModelFailureOptions() {
-    const threshold = positiveInteger(
-      this.options?.modelFailureThreshold,
-      DEFAULT_MODEL_FAILURE_THRESHOLD
-    );
-    const initialSkipRuns = positiveInteger(
-      this.options?.modelFailureInitialSkipRuns,
-      DEFAULT_MODEL_FAILURE_INITIAL_SKIP_RUNS
-    );
-    const maxSkipRuns = Math.max(
-      initialSkipRuns,
-      positiveInteger(this.options?.modelFailureMaxSkipRuns, DEFAULT_MODEL_FAILURE_MAX_SKIP_RUNS)
-    );
-
-    return { threshold, initialSkipRuns, maxSkipRuns };
-  }
-
-  private advanceGenerationRun(isObject: boolean): number {
-    if (isObject) {
-      this.objectGenerationRun += 1;
-      return this.objectGenerationRun;
-    }
-
-    this.textGenerationRun += 1;
-    return this.textGenerationRun;
-  }
-
-  private getActiveModelFailures(
-    isObject: boolean,
-    generationRun: number
-  ): ReadonlyMap<string, number> {
-    const modelFailures = isObject ? this.objectModelFailures : this.textModelFailures;
-    const activeFailures = new Map<string, number>();
-
-    for (const [model, state] of modelFailures) {
-      if (state.nextProbeRun > generationRun) activeFailures.set(model, state.failures);
-    }
-
-    return activeFailures;
-  }
-
-  private incrementModelFailure(model: string, isObject: boolean, generationRun: number): void {
-    const modelFailures = isObject ? this.objectModelFailures : this.textModelFailures;
-    const failures = (modelFailures.get(model)?.failures ?? 0) + 1;
-    const { threshold, initialSkipRuns, maxSkipRuns } = this.getModelFailureOptions();
-
-    if (failures < threshold) {
-      modelFailures.set(model, { failures, nextProbeRun: generationRun });
-      return;
-    }
-
-    const skipRuns = Math.min(initialSkipRuns * 2 ** (failures - threshold), maxSkipRuns);
-    modelFailures.set(model, {
-      failures,
-      nextProbeRun: generationRun + skipRuns + 1,
-    });
-  }
-
-  private clearModelFailures(model: string, isObject: boolean): void {
-    const modelFailures = isObject ? this.objectModelFailures : this.textModelFailures;
-    modelFailures.delete(model);
-  }
-
-  prepareModel(
-    model: string,
-    options?: {
-      modelSuffix?: string;
-      objectGeneration?: boolean;
-      webSearch?: {
-        maxResults?: number;
-        searchPrompt?: string;
-      };
-    }
-  ): ReturnType<OpenRouterProvider["chat"]> {
-    if (!this.openrouter) throw new Error("OpenRouter is not configured");
-
-    const plugins: OpenRouterChatSettings["plugins"] = [];
-    if (options?.objectGeneration) plugins.push({ id: "response-healing" });
-    if (options?.webSearch)
-      plugins.push({
-        id: "web",
-        max_results: options.webSearch.maxResults,
-        search_prompt: options.webSearch.searchPrompt,
-      });
-    const modelName = options?.modelSuffix ? `${model}${options.modelSuffix}` : model;
-    return this.openrouter.chat(modelName, {
-      usage: {
-        include: true,
-      },
-      ...(plugins.length > 0 ? { plugins } : {}),
-      ...(options?.objectGeneration
-        ? {
-            extraBody: {
-              provider: {
-                require_parameters: true,
-              },
-            },
-          }
-        : {}),
-    });
-  }
-
-  prepareImageModel(model: string): ReturnType<OpenRouterProvider["imageModel"]> {
-    if (!this.openrouter) throw new Error("OpenRouter is not configured");
-    return this.openrouter.imageModel(model);
-  }
-
-  prepareEmbeddingModel(model: string): ReturnType<OpenRouterProvider["textEmbeddingModel"]> {
-    if (!this.openrouter) throw new Error("OpenRouter is not configured");
-    return this.openrouter.textEmbeddingModel(model);
-  }
-
-  async getUsage(
-    userId: string
-  ): ServerResultAsync<Pick<AiUsageRow, "inputTokens" | "outputTokens" | "totalTokens" | "cost">> {
-    if (!this.repository.aiUsage)
-      return this.error("INTERNAL_SERVER_ERROR", "AI usage repository is not available");
-    return this.repository.aiUsage.getUsage(userId);
   }
 
   async recallThreadMessages(params: {
@@ -447,6 +246,7 @@ export class AIService<MastraInstance extends Mastra> extends BaseService<
   }
 
   async streamChat(params: {
+    abortSignal?: AbortSignal;
     actor: RequiredServiceActor<"user">;
     agentId: string;
     messages: UIMessage[];
@@ -485,23 +285,18 @@ export class AIService<MastraInstance extends Mastra> extends BaseService<
         }
       : { messages: params.messages };
 
-    return this.throwablePromise(() =>
-      handleChatStream({
-        mastra,
-        agentId: params.agentId,
+    const result = await this.agentStream(
+      params.agentId,
+      await convertToModelMessages(streamParams.messages),
+      { kind: "user", userId: params.actor.userId, organizationId: params.actor.organizationId },
+      { memory: streamParams.memory, abortSignal: params.abortSignal }
+    );
+    if (result.isErr()) return err(result.error);
+    return ok(
+      mastraSdk.toAISdkStream(result.value, {
+        from: "agent",
         version: "v7",
-        params: streamParams,
-        defaultOptions: {
-          onFinish: (result: unknown) => {
-            if (!isStreamFinishUsage(result)) return;
-            void this.trackUsage({
-              ctx: { actor: params.actor },
-              feature: params.agentId,
-              model: "mastra",
-              result,
-            });
-          },
-        },
+        onError: () => "AI generation failed",
       })
     );
   }
@@ -540,163 +335,62 @@ export class AIService<MastraInstance extends Mastra> extends BaseService<
     });
   }
 
-  async trackUsage(params: {
-    ctx?: AIServiceActorContext;
-    feature: string;
-    model: string;
-    result: {
-      usage?: {
-        inputTokens?: number;
-        outputTokens?: number;
-        totalTokens?: number;
-      };
-      providerMetadata?: {
-        openrouter?: {
-          traceId?: string;
-          usage?: {
-            cost?: number;
-          };
-        };
-      };
-    };
-  }): Promise<void> {
-    if (!this.repository.aiUsage) return Promise.resolve();
-    try {
-      await this.repository.aiUsage.create({
-        userId: params.ctx?.actor?.userId,
-        memberId: params.ctx?.actor?.memberId ?? null,
-        organizationId: params.ctx?.actor?.organizationId ?? undefined,
-        teamId: params.ctx?.actor?.teamId ?? undefined,
-        model: params.model,
-        provider: "openrouter",
-        feature: params.feature,
-        traceId: params.result.providerMetadata?.openrouter?.traceId?.toString(),
-        inputTokens: params.result.usage?.inputTokens ?? 0,
-        outputTokens: params.result.usage?.outputTokens ?? 0,
-        totalTokens: params.result.usage?.totalTokens ?? 0,
-        cost: (params.result?.providerMetadata?.openrouter?.usage as any)?.cost ?? 0,
-      });
-    } catch (error) {
-      this.logger.error({ label: "AI: trackUsage", error });
-    }
-  }
   // #endregion: Utils
 
   // #region: Agent
-  async agentUse(
-    agent: string,
-    options: MastraAgentGenerateOptions & { prompt?: string; messages?: MessageListInput },
-    ctx?: AIServiceActorContext & { model?: string }
-  ): ServerResultAsync<Awaited<ReturnType<MastraModelOutput<any>["getFullOutput"]>>> {
-    this.logger.info("AGENT USE");
-    const { prompt, messages, ...rest } = options;
-    const payload = messages || prompt;
-    if (!payload) return this.error("BAD_REQUEST", "No prompt or messages provided");
-    const requestContext = options.requestContext ?? new RequestContext();
-
-    if (ctx?.actor) {
-      requestContext.set("userId", ctx.actor.userId);
+  async scheduledAttribution(
+    creatorUserId?: string | null,
+    organizationId?: string | null
+  ): ServerResultAsync<AIAttribution> {
+    if (creatorUserId) {
+      if (!this.repository.aiUsage)
+        return this.error("INTERNAL_SERVER_ERROR", "AI usage repository is required");
+      const exists = await this.repository.aiUsage.userExists(creatorUserId);
+      if (exists.isErr()) return err(exists.error);
+      if (exists.value) return ok({ kind: "user", userId: creatorUserId, organizationId });
     }
-    if (ctx?.model) {
-      requestContext.set("model", ctx.model);
-    }
+    return ok(organizationId ? { kind: "organization", organizationId } : { kind: "platform" });
+  }
 
-    const mastraResult = this.throwable(() => ok(this.getMastra()));
-    if (mastraResult.isErr()) return err(mastraResult.error);
-    const mAgent = mastraResult.value.getAgent(agent);
-
-    const result = await this.throwablePromise(() =>
-      mAgent.generate(payload as any, {
-        ...rest,
-        requestContext: rest.requestContext ?? requestContext,
+  async agentGenerate(
+    agentId: string,
+    input: Parameters<Agent["generate"]>[0],
+    attribution: AIAttribution,
+    options: NativeAgentOptions = {}
+  ): ServerResultAsync<FullOutput<undefined>> {
+    return this.throwablePromise(() =>
+      this.models.operation(attribution, agentId, () => {
+        const agent = this.getMastra().getAgent(agentId);
+        return agent.generate(input, managedAgentOptions(this.models, agent, options));
       })
     );
-    if (result.isErr()) return err(result.error);
-    this.logger.info("AGENT USE DONE");
-
-    if (this.repository.aiUsage) {
-      const createUsageResult = await this.repository.aiUsage.create({
-        userId: ctx?.actor?.userId,
-        memberId: ctx?.actor?.memberId ?? null,
-        organizationId: ctx?.actor?.organizationId ?? undefined,
-        teamId: ctx?.actor?.teamId ?? undefined,
-        model: ctx?.model ?? "unknown",
-        provider: "openrouter",
-        feature: agent,
-        traceId: result.value.traceId,
-        inputTokens: result.value.usage.inputTokens,
-        outputTokens: result.value.usage.outputTokens,
-        totalTokens: result.value.usage.totalTokens,
-        cost: (result.value?.providerMetadata?.openrouter?.usage as any)?.cost ?? 0,
-      });
-      if (createUsageResult.isErr()) return err(createUsageResult.error);
-    }
-    this.logger.info("AGENT USE CREATED USAGE");
-    return ok(result.value);
   }
 
-  async agentText(
-    agent: string,
-    options: MastraAgentGenerateOptions & { prompt?: string; messages?: MessageListInput },
-    ctx?: AIServiceActorContext & { model?: string }
-  ): ServerResultAsync<string> {
-    const result = await this.agentUse(agent, options, ctx);
-    if (result.isErr())
-      return this.error("SERVICE_UNAVAILABLE", "AI: Agent text failed", { cause: result.error });
-    return ok(result.value.text);
-  }
-
-  async agentTextResult(
-    agent: string,
-    options: MastraAgentGenerateOptions & { prompt?: string; messages?: MessageListInput },
-    ctx?: AIServiceActorContext & { model?: string }
-  ): ServerResultAsync<FullOutput<any>> {
-    const result = await this.agentUse(agent, options, ctx);
-    if (result.isErr()) return err(result.error);
-    return ok(result.value);
-  }
-
-  async agentObject<T extends ZodType<any>>(
-    agent: string,
-    options: MastraAgentObjectGeneration<T>,
-    ctx?: AIServiceActorContext & { model?: string }
-  ): ServerResultAsync<z.infer<T>> {
-    const result = await this.agentObjectResult(agent, options, ctx);
-    if (result.isErr()) return err(result.error);
-    return ok(result.value);
-  }
-
-  async agentObjectResult<T extends ZodType<any>>(
-    agent: string,
-    options: MastraAgentObjectGeneration<T>,
-    ctx?: AIServiceActorContext & { model?: string }
-  ): ServerResultAsync<z.infer<T>> {
-    const { schema, extractor, ...rest } = options;
-    const text = await this.agentText(agent, rest, ctx);
-    if (text.isErr())
-      return this.error("SERVICE_UNAVAILABLE", "AI: Agent object failed", { cause: text.error });
-
-    const result = await this.extractObject({
-      ...extractor,
-      schema,
-      text: text.value,
-    });
-    if (result.isErr())
-      return this.error("SERVICE_UNAVAILABLE", "AI: Agent object failed", { cause: result.error });
-    return ok(result.value);
+  async agentStream(
+    agentId: string,
+    input: Parameters<Agent["stream"]>[0],
+    attribution: AIAttribution,
+    options: NativeAgentOptions = {}
+  ): ServerResultAsync<MastraModelOutput<undefined>> {
+    return this.throwablePromise(() =>
+      this.models.operation(attribution, agentId, () => {
+        const agent = this.getMastra().getAgent(agentId);
+        return agent.stream(input, managedAgentOptions(this.models, agent, options));
+      })
+    );
   }
   // #endregion: Agent
 
   // #region: Embeddings
   async embed(
     text: string,
+    attribution: AIAttribution,
     model: string = OPENAI_TEXT_EMBEDDING_3_SMALL
   ): ServerResultAsync<{ embedding: number[] }> {
     const result = await this.throwablePromise(() =>
-      embed({
-        model: this.prepareEmbeddingModel(model),
-        value: text,
-      })
+      this.models.operation(attribution, "embed", () =>
+        embed({ model: this.models.embedding(model), value: text, maxRetries: 0 })
+      )
     );
     if (result.isErr()) return err(result.error);
     return ok(result.value);
@@ -704,13 +398,17 @@ export class AIService<MastraInstance extends Mastra> extends BaseService<
 
   async embedMany(
     chunks: { text: string }[],
+    attribution: AIAttribution,
     model: string = OPENAI_TEXT_EMBEDDING_3_SMALL
   ): ServerResultAsync<{ embeddings: number[][] }> {
     const result = await this.throwablePromise(() =>
-      embedMany({
-        model: this.prepareEmbeddingModel(model),
-        values: chunks.map((chunk) => chunk.text),
-      })
+      this.models.operation(attribution, "embedMany", () =>
+        embedMany({
+          model: this.models.embedding(model),
+          values: chunks.map((chunk) => chunk.text),
+          maxRetries: 0,
+        })
+      )
     );
     if (result.isErr()) return err(result.error);
     return ok(result.value);
@@ -718,6 +416,7 @@ export class AIService<MastraInstance extends Mastra> extends BaseService<
 
   async embedDocument(
     value: string,
+    attribution: AIAttribution,
     options?: Parameters<ReturnType<typeof MDocument.fromText>["chunk"]>[0],
     type: "text" | "markdown" | "html" | "json" = "text",
     model: string = OPENAI_TEXT_EMBEDDING_3_SMALL
@@ -737,7 +436,7 @@ export class AIService<MastraInstance extends Mastra> extends BaseService<
       if (chunksResult.isErr()) return err(chunksResult.error);
       const chunks = chunksResult.value;
 
-      const embeddings = await this.embedMany(chunks, model);
+      const embeddings = await this.embedMany(chunks, attribution, model);
       if (embeddings.isErr()) return err(embeddings.error);
       return ok({ embeddings: embeddings.value.embeddings, chunks });
     }
@@ -745,6 +444,7 @@ export class AIService<MastraInstance extends Mastra> extends BaseService<
   }
 
   async upsertEmbedDocument(params: {
+    attribution: AIAttribution;
     indexName: string;
     value: string;
     options?: Parameters<ReturnType<typeof MDocument.fromText>["chunk"]>[0];
@@ -757,6 +457,7 @@ export class AIService<MastraInstance extends Mastra> extends BaseService<
 
     const embeddings = await this.embedDocument(
       params.value,
+      params.attribution,
       params.options,
       params.type,
       params.model
@@ -776,344 +477,158 @@ export class AIService<MastraInstance extends Mastra> extends BaseService<
   // #endregion: Embeddings
 
   // #region: AI SDK
-  async generate<T extends ZodType>(
-    params: AIServiceGenerateParams<T>
-  ): ServerResultAsync<z.infer<T> | string> {
-    const isObject = !!params.schema;
-    const generationRun = this.advanceGenerationRun(isObject);
-    return this.generateAttempt(params, isObject, generationRun);
-  }
-
-  private async generateAttempt<T extends ZodType>(
-    params: AIServiceGenerateParams<T>,
-    isObject: boolean,
-    generationRun: number
-  ): ServerResultAsync<z.infer<T> | string> {
-    const resolvedParams = Object.assign({}, params, {
-      modelSuffix: params.modelSuffix ?? this.options?.defaultModelSuffix,
-      objectType: isObject ? (params.objectType ?? "object") : undefined,
-      removeMDash: !isObject ? (params.removeMDash ?? this.options?.removeMDash ?? true) : false,
-      presetModels:
-        params.presetModels ?? (isObject ? this.options?.objectPreset : this.options?.textPreset),
-      retryAttempts: params.retryAttempts ?? this.options?.retryAttempts ?? 0,
-      initialRetryAttempts:
-        params.initialRetryAttempts ?? params.retryAttempts ?? this.options?.retryAttempts ?? 0,
-      repairModel: params.repairModel ?? this.options?.repairModel,
-      repairAttempts: isObject ? (params.repairAttempts ?? this.options?.repairAttempts ?? 0) : 0,
-      initialRepairAttempts: isObject
-        ? (params.initialRepairAttempts ??
-          params.repairAttempts ??
-          this.options?.repairAttempts ??
-          0)
-        : 0,
-    });
-
+  async generateText(
+    params: AIServiceGenerateTextParams,
+    attribution: AIAttribution
+  ): ServerResultAsync<string> {
     const {
-      model,
+      task,
       models,
-      presetModels,
-      preferredModels,
-      schema,
-      safeSchema,
-      objectType,
-      prompt,
-      messages,
-      repairAttempts,
-      modelSuffix,
-      initialRepairAttempts,
-      originalContent,
-      isRepairAttempt,
-      repairModel,
-      repairModels,
-      removeMDash,
-      retryAttempts,
-      initialRetryAttempts,
-      webSearch,
-      ctx,
-      ...rest
-    } = resolvedParams;
-
-    const output = schema
-      ? objectType === "object"
-        ? safeSchema
-          ? Output.object({ schema: safeSchema })
-          : Output.object({ schema })
-        : safeSchema
-          ? Output.array({ element: (safeSchema as unknown as z.ZodArray<any>).unwrap() })
-          : Output.array({ element: (schema as unknown as z.ZodArray<any>).unwrap() })
-      : Output.text();
-
-    const resolvedModels = resolveModels({
-      models,
-      presetModels,
-      model: isRepairAttempt ? repairModel : model,
-      defaultCategory: isObject ? "structured_output" : "chat",
-      preferredModels: isRepairAttempt ? repairModels : preferredModels,
-      failureCounts: this.getActiveModelFailures(isObject, generationRun),
-    });
-
-    const [resolvedModel] = resolvedModels;
-
-    if (!resolvedModel) return this.error("INTERNAL_SERVER_ERROR", "AI: No models not provided");
-    if (initialRetryAttempts !== retryAttempts || initialRepairAttempts !== repairAttempts)
-      this.logger.debug(
-        `Last attempt at ${isObject ? "object" : "text"} generation failed: (model: ${resolvedModel}${modelSuffix ?? ""}, retry: ${initialRetryAttempts}/${retryAttempts}, repair: ${initialRepairAttempts}/${repairAttempts})`
-      );
-    else
-      this.logger.debug(
-        `First attempt at ${isObject ? "object" : "text"} generation: (model: ${resolvedModel}${modelSuffix ?? ""}, retry: ${initialRetryAttempts}/${retryAttempts}, repair: ${initialRepairAttempts}/${repairAttempts})`
-      );
-
-    const preparedModel = this.prepareModel(resolvedModel, {
-      objectGeneration: isObject,
-      modelSuffix,
-      webSearch,
-    });
-    const content = messages ? { messages } : prompt ? { prompt } : undefined;
-
-    if (!content)
-      return this.error("INTERNAL_SERVER_ERROR", "AI: No messages or prompt not provided");
-
-    function getRetryParams() {
-      return {
-        ...resolvedParams,
-        ...(originalContent as { prompt: string; messages: never }),
-        isRepairAttempt: false,
-        models: resolveRetryModels(resolvedModels),
-        retryAttempts: retryAttempts - 1,
-        repairAttempts: initialRepairAttempts,
-      };
-    }
-
-    function getRepairParams(prompt: string) {
-      return {
-        ...resolvedParams,
-        isRepairAttempt: true,
-        models: repairAttempts ? resolvedModels : resolveRetryModels(resolvedModels),
-        messages: undefined,
-        originalContent: content as GenerateTextParams,
-        repairAttempts: repairAttempts - 1,
-        prompt,
-      } as AIServiceGenerateParams<T>;
-    }
-
-    try {
-      const result = await generateText({
-        ...rest,
-        ...content,
-        model: preparedModel,
-        output,
-      });
-      await this.trackUsage({
-        ctx,
-        model: resolvedModel,
-        feature: isObject ? "generateObject" : "generateText",
-        result,
-      });
-
-      if (isObject && schema && safeSchema) {
-        const parsed = schema.safeParse(result.output);
-
-        if (parsed.success) {
-          this.clearModelFailures(resolvedModel, isObject);
-          return ok(parsed.data);
-        }
-
-        this.incrementModelFailure(resolvedModel, isObject, generationRun);
-
-        if (repairAttempts <= 0) {
-          if (retryAttempts > 0)
-            return this.generateAttempt(getRetryParams(), isObject, generationRun);
-
-          // BAD_GATEWAY: provider output failing the schema is an upstream fault (PARSE_ERROR maps to HTTP 400)
-          return this.error("BAD_GATEWAY", "AI: Strict object failed", {
-            cause: parsed.error,
-          });
-        }
-
-        return this.generateAttempt(
-          getRepairParams(
-            repairZodPrompt.compile({
-              issues: JSON.stringify(parsed.error.issues),
-              schema: JSON.stringify(result.output),
-            })
-          ),
-          isObject,
-          generationRun
-        );
-      }
-      this.clearModelFailures(resolvedModel, isObject);
-      this.logger.debug({
-        label: `AI: ${isObject ? "object" : "text"} output`,
-        output: result.output,
-      });
-      return ok(
-        isObject
-          ? result.output
-          : removeMDash
-            ? result.text.replace(/\u2013|\u2014/g, "-")
-            : result.text
-      );
-    } catch (error) {
-      if (NoObjectGeneratedError.isInstance(error) && isObject && schema) {
-        await this.trackUsage({
-          ctx,
-          model: resolvedModel,
-          feature: isObject ? "generateObject" : "generateText",
-          result: {
-            usage: error.usage,
-          },
+      primaryRetries,
+      adjustForHealth,
+      removeMDash = true,
+      ...settings
+    } = params;
+    return this.throwablePromise(() =>
+      this.models.operation(attribution, "generateText", async () => {
+        const result = await generateText({
+          ...settings,
+          prepareStep: undefined,
+          output: undefined,
+          model: this.models.language({ task, models, primaryRetries, adjustForHealth }),
+          maxRetries: 0,
         });
-
-        if (error.text) {
-          let parseFailure: unknown = error.cause ?? error;
-
-          try {
-            const repairedText = jsonrepair(error.text);
-            const repairedObject = safeParseJson(repairedText);
-            const parsed = schema.safeParse(repairedObject);
-
-            if (parsed.success) {
-              this.clearModelFailures(resolvedModel, isObject);
-              return ok(parsed.data);
-            }
-            parseFailure = parsed.error;
-          } catch (repairError) {
-            parseFailure = repairError;
-          }
-
-          this.incrementModelFailure(resolvedModel, isObject, generationRun);
-
-          if (repairAttempts <= 0) {
-            if (retryAttempts > 0)
-              return this.generateAttempt(getRetryParams(), isObject, generationRun);
-
-            // BAD_GATEWAY: provider output failing the schema is an upstream fault (PARSE_ERROR maps to HTTP 400)
-            return this.error("BAD_GATEWAY", "AI: Strict object from JSON repair failed", {
-              cause: parseFailure,
-            });
-          }
-
-          return this.generateAttempt(
-            getRepairParams(
-              repairJsonPrompt.compile({
-                text: error.text,
-                error: JSON.stringify(error.cause ?? "Unknown error"),
-              })
-            ),
-            isObject,
-            generationRun
-          );
-        }
-
-        this.incrementModelFailure(resolvedModel, isObject, generationRun);
-
-        if (retryAttempts > 0)
-          return this.generateAttempt(getRetryParams(), isObject, generationRun);
-
-        return this.error(
-          "BAD_GATEWAY",
-          "AI: Provider object from JSON repair failed without text",
-          {
-            cause: error,
-          }
-        );
-      }
-
-      this.incrementModelFailure(resolvedModel, isObject, generationRun);
-
-      if (retryAttempts > 0) return this.generateAttempt(getRetryParams(), isObject, generationRun);
-
-      return this.error(
-        "BAD_GATEWAY",
-        `AI: Provider failed to generate ${isObject ? "object" : "text"}: Unknown error`,
-        {
-          cause: error,
-        }
-      );
-    }
-  }
-
-  async generateText(params: AIServiceGenerateTextParams): ServerResultAsync<string> {
-    return withSpan({ name: "service.ai.generateText" }, async () => {
-      return this.generate(params as AIServiceGenerateParams<ZodString>);
-    });
+        return removeMDash ? result.text.replaceAll("—", "-") : result.text;
+      })
+    );
   }
 
   async generateObject<T extends ZodType>(
-    params: AIServiceGenerateObjectParams<T>
-  ): ServerResultAsync<z.infer<T>> {
-    return withSpan({ name: "service.ai.generateObject" }, async () => {
-      return this.generate(params as AIServiceGenerateParams<T>) as ServerResultAsync<z.infer<T>>;
-    });
+    params: AIServiceGenerateObjectParams<ZodType> & { strictSchema: T },
+    attribution: AIAttribution
+  ): ServerResultAsync<z.output<T>>;
+  async generateObject<T extends ZodType>(
+    params: AIServiceGenerateObjectParams<T>,
+    attribution: AIAttribution
+  ): ServerResultAsync<z.output<T>>;
+  async generateObject<T extends ZodType>(
+    params: AIServiceGenerateObjectParams<T>,
+    attribution: AIAttribution
+  ): ServerResultAsync<z.output<T>> {
+    const {
+      safeSchema,
+      strictSchema: _strict,
+      repairBudget: _budget,
+      repairModels: _repair,
+      task,
+      models,
+      primaryRetries,
+      adjustForHealth,
+      ...settings
+    } = params;
+    return this.structuredResult(() =>
+      this.models.operation(attribution, "generateObject", async () => {
+        repairBudget(params.repairBudget);
+        const result = await generateText({
+          ...settings,
+          prepareStep: undefined,
+          model: this.models.language(
+            { task, models, primaryRetries, adjustForHealth },
+            { safeSchema }
+          ),
+          output: Output.object({ schema: safeSchema }),
+          maxRetries: 0,
+        });
+        return validateOutput<T>(
+          this.models,
+          params,
+          { system: params.system, input: params.prompt ?? params.messages },
+          result.output,
+          params.abortSignal
+        );
+      })
+    );
+  }
+
+  async agentObject<T extends ZodType>(
+    target: string | Agent,
+    input: Parameters<Agent["generate"]>[0],
+    attribution: AIAttribution,
+    policy: OutputPolicy<ZodType> & { strictSchema: T },
+    options?: NativeAgentOptions
+  ): ServerResultAsync<z.output<T>>;
+  async agentObject<T extends ZodType>(
+    target: string | Agent,
+    input: Parameters<Agent["generate"]>[0],
+    attribution: AIAttribution,
+    policy: OutputPolicy<T>,
+    options?: NativeAgentOptions
+  ): ServerResultAsync<z.output<T>>;
+  async agentObject<T extends ZodType>(
+    target: string | Agent,
+    input: Parameters<Agent["generate"]>[0],
+    attribution: AIAttribution,
+    policy: OutputPolicy<T>,
+    options: NativeAgentOptions = {}
+  ): ServerResultAsync<z.output<T>> {
+    return this.structuredResult(() =>
+      this.models.operation(
+        attribution,
+        typeof target === "string" ? target : target.id,
+        async () => {
+          const agent = typeof target === "string" ? this.getMastra().getAgent(target) : target;
+          repairBudget(policy.repairBudget);
+          // A native Mastra array stream drops primitive elements. Use an object on the wire
+          // so model-level validation and the final parsed result see the same value.
+          const wrapped = policy.safeSchema.type !== "object";
+          const wireSchema = wrapped ? z.object({ value: policy.safeSchema }) : policy.safeSchema;
+          const managed = managedAgentOptions(this.models, agent, options, wireSchema);
+          const result = await agent.generate(input, {
+            ...managed,
+            structuredOutput: { schema: wireSchema, errorStrategy: "strict" },
+          });
+          const prompt = agentPolicy(agent);
+          return validateOutput<T>(
+            this.models,
+            { ...prompt, ...policy },
+            { instructions: prompt.instructions, input },
+            wrapped &&
+              typeof result.object === "object" &&
+              result.object !== null &&
+              "value" in result.object
+              ? result.object.value
+              : result.object,
+            options.abortSignal
+          );
+        }
+      )
+    );
+  }
+
+  private async structuredResult<T>(run: () => Promise<T>): ServerResultAsync<T> {
+    try {
+      return ok(await run());
+    } catch (error) {
+      if (error instanceof StrictOutputError || error instanceof SafeOutputError) {
+        return this.error("BAD_GATEWAY", error.message, {
+          cause: error,
+          context: { stage: error instanceof StrictOutputError ? "strict" : "safe" },
+        });
+      }
+      return err(this.handleUnknownError(error));
+    }
   }
 
   async generateImage(
-    params: AIServiceGenerateImageParams
+    params: AIServiceGenerateImageParams,
+    attribution: AIAttribution
   ): ServerResultAsync<GenerateImageResult> {
-    return withSpan({ name: "service.ai.generateImage" }, async () => {
-      const { model, ctx, ...rest } = params;
-      const preparedModel = this.prepareImageModel(model);
-
-      try {
-        const result = await generateImage({ ...rest, model: preparedModel });
-        await this.trackUsage({
-          ctx,
-          model,
-          feature: "generateImage",
-          result,
-        });
-        return ok(result);
-      } catch (error) {
-        if (NoImageGeneratedError.isInstance(error)) {
-          return this.error("BAD_GATEWAY", "AI: No image generated", { cause: error });
-        }
-        return this.error("BAD_GATEWAY", "AI: No image generated: Unknown error", { cause: error });
-      }
-    });
-  }
-
-  async extractObject<T extends ZodType>(
-    params: AIServiceExtractObjectParams<T>
-  ): ServerResultAsync<z.infer<T>> {
-    const { text, prompt = extractObjectPrompt, ...rest } = params;
-    return this.generateObject({ ...rest, prompt: prompt.compile({ text }) });
-  }
-
-  async generateExtractedObject<T extends ZodType>(
-    params: AIServiceGenerateExtractedObjectParams<T>
-  ): ServerResultAsync<z.infer<T>> {
-    return withSpan({ name: "service.ai.generateExtractedObject" }, async () => {
-      const {
-        extractor,
-        removeMDash,
-        schema,
-        objectType,
-        safeSchema,
-        prompt,
-        repairAttempts,
-        initialRepairAttempts,
-        repairModels,
-        repairModel,
-        messages,
-        ...rest
-      } = params;
-      const textResult = await this.generateText({ ...rest, removeMDash, prompt, messages });
-      if (textResult.isErr()) return err(textResult.error);
-
-      return this.extractObject({
-        schema,
-        objectType,
-        safeSchema,
-        repairAttempts,
-        initialRepairAttempts,
-        repairModels,
-        repairModel,
-        ...rest,
-        ...extractor,
-        text: textResult.value,
-      });
-    });
+    const { model, ...options } = params;
+    return this.throwablePromise(() =>
+      this.models.operation(attribution, "generateImage", () =>
+        generateImage({ ...options, model: this.models.image(model), maxRetries: 0 })
+      )
+    );
   }
 
   // #endregion: AI SDK

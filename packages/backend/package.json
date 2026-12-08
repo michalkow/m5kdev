@@ -102,6 +102,7 @@
     "@types/express": "catalog:"
   },
   "devDependencies": {
+    "@mastra/memory": "catalog:",
     "@jest/globals": "catalog:",
     "@types/express": "catalog:",
     "@types/jest": "catalog:",

@@ -412,6 +412,36 @@ _Avoid_: app locale, admin translation target
 The platform-admin interface for handling Support Cases.
 _Avoid_: Organization admin support, Notification inbox
 
+### AI usage
+
+**AI Usage**:
+Consumption of AI models attributable to a User, Organization, or the platform, including inference, embeddings, and background Memory work, measured in tokens and provider spending in USD.
+_Avoid_: application credits; Subscription charge; treating background Memory work as unrelated platform overhead when its User or Organization is known
+
+**AI Allowance**:
+A configurable monthly USD spending threshold for admitting new AI work for a User across the app, an Organization, or platform-attributed tasks. Admitted work may cross the threshold and Memory maintenance remains allowed above it; allowances are independent of Subscription billing.
+_Avoid_: guaranteed maximum monthly spend; token ceiling; Subscription entitlement; billingExempt; provider account balance
+
+**AI Operation**:
+An AI task producing new product work, including scheduled/background execution, whose admission covers its nested model work, tool activity, fallbacks, and declared retries. It may finish after crossing an AI Allowance threshold.
+_Avoid_: individual provider call; treating each model step as a new allowance admission
+
+**Memory Maintenance**:
+AI work that maintains stored Memory, including observation, reflection, and storage embeddings. It remains attributable AI Usage above an AI Allowance threshold; new background product work is not Memory Maintenance.
+_Avoid_: any background AI job; a caller-selected allowance bypass
+
+**Safe Output Schema**:
+The permissive structure expected from generated AI output, limited to constraints suitable for the selected generation provider/model.
+_Avoid_: complete business validation; assuming every Zod refinement is a generation constraint
+
+**Strict Output Schema**:
+Optional validation of essential application requirements after an AI output satisfies its Safe Output Schema.
+_Avoid_: mandatory validation for every field; treating a strict failure as failure to produce the safe structure
+
+**Platform AI Task**:
+AI work attributable to neither a User nor an Organization, with its own recorded platform usage.
+_Avoid_: arbitrary background work; Organization-only work; assigning an unrelated User
+
 ### AI conversations
 
 **Conversation**:

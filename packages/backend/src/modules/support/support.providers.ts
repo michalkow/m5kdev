@@ -1,12 +1,13 @@
 import type { Mastra } from "@mastra/core";
-import { Agent } from "@mastra/core/agent";
 import { createTool } from "@mastra/core/tools";
 import type { PgVector } from "@mastra/pg";
 import { embedMany } from "ai";
 import { z } from "zod";
+import { createManagedAgent } from "../ai/ai.mastra";
+import type { AIAttribution } from "../ai/ai.runtime";
 import type { AIService } from "../ai/ai.service";
 import { PgSupportDocumentationSearch, type SupportSearchConfig } from "./support.search";
-import type { SupportConfig } from "./support.types";
+import type { SupportConfig, SupportUsageOwner } from "./support.types";
 import { createSupportAnswerPrompt } from "./support-answer.prompt";
 import { createSupportDetectionPrompt } from "./support-detection.prompt";
 import { createSupportTranslationPrompt } from "./support-translation.prompt";
@@ -14,13 +15,17 @@ export interface SupportModels {
   translation?: { model: string; languages: readonly string[] };
   assistant?: { model: string; search: SupportSearchConfig; maxSteps?: number };
 }
-/** Adapts the existing AI service; Support owns all retries and usage reservations. */
+function supportAttribution({ userId, organizationId }: SupportUsageOwner): AIAttribution {
+  if (userId) return { kind: "user", userId, organizationId };
+  return organizationId ? { kind: "organization", organizationId } : { kind: "platform" };
+}
+/** Support reserves case work and tool steps. The AI service meters provider dispatches. */
 export function createSupportProviders({
   ai,
   models,
   vectors,
 }: {
-  ai: Pick<AIService<Mastra>, "generateObject" | "prepareModel" | "prepareEmbeddingModel">;
+  ai: Pick<AIService<Mastra>, "generateObject" | "agentObject" | "models">;
   models: SupportModels;
   vectors?: PgVector;
 }): Pick<SupportConfig, "translation" | "assistant"> & { search?: PgSupportDocumentationSearch } {
@@ -36,16 +41,25 @@ export function createSupportProviders({
           search: new PgSupportDocumentationSearch({
             ...assistant.search,
             vectors,
-            embed: async ({ texts, signal }) =>
-              (
-                await embedMany({
-                  model: ai.prepareEmbeddingModel(assistant.search.embeddingModel),
-                  values: [...texts],
-                  abortSignal: signal,
-                  maxRetries: 0,
-                  maxParallelCalls: 1,
-                })
-              ).embeddings,
+            embed: async (input) => {
+              const { texts, signal, purpose } = input;
+              const feature = "support.documentation." + purpose;
+              const dispatch = async () =>
+                (
+                  await embedMany({
+                    model: ai.models.embedding(assistant.search.embeddingModel, feature),
+                    values: [...texts],
+                    abortSignal: signal,
+                    maxRetries: 0,
+                    maxParallelCalls: 1,
+                  })
+                ).embeddings;
+              return ai.models.operation(
+                input.purpose === "query" ? supportAttribution(input.owner) : { kind: "platform" },
+                feature,
+                dispatch
+              );
+            },
           }),
         }
       : {}),
@@ -56,7 +70,8 @@ export function createSupportProviders({
             languages: translation.languages,
             translate: async (input) => {
               const result = await ai.generateObject(
-                createSupportTranslationPrompt(input, translation.model)
+                createSupportTranslationPrompt(input, translation.model),
+                supportAttribution(input)
               );
               if (result.isErr()) throw result.error;
               return result.value;
@@ -66,7 +81,8 @@ export function createSupportProviders({
                 createSupportDetectionPrompt(
                   { ...input, languages: translation.languages },
                   translation.model
-                )
+                ),
+                supportAttribution(input)
               );
               if (result.isErr()) throw result.error;
               return result.value;
@@ -79,44 +95,48 @@ export function createSupportProviders({
           assistant: {
             id: assistant.model,
             answer: async (input) => {
-              const { instructions, prompt, schema } = createSupportAnswerPrompt(input);
-              const agent = new Agent({
-                id: "support-documentation",
-                name: "Support documentation assistant",
-                instructions,
-                model: [{ model: ai.prepareModel(assistant.model), maxRetries: 0 }],
-                tools: {
-                  searchDocumentation: createTool({
-                    id: "searchDocumentation",
-                    description:
-                      "Find relevant published product guides by meaning. Reformulate the query when needed.",
-                    inputSchema: z.object({ query: z.string().trim().min(1).max(1000) }),
-                    execute: ({ query }) => input.documentation.search(query),
-                  }),
-                  readDocumentation: createTool({
-                    id: "readDocumentation",
-                    description:
-                      "Read a guide returned by searchDocumentation. Continue with nextOffset for longer guides.",
-                    inputSchema: z.object({
-                      documentId: z.string(),
-                      offset: z.number().int().min(0).optional(),
+              const prompt = createSupportAnswerPrompt(input, assistant.model);
+              const agent = createManagedAgent(
+                ai.models,
+                {
+                  id: "support.answer",
+                  name: "Support documentation assistant",
+                  tools: {
+                    searchDocumentation: createTool({
+                      id: "searchDocumentation",
+                      description: prompt.toolDescriptions.searchDocumentation,
+                      inputSchema: z.object({ query: z.string().trim().min(1).max(1000) }),
+                      execute: ({ query }) => input.documentation.search(query),
                     }),
-                    execute: ({ documentId, offset }) =>
-                      input.documentation.read(documentId, offset),
-                  }),
+                    readDocumentation: createTool({
+                      id: "readDocumentation",
+                      description: prompt.toolDescriptions.readDocumentation,
+                      inputSchema: z.object({
+                        documentId: z.string(),
+                        offset: z.number().int().min(0).optional(),
+                      }),
+                      execute: ({ documentId, offset }) =>
+                        input.documentation.read(documentId, offset),
+                    }),
+                  },
                 },
-              });
-              const result = await agent.generate(prompt, {
-                abortSignal: input.signal,
-                maxSteps: assistant.maxSteps ?? 6,
-                maxProcessorRetries: 0,
-                modelSettings: { maxOutputTokens: input.maxOutputCharacters },
-                prepareStep: async ({ stepNumber }) => {
-                  if (stepNumber > 0) await input.reserveStep();
-                },
-                structuredOutput: { schema, errorStrategy: "strict" },
-              });
-              return schema.parse(result.object);
+                prompt
+              );
+              const result = await ai.agentObject(
+                agent,
+                prompt.prompt,
+                supportAttribution(input),
+                { safeSchema: prompt.safeSchema },
+                {
+                  abortSignal: input.signal,
+                  maxSteps: assistant.maxSteps ?? 6,
+                  beforeStep: async (stepNumber) => {
+                    if (stepNumber > 0) await input.reserveStep();
+                  },
+                }
+              );
+              if (result.isErr()) throw result.error;
+              return result.value;
             },
           },
         }

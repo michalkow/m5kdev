@@ -41,13 +41,20 @@ export interface SupportTranslationProvider {
   readonly languages: readonly string[];
   /** One attempt only; honor AbortSignal. Support owns retries, usage reservation and publication. */
   translate(input: {
+    userId: string | null;
+    organizationId: string | null;
     text: string;
     sourceLocale: string;
     targetLocale: string;
     maxOutputCharacters: number;
     signal: AbortSignal;
   }): Promise<{ text: string }>;
-  detect?(input: { text: string; signal: AbortSignal }): Promise<{ locale: string }>;
+  detect?(input: {
+    userId: string | null;
+    organizationId: string | null;
+    text: string;
+    signal: AbortSignal;
+  }): Promise<{ locale: string }>;
 }
 export interface SupportDocumentationSource {
   id: string;
@@ -61,12 +68,14 @@ export interface SupportDocumentationMatch {
   documentId: string;
   excerpt: string;
 }
+export type SupportUsageOwner = { userId: string | null; organizationId: string | null };
 export interface SupportDocumentationSearch {
   index(input: {
     documents: readonly SupportDocumentationSource[];
     signal: AbortSignal;
   }): Promise<void>;
   search(input: {
+    owner: SupportUsageOwner;
     query: string;
     documents: readonly SupportDocumentationSource[];
     signal: AbortSignal;
@@ -85,6 +94,8 @@ export interface SupportAssistantProvider {
   readonly id: string;
   /** Return Markdown text with public documentation links from scoped tools and matching citations; Support owns retries and publication. */
   answer(input: {
+    userId: string | null;
+    organizationId: string | null;
     question: string;
     history: { role: "user" | "assistant"; content: string }[];
     documentation: SupportDocumentationTools;

@@ -1,25 +1,55 @@
-import type { Mastra } from "@mastra/core";
 import { z } from "zod";
 import { handleTRPCResult, type TRPCMethods } from "../../utils/trpc";
-import type { AIService } from "./ai.service";
+import type { AIAllowanceService } from "./ai.allowances";
 
-export function createAITRPC<MastraInstance extends Mastra>(
-  { router, adminProcedure }: TRPCMethods,
-  aiService: AIService<MastraInstance>
+const entity = z.object({ kind: z.enum(["user", "organization"]), id: z.string().min(1) });
+const month = z.iso.date().optional();
+function period(value?: string) {
+  return value === undefined ? new Date() : new Date(value);
+}
+export function createAITRPC(
+  { router, userProcedure, organizationProcedure, adminProcedure }: TRPCMethods,
+  allowances: AIAllowanceService
 ) {
   return router({
-    getUserUsage: adminProcedure
-      .input(z.object({ userId: z.string() }))
-      .output(
+    myUsage: userProcedure
+      .input(z.object({ month }).optional())
+      .query(async ({ ctx, input }) =>
+        handleTRPCResult(
+          await allowances.status(
+            ctx.actor,
+            { kind: "user", id: ctx.actor.userId },
+            period(input?.month)
+          )
+        )
+      ),
+    organizationUsage: organizationProcedure
+      .input(z.object({ month }).optional())
+      .query(async ({ ctx, input }) =>
+        handleTRPCResult(
+          await allowances.status(
+            ctx.actor,
+            { kind: "organization", id: ctx.actor.organizationId },
+            period(input?.month)
+          )
+        )
+      ),
+    usage: adminProcedure
+      .input(
+        z.object({ subject: z.union([entity, z.object({ kind: z.literal("platform") })]), month })
+      )
+      .query(async ({ ctx, input }) =>
+        handleTRPCResult(await allowances.status(ctx.actor, input.subject, period(input.month)))
+      ),
+    setAllowance: adminProcedure
+      .input(
         z.object({
-          inputTokens: z.number().nullable(),
-          outputTokens: z.number().nullable(),
-          totalTokens: z.number().nullable(),
-          cost: z.number().nullable(),
+          subject: entity,
+          limit: z.union([z.number().nonnegative(), z.null(), z.literal("inherit")]),
         })
       )
-      .query(async ({ input }) => {
-        return handleTRPCResult(await aiService.getUsage(input.userId));
-      }),
+      .mutation(async ({ ctx, input }) =>
+        handleTRPCResult(await allowances.setOverride(ctx.actor, input.subject, input.limit))
+      ),
   });
 }
