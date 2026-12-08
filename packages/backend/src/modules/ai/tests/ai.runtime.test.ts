@@ -2,7 +2,10 @@ import { createOpenRouter } from "@openrouter/ai-sdk-provider";
 import { generateText } from "ai";
 import { type AttemptJournal, ManagedModels } from "../ai.runtime";
 
-it("meters each dispatched request and preserves a paid answer when finalization retries", async () => {
+it.each([
+  { status: 429, expectedCalls: ["primary", "primary", "fallback"] },
+  { status: 404, expectedCalls: ["primary", "fallback"] },
+])("meters each dispatch and falls back after HTTP $status", async ({ status, expectedCalls }) => {
   const calls: string[] = [];
   const starts: Parameters<AttemptJournal["start"]>[0][] = [];
   const ends: Parameters<AttemptJournal["finish"]>[1][] = [];
@@ -13,7 +16,7 @@ it("meters each dispatched request and preserves a paid answer when finalization
       calls.push(model);
       return Response.json(
         model === "primary"
-          ? { error: { message: "busy", code: 429 } }
+          ? { error: { message: "unavailable", code: status } }
           : {
               id: "generation-2",
               model: "reported",
@@ -22,7 +25,7 @@ it("meters each dispatched request and preserves a paid answer when finalization
               ],
               usage: { prompt_tokens: 2, completion_tokens: 1, total_tokens: 3, cost: 0.03 },
             },
-        { status: model === "primary" ? 429 : 200 }
+        { status: model === "primary" ? status : 200 }
       );
     },
   });
@@ -50,11 +53,13 @@ it("meters each dispatched request and preserves a paid answer when finalization
       })
   );
   expect(result.text).toBe("answer");
-  expect(calls).toEqual(["primary", "primary", "fallback"]);
-  expect(new Set(starts.map((row) => row.id)).size).toBe(3);
+  expect(calls).toEqual(expectedCalls);
+  expect(new Set(starts.map((row) => row.id)).size).toBe(expectedCalls.length);
   expect(new Set(starts.map((row) => row.operationId)).size).toBe(1);
-  expect(ends.map((row) => row.status)).toEqual(["failed", "failed", "succeeded"]);
-  expect(ends[2]).toMatchObject({
+  expect(ends.map((row) => row.status)).toEqual(
+    expectedCalls.map((model) => (model === "primary" ? "failed" : "succeeded"))
+  );
+  expect(ends.at(-1)).toMatchObject({
     reportedModel: "reported",
     generationId: "generation-2",
     totalTokens: 3,

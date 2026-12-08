@@ -1,12 +1,15 @@
 import assert from "node:assert/strict";
 import { Agent } from "@mastra/core/agent";
 import { createOpenRouter } from "@openrouter/ai-sdk-provider";
+import { z } from "zod";
 import {
   createManagedAgent,
   managedAgentOptions,
   managedMemoryOptions,
 } from "../modules/ai/ai.mastra";
+import { AiUsageRepository } from "../modules/ai/ai.repository";
 import { type AttemptStart, ManagedModels } from "../modules/ai/ai.runtime";
+import { AIService } from "../modules/ai/ai.service";
 
 async function verify() {
   const starts: AttemptStart[] = [];
@@ -52,7 +55,56 @@ async function verify() {
     [{ kind: "user", userId: "alice" }]
   );
 }
-void verify().catch((error) => {
-  console.error(error);
-  process.exitCode = 1;
-});
+async function verifyArrayOutput() {
+  const values = ["one", "two"];
+  const journal = Object.assign(Object.create(AiUsageRepository.prototype), {
+    async start() {},
+    async finish() {},
+  });
+  const ai = new AIService(
+    { aiUsage: journal },
+    {},
+    {
+      openrouter: createOpenRouter({
+        apiKey: "fixture",
+        fetch: async (_url, init) => {
+          const { model, response_format } = JSON.parse(String(init?.body));
+          assert.equal(response_format.json_schema.schema.properties.value.type, "array");
+          return Response.json({
+            id: "g",
+            model,
+            choices: [
+              {
+                index: 0,
+                message: { role: "assistant", content: JSON.stringify({ value: values }) },
+                finish_reason: "stop",
+              },
+            ],
+          });
+        },
+      }),
+    }
+  );
+  const listAgent = createManagedAgent(
+    ai.models,
+    { id: "list", name: "List" },
+    {
+      task: "structured",
+      models: ["fixture"],
+      instructions: "Return the list.",
+    }
+  );
+  const result = await ai.agentObject(
+    listAgent,
+    "List",
+    { kind: "platform" },
+    { safeSchema: z.array(z.string()) }
+  );
+  assert.deepEqual(result._unsafeUnwrap(), values);
+}
+void verify()
+  .then(verifyArrayOutput)
+  .catch((error) => {
+    console.error(error);
+    process.exitCode = 1;
+  });

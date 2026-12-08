@@ -22,7 +22,7 @@ import {
 } from "ai";
 import { err, ok } from "neverthrow";
 import type Replicate from "replicate";
-import type { ZodType, z } from "zod";
+import { type ZodType, z } from "zod";
 import { ServerError } from "../../utils/errors";
 import type { RequiredServiceActor } from "../base/base.actor";
 import type { ServerResult, ServerResultAsync } from "../base/base.dto";
@@ -578,17 +578,26 @@ export class AIService<MastraInstance extends Mastra> extends BaseService<
         async () => {
           const agent = typeof target === "string" ? this.getMastra().getAgent(target) : target;
           repairBudget(policy.repairBudget);
-          const managed = managedAgentOptions(this.models, agent, options, policy.safeSchema);
+          // A native Mastra array stream drops primitive elements. Use an object on the wire
+          // so model-level validation and the final parsed result see the same value.
+          const wrapped = policy.safeSchema.type !== "object";
+          const wireSchema = wrapped ? z.object({ value: policy.safeSchema }) : policy.safeSchema;
+          const managed = managedAgentOptions(this.models, agent, options, wireSchema);
           const result = await agent.generate(input, {
             ...managed,
-            structuredOutput: { schema: policy.safeSchema, errorStrategy: "strict" },
+            structuredOutput: { schema: wireSchema, errorStrategy: "strict" },
           });
           const prompt = agentPolicy(agent);
           return validateOutput<T>(
             this.models,
             { ...prompt, ...policy },
             { instructions: prompt.instructions, input },
-            result.object,
+            wrapped &&
+              typeof result.object === "object" &&
+              result.object !== null &&
+              "value" in result.object
+              ? result.object.value
+              : result.object,
             options.abortSignal
           );
         }

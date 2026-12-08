@@ -54,6 +54,7 @@ export async function validateOutput<T extends ZodType>(
         task: policy.task,
         models: policy.repairModels ?? policy.models,
         primaryRetries: policy.primaryRetries,
+        adjustForHealth: policy.adjustForHealth,
       },
       taskContext,
       safeValue: safe.data,

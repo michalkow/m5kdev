@@ -83,6 +83,10 @@ function measurements(raw: unknown, metadata: unknown): Partial<AttemptEnd> {
     traceId: string(provider.traceId),
   };
 }
+function modelUnavailable(error: unknown) {
+  const { statusCode, status, code } = record(error);
+  return (statusCode ?? status ?? code) === 404;
+}
 function retryable(error: unknown, signal?: AbortSignal) {
   if (signal?.aborted || (error instanceof Error && error.name === "AbortError")) return false;
   const object = record(error);
@@ -261,7 +265,11 @@ export class ManagedModels {
           } catch (error) {
             await end({ status: signal?.aborted ? "cancelled" : "failed" });
             const transient = retryable(error, signal);
-            if (!transient && !(error instanceof SafeOutputError)) throw error;
+            if (
+              signal?.aborted ||
+              (!transient && !modelUnavailable(error) && !(error instanceof SafeOutputError))
+            )
+              throw error;
             if (transient && retry < limit) continue;
             exhausted();
             if (index === models.length - 1) throw error;
