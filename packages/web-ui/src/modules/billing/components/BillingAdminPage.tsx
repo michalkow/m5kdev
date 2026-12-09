@@ -353,7 +353,11 @@ export function BillingAdminPage({
             // Deprecated migration control: existing exemptions may be cleared, never newly assigned here.
             isDisabled={setExempt.isPending || !item.billingExempt}
             onChange={(next) => {
-              if (!next && !hasAccessStatus(item)) {
+              if (
+                !next &&
+                (!hasAccessStatus(item) ||
+                  (item.access.state === "ready" && item.access.value.source.kind === "test_plan"))
+              ) {
                 openDialog({ kind: "clearExempt", row: item });
                 return;
               }
