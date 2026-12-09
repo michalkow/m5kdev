@@ -378,8 +378,9 @@ schema, ownership handling and client integration are Manual / Conditional.
 ## 0.50.0 upgrades
 
 1. [Managed AI and monthly allowances](../guides/v0.50.0-managed-ai-migration.md)
+2. [Test plans and Product access](../guides/v0.50.0-test-plan-product-access-migration.md)
 
-AI consumers must migrate prompt factories, attribution and native Agent calls before adopting the new runtime.
+AI consumers must migrate prompt factories, attribution and native Agent calls before adopting the new runtime. Billing consumers must export `billingTestPlanAssignments`, apply that additive migration before the new server starts, and deploy the server before or with the upgraded web bundle. There is no registry `id` for either upgrade.
 
 ## Package rule
 

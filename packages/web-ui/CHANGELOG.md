@@ -1,5 +1,19 @@
 # @m5kdev/web-ui
 
+## 0.50.0
+
+### Minor Changes
+
+- 72631fd: Define Agent instructions and ordered chat, structured output and research model selections in synchronous prompt factories. Render prompt templates without logging their content. Meter direct OpenRouter and native Mastra operations, including background Memory calls, and enforce optional monthly USD allowances. Validate structured output in separate safe and strict stages with budgeted repairs. Migrate scored model presets and duplicate Agent APIs to ordered task lists and native results. Stream tentative replies to Conversation and headless clients with explicit partial preservation. Starter includes an attributed link-extraction command and opt-in allowance enforcement. The Support documentation assistant uses managed Agent execution with per-step Support reservations.
+- 9c0bde7: Add organization Test plans for internal testing without Stripe and Product access diagnostics showing effective sources, bundles, capabilities, and per-experience availability. Enforce configured experience product ceilings in service, transport, and frontend checks while preserving neutral API/MCP access and legacy exemptions during migration. Billing consumers must register and migrate the new assignment table, then deploy the server before or together with the upgraded web bundle. Include the assignment export in generated app schemas; consumers generate their own migrations. Starter's separate generated migrations capture assignment storage and pre-existing Support guest schema drift, with a populated-target rollout gate for the Support changes.
+
+### Patch Changes
+
+- Updated dependencies [72631fd]
+- Updated dependencies [9c0bde7]
+  - @m5kdev/commons@0.50.0
+  - @m5kdev/frontend@0.50.0
+
 ## 0.49.0
 
 ### Minor Changes

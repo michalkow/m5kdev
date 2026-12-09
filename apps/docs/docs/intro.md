@@ -288,6 +288,18 @@ working after the package upgrade. There is no Drizzle migration.
 
 - [Support documentation search](/guides/v0.48.0-support-documentation-search-migration)
 
+## Upgrading to 0.50.0 {#upgrade-0-50-0}
+
+Complete 0.48.0 first. Apps that register Support also complete
+[Private Guest Support](/guides/v0.49.0-guest-support-migration) before generating
+schema. AI consumers change prompt factories and native Agent calls. Billing
+consumers export `billingTestPlanAssignments` and apply that additive migration
+before the new server starts, then deploy the server before or with the web
+bundle. Package installation does not write the table or rewrite prompts.
+
+- [Managed AI and monthly allowances](/guides/v0.50.0-managed-ai-migration)
+- [Test plans and Product access](/guides/v0.50.0-test-plan-product-access-migration)
+
 New apps: [CLI package](/packages/cli). Deploy: [Fly.io](/guides/fly-deploy).
 
 ## Read by module

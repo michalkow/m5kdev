@@ -637,7 +637,7 @@ Experience product ceilings apply in frontend snapshots and backend service/tRPC
 | `billing.setAdminTestPlan` | Admin-only assign/switch/remove with `organizationId` and nullable `testPlanName` |
 | `billing.getAdminProductAccess` | Admin-only source, independent Subscription and per-Experience diagnostics, with no Stripe API calls |
 
-Before deploying Billing consumers, include `billingTestPlanAssignments` in their app schema and generate/apply the additive migration through the app's normal database commands. See the [repository adoption guide](https://github.com/michalkow/m5kdev/blob/main/docs/test-plan-adoption.md) for exact exports, rollout and verification. Legacy deletion is tracked in [#167](https://github.com/michalkow/m5kdev/issues/167) after every app migrates; this release retains compatibility.
+Before deploying Billing consumers, include `billingTestPlanAssignments` in their app schema and generate/apply the additive migration through the app's normal database commands. Follow [Test plans and Product access in 0.50.0](/guides/v0.50.0-test-plan-product-access-migration). Legacy deletion is tracked in [#167](https://github.com/michalkow/m5kdev/issues/167) after every app migrates; this release retains compatibility.
 
 ## Frontend and UI
 
@@ -705,6 +705,7 @@ constructed in app code with your secret key. Include
 - [Organization Stripe paywall and opt-in Seat billing in 0.38.0](/guides/v0.38.0-billing-org-paywall-migration)
 - [Billing Coupons, sandbox Stripe Customer, and required catalog environment in 0.38.11](/guides/v0.38.11-billing-coupon-sandbox-customer-migration)
 - [Organization billingExempt overlay in 0.38.13](/guides/v0.38.13-organization-billing-exempt-migration)
+- [Test plans and Product access in 0.50.0](/guides/v0.50.0-test-plan-product-access-migration)
 - [Subscription per Stripe environment in 0.38.15](/guides/v0.38.15-subscription-per-stripe-environment-migration)
 - [Trial days per Price in 0.38.20](/guides/v0.38.20-billing-trial-days-per-price-migration)
 - [Organization allowCardlessTrial overlay in 0.38.21](/guides/v0.38.21-organization-allow-cardless-trial-migration)
