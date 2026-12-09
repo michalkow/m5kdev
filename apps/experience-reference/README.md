@@ -2,8 +2,7 @@
 
 This private test app serves **one compiled SPA** through the real Kernel. Alpha
 Reports and Partner Reports reuse the reports product/workflow; Beta Assistant
-owns a different shell. Membership, Plan/Bundles/Capabilities and Grants continue
-to authorize the same server operation independently of the selected brand.
+owns a different shell. Membership, Test-plan/Subscription Bundles and Grants authorize operations; configured product ceilings keep each Experience distinct even for a full-suite Organization.
 It is outside Starter and is never copied into generated apps.
 
 Build the affected framework packages first, then:
@@ -71,3 +70,10 @@ initiation uses private JSON POST before provider navigation, including shared A
 Only the external provider authorization/token and Stripe boundaries are recorded;
 actual callbacks, token consumption, cookies, resource state and reconciliation use
 the real Kernel, PG and Redis. No public test-control routes are exposed. They contain disposable test data only.
+
+
+## Internal Test-plan verification
+
+The reference catalog opts into product ceilings and internal Reports/Assistant/Suite Test plans. The admin journey uses `admin@example.test` with the same synthetic password as the member fixture, assigns/removes access through the real compiled admin page, inspects Product access, and repairs a retired assignment. These credentials exist only in the disposable fixture. Member journeys prove distinct products, neutral access and preservation of the legacy exemption.
+
+Run `node scripts/verify-test-plans.mjs` from the repository root with explicitly owned loopback `TEST_DATABASE_URL` / `TEST_REDIS_URL` (and `PLAYWRIGHT_CHANNEL=chrome` when needed). It builds the packages/SPA and runs the Test-plan journey in both topologies. Add `--built` to reuse current builds or `--full` for the whole reference suite. Artifacts default to `/tmp/m5kdev-test-plan-reference`; fixture pools, schema and Workflow workers are closed per run. Shut down the local PostgreSQL/Redis processes you supplied afterwards.

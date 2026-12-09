@@ -124,6 +124,7 @@ export const organizations = appDatabaseSchema.table("organizations", {
   currency: text("currency"),
   stripeCustomerId: text("stripe_customer_id").unique(),
   stripeSandboxCustomerId: text("stripe_sandbox_customer_id").unique(),
+  /** @deprecated Migration-only; remove after all apps migrate: docs/agents/test-plan-migration.md and issue #167. */
   billingExempt: boolean("billing_exempt").notNull().default(false),
   allowCardlessTrial: boolean("allow_cardless_trial").notNull().default(false),
   cardlessTrialConsumed: jsonb("cardless_trial_consumed")

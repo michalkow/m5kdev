@@ -13,10 +13,10 @@ Organization Entitlements (ADR-0034).
 
 | Package | What it owns |
 | --- | --- |
-| `@m5kdev/commons` | `StripePlan` / `StripePlansConfig` types, billing schema, plan utilities, Capability catalog helpers. |
-| `@m5kdev/backend` | `BillingModule`: `subscriptions` table, repository, `BillingService`, `BillingPermissionService`, Stripe HTTP, tRPC procedures. |
+| `@m5kdev/commons` | `StripePlan`, `TestPlan`, `ProductBundles` and catalog types, billing schemas, plan utilities and Capability helpers. |
+| `@m5kdev/backend` | `BillingModule`: `subscriptions` and `billingTestPlanAssignments` tables, repository, `BillingService`, `BillingPermissionService`, Stripe HTTP, tRPC procedures. |
 | `@m5kdev/frontend` | `BillingProvider`, `useSubscription`, `EntitlementProvider`, `useEntitlements`. |
-| `@m5kdev/web-ui` | `BillingPaywallProvider`, `EntitlementGate`, `BillingRouter`, plan select pages, invoice page, beta page, `BillingAdminRouter`. |
+| `@m5kdev/web-ui` | `BillingPaywallProvider`, `EntitlementGate`, `BillingRouter`, plan select pages, invoice page, beta page, `BillingAdminRouter` and `BillingProductAccessPanel`. |
 
 ## Plan configuration
 
@@ -102,15 +102,11 @@ sign-up), Billing falls back to the default Price.
 
 ## Organization Entitlements
 
-Billing owns Organization Entitlements. There is no Entitlement Backend Module,
-no Entitlement tables, and no Stripe Entitlements API. A Grant never creates a
+Billing owns Organization Entitlements. There is no separate Entitlement Backend Module or Stripe Entitlements API. Internal Test-plan selections live in the Billing-owned `billing_test_plan_assignments` table, independently of Stripe Subscription state. A Grant never creates a
 Capability. See ADR-0034 (`docs/adr/0034-billing-owns-organization-entitlements.md`).
 
 App shared defines Capability keys and immutable Bundles. Each Plan names 1..N
-Bundle revisions. At evaluation time, a current-environment ACCESS_STATUS
-Subscription contributes those Bundles (the Assignment is derived, not stored).
-`billingExempt` allows every Capability currently in the catalog, including keys
-added after the flag. Otherwise the Capability is denied. Apps that omit Billing
+Bundle revisions. A selected internal Test plan supplies its Bundles in the current Billing environment and overrides Subscription/legacy rights. Without one, a qualifying Subscription supplies its Plan Bundles or an existing legacy `billingExempt` Organization retains the full catalog until explicitly migrated. Otherwise the Capability is denied. Experience-bound evaluation intersects those rights with the configured product ceiling. Apps that omit Billing
 (Starter) stay Grant-only.
 
 ```ts
@@ -185,7 +181,7 @@ Grant `FORBIDDEN` has no Entitlement context. Unknown Capability keys are
 
 `skipPlanCheck` on `BillingProvider` is chrome only: it skips the Plan page and
 does not mark Capabilities allowed. `billingExempt` is the Organization overlay
-that allows the full catalog.
+retained temporarily for existing exempt Organizations. New internal testing uses Test plans.
 
 ### tRPC Capability metadata
 
@@ -526,8 +522,7 @@ succeeds if Stripe is down; the paywall shows until a Subscription exists.
   includes current-environment `active`, `trialing`, and `past_due`. A sandbox
   ACCESS_STATUS does not grant production (ADR-0024).
 - `evaluate`, `requireAll`, `snapshot` — Organization Entitlements from the
-  current-environment Plan Bundles, or the full catalog when `billingExempt`.
-  Unknown Capability keys error. Jobs call `requireAll`.
+  the selected Test plan, legacy exemption or qualifying current-environment Subscription. Experience-bound calls apply the product ceiling; neutral calls omit it. Unknown Capability keys error. Jobs call `requireAll` with trusted Experience context when appropriate.
 - `adjustBillableSeats` — Seat billing quantity (no-op when Seat billing is off).
 - `cancelOrganizationSubscription` — cancel in Stripe, keep the Customer.
 - AdminActor Billing Module admin (ADR-0022, ADR-0023): list Organizations and Coupons,
@@ -535,7 +530,7 @@ succeeds if Stripe is down; the paywall shows until a Subscription exists.
   Subscription on a catalog Price with either a Trial (Admin-entered days,
   pre-filled from `resolveTrialDays` for the selected Price) or a Coupon, apply /
   replace / remove one Coupon on an existing Subscription (Price unchanged),
-  cancel, toggle `billingExempt` (UI copy: Skip subscription check), and on a
+  cancel, assign/remove an internal Test plan, inspect Product access, clear an existing deprecated `billingExempt` flag, and on a
   card-on catalog toggle `allowCardlessTrial` (UI copy: Disable credit card check).
   Turning `allowCardlessTrial` on starts at most one cardless Trial in this Stripe
   environment. Clearing it keeps Trial; after consume, the Owner is gated to Billing
@@ -610,12 +605,31 @@ AdminActor is not in that Organization.
 | `billing.listAdminCoupons` | Valid Coupons in the Stripe account |
 | `billing.createAdminCustomer` | Create the Stripe Customer when missing (Owner email) |
 | `billing.setAdminOrganizationCurrency` | Set currency only when it is null (owned-Organization lock applies) |
-| `billing.setAdminBillingExempt` | Set `billingExempt` (Skip subscription check). Does not require a Subscription |
+| `billing.setAdminBillingExempt` | Deprecated compatibility API. New UI exemptions are disabled; existing ones can be cleared after migration |
 | `billing.setAdminAllowCardlessTrial` | Set `allowCardlessTrial` (Disable credit card check). Card-on catalogs only; starts at most one cardless Trial per Stripe environment |
 | `billing.createAdminSubscription` | Catalog Price plus a Trial (`trialDays`) or a Coupon (`couponId`) when there is no Subscription; no card requires one of them (Coupon at 100%) |
 | `billing.applyAdminCoupon` | Apply or replace the single Coupon on the Subscription |
 | `billing.removeAdminCoupon` | Clear the Coupon (never cancels) |
 | `billing.cancelAdminSubscription` | Cancel immediately or at period end |
+
+## Internal Test plans and Product access
+
+Test plans are reserved for internal testing, without Stripe provisioning. Real customers use Stripe Trials or discounts, including 100% discounts when appropriate. Add app-authored `testPlans: [{ name, bundles }]` and optional `productBundles: { productKey: [bundleName] }` beside the entitlement catalog. References are boot-validated; Test plans never contain Stripe identifiers or appear in Checkout options. An assignment is unique per Organization and Billing environment and affects all Members.
+
+At `/admin/billing`, choose a Test plan in the Organization row, then open **Product access**. The panel shows the effective source/plan, environment, included Bundles/Capabilities and each Experience's available, partially available or unavailable state with an explanation. Loading, infrastructure errors and configuration errors remain distinct from denial. A missing stored Test-plan definition blocks member access while leaving admin recovery controls usable.
+
+The independent Stripe Subscription remains visible; assignment/removal never creates, cancels or discounts it and never stops charges. Removing a Test plan restores the legacy exemption or qualifying Subscription, otherwise normal access restrictions apply. Clear an old exemption explicitly after verifying its replacement so removing the Test plan cannot restore a hidden full-access fallback.
+
+Experience product ceilings apply in frontend snapshots and backend service/tRPC capability checks, including full-suite plans. Partial product access remains usable; a product ceiling is not an all-capabilities entry requirement. Alternate brands of one product share the same ceiling. Omitting `productBundles` preserves existing unrestricted consumers. Neutral API/MCP calls retain Organization Entitlements and resource Grants, without a fabricated browser Experience.
+
+| Procedure | Description |
+| --- | --- |
+| `billing.getOrganizationAccess` | Effective organization/product access for the current member context |
+| `billing.listAdminTestPlans` | Admin-only internal catalog, separate from Stripe plans |
+| `billing.setAdminTestPlan` | Admin-only assign/switch/remove with `organizationId` and nullable `testPlanName` |
+| `billing.getAdminProductAccess` | Admin-only source, independent Subscription and per-Experience diagnostics, with no Stripe API calls |
+
+Before deploying Billing consumers, include `billingTestPlanAssignments` in their app schema and generate/apply the additive migration through the app's normal database commands. See the [repository adoption guide](https://github.com/michalkow/m5kdev/blob/main/docs/test-plan-adoption.md) for exact exports, rollout and verification. Legacy deletion is tracked in [#167](https://github.com/michalkow/m5kdev/issues/167) after every app migrates; this release retains compatibility.
 
 ## Frontend and UI
 
@@ -625,14 +639,14 @@ shows, the wrap adds Organization Select, the impersonation banner, and a link
 to Admin panel (`/admin`) for User-role admin on their own session. Do not put
 `AuthAdminRouter` inside that wrap. There is no session skip of the paywall;
 `skipPlanCheck` still bypasses it for the whole app and ignores `billingExempt`.
-An exempt Organization also skips the subscription query. When
+`BillingProvider` reads authoritative effective access and queries the actual Subscription only for subscription-backed access. Test-plan and legacy access do not fabricate a Subscription; `useSubscription().data` is null for those overrides. When
 `ownerMustAddPaymentMethod` is true, `BillingPaywallProvider` shows a full-page
 Billing Portal prompt instead of the app.
 
 Product chrome that depends on Capabilities wraps `EntitlementProvider` and
 `EntitlementGate`. `skipPlanCheck` does not force Capabilities allowed; the
 snapshot and `.requireEntitlements` remain the authority. `billingExempt`
-Organizations receive every catalog Capability on that snapshot.
+Organizations retain organization-wide catalog rights until migrated, but snapshots still apply an explicitly configured Experience product ceiling.
 
 `@m5kdev/web-ui` provides `BillingRouter` with
 `BillingPlanSelect` (1..N Plans), `BillingSinglePlanSelect`, `BillingInvoicePage`,

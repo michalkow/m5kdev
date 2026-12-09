@@ -31,15 +31,23 @@ export function useReference() {
     }
   };
   const refreshSubscription = () =>
-    queryClient.invalidateQueries(
-      trpc.billing.getActiveSubscription.queryFilter({ organizationId })
-    );
+    Promise.all([
+      queryClient.invalidateQueries(
+        trpc.billing.getActiveSubscription.queryFilter({ organizationId })
+      ),
+      queryClient.invalidateQueries(
+        trpc.billing.getOrganizationAccess.queryFilter({ organizationId })
+      ),
+    ]);
   const refresh = () =>
     Promise.all([
       queryClient.invalidateQueries(
         trpc.billing.getActiveSubscription.queryFilter({ organizationId })
       ),
       queryClient.invalidateQueries(trpc.billing.getEntitlements.queryFilter({ organizationId })),
+      queryClient.invalidateQueries(
+        trpc.billing.getOrganizationAccess.queryFilter({ organizationId })
+      ),
     ]);
   return {
     preferences: preferences.data,

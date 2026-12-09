@@ -1,6 +1,7 @@
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import type { ExperienceRegistryConfig } from "@m5kdev/commons/modules/app/experience.schema";
 import {
   booleanCapability,
   composeCapabilities,
@@ -568,6 +569,7 @@ async function bootBilling(options: {
   outputDirectory: string;
   stripe: Stripe;
   catalog?: ResolvedStripePlans;
+  experiences?: ExperienceRegistryConfig;
   checkoutSessionCreate?: Partial<Stripe.Checkout.SessionCreateParams>;
   billingPortalSessionCreate?: Partial<Stripe.BillingPortal.SessionCreateParams>;
 }): Promise<BillingService> {
@@ -575,10 +577,12 @@ async function bootBilling(options: {
     {
       db: { client: options.client },
       schema: { ...authTables, ...billingTables },
-      app: {
-        name: "Legacy Billing",
-        urls: { web: "https://billing.example.test", api: "https://billing.example.test" },
-      },
+      app: options.experiences
+        ? { experiences: options.experiences }
+        : {
+            name: "Legacy Billing",
+            urls: { web: "https://billing.example.test", api: "https://billing.example.test" },
+          },
       email: {
         mode: "store",
         from: "no-reply@example.com",
@@ -3681,7 +3685,10 @@ describe("BillingService Organization Entitlements", () => {
       adminCtx()
     );
     const list = (await billing.listAdminOrganizationBilling({}, adminCtx()))._unsafeUnwrap();
-    expect(list.rows[0]?.access.source).toEqual({ kind: "test_plan", planName: "Knowledge test" });
+    expect(list.rows[0]?.access.value.source).toEqual({
+      kind: "test_plan",
+      planName: "Knowledge test",
+    });
     expect(list.rows[0]?.subscription?.id).toBe("sub_real");
     const removed = (
       await billing.setAdminTestPlan({ organizationId: ORG_ID, testPlanName: null }, adminCtx())
@@ -3778,6 +3785,55 @@ describe("BillingService Organization Entitlements", () => {
     );
   });
 
+  it("explains partial and available product access without contacting Stripe or hiding the real Subscription", async () => {
+    await insertOrgSubscription(client, {
+      id: "sub_real",
+      environment: "production",
+      status: "active",
+    });
+    const stripe = createStripeStub({});
+    const billing = await bootBilling({
+      client,
+      templates: requiredTemplates,
+      outputDirectory,
+      stripe,
+      experiences: experienceConfig,
+      catalog: entitledCatalog({
+        testPlans: [{ name: "Basic test", bundles: ["brain@1"] }],
+        productBundles: { radar: ["knowledge@1"], horeka: ["brain@1"] },
+      }),
+    });
+    await billing.setAdminTestPlan(
+      { organizationId: ORG_ID, testPlanName: "Basic test" },
+      adminCtx()
+    );
+    const details = (
+      await billing.getAdminProductAccess({ organizationId: ORG_ID }, adminCtx())
+    )._unsafeUnwrap();
+    expect(details).toMatchObject({
+      environment: "production",
+      access: {
+        state: "ready",
+        value: {
+          source: { kind: "test_plan", planName: "Basic test" },
+          bundles: ["brain@1"],
+          allowedCapabilities: ["resources.analyze"],
+        },
+      },
+      subscription: { id: "sub_real", plan: "pro" },
+    });
+    expect(details.experiences.map(({ id, state }) => ({ id, state }))).toEqual([
+      { id: "radar", state: "partial" },
+      { id: "horeka", state: "available" },
+      { id: "partner", state: "partial" },
+    ]);
+    expect(stripe.customers.retrieve).not.toHaveBeenCalled();
+    expect(stripe.subscriptions.list).not.toHaveBeenCalled();
+    expect(
+      (await billing.getAdminProductAccess({ organizationId: ORG_ID }, ownerCtx())).isErr()
+    ).toBe(true);
+  });
+
   it("fails safely when a stored Test plan has been removed from the catalog", async () => {
     await drizzle(client)
       .update(authTables.organizations)
@@ -3807,6 +3863,13 @@ describe("BillingService Organization Entitlements", () => {
     expect(denied.isErr() && denied.error.code).toBe("BAD_REQUEST");
     const snapshot = await changed.snapshot(memberCtx());
     expect(snapshot.isErr()).toBe(true);
+    const listed = await changed.listAdminOrganizationBilling({}, adminCtx());
+    expect(listed.isOk()).toBe(true);
+    expect(listed._unsafeUnwrap().rows[0]?.access).toMatchObject({
+      state: "error",
+      reason: "unknown_test_plan",
+      testPlanName: "Knowledge test",
+    });
     await changed.setAdminTestPlan({ organizationId: ORG_ID, testPlanName: null }, adminCtx());
     expect((await changed.requireAll(memberCtx().actor, ["typeorb.publish"])).isOk()).toBe(true);
   });

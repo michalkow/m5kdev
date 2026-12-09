@@ -24,4 +24,23 @@ export async function prepareExperienceTables(client: Pool, schema: Record<strin
       `CREATE TABLE "${namespace}"."${config.name}" (${[...columns, ...config.uniqueConstraints.map((c) => `CONSTRAINT "${c.name}" UNIQUE (${c.columns.map((column) => `"${column.name}"`).join(",")})`)].join(",")})`
     );
   }
+  // Reproduce indexes from the real model, including assignment uniqueness and partial Subscription indexes.
+  for (const table of Object.values(schema)) {
+    if (!is(table, PgTable)) continue;
+    const config = getTableConfig(table);
+    for (const index of config.indexes) {
+      const definition = index.config;
+      const columns = definition.columns.map((column) => {
+        if (is(column, SQL)) return dialect.sqlToQuery(column).sql;
+        if ("name" in column && typeof column.name === "string") return `"${column.name}"`;
+        throw new Error("Unsupported reference index column");
+      });
+      const where = definition.where
+        ? ` WHERE ${dialect.sqlToQuery(definition.where).sql.replaceAll(`"${namespace}"."${config.name}".`, "")}`
+        : "";
+      await client.query(
+        `CREATE ${definition.unique ? "UNIQUE " : ""}INDEX "${definition.name}" ON "${namespace}"."${config.name}" (${columns.join(",")})${where}`
+      );
+    }
+  }
 }

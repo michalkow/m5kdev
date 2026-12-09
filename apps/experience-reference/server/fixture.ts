@@ -54,6 +54,7 @@ const schema = {
   accountClaims: authTables.accountClaims,
   accountClaimMagicLinks: authTables.accountClaimMagicLinks,
   subscriptions: billingTables.subscriptions,
+  billingTestPlanAssignments: billingTables.billingTestPlanAssignments,
   files: fileTables.files,
   connect: connectTables.connect,
   workflows: workflowTables.workflows,
@@ -129,10 +130,24 @@ export async function bootReference(topology: "local" | "shared") {
       userId: "person",
       password: await hashPassword("Reference-Password-123"),
     });
+    await orm.insert(authTables.users).values({
+      id: "internal_admin",
+      name: "Internal admin",
+      email: "admin@example.test",
+      emailVerified: true,
+      role: "admin",
+    });
+    await orm.insert(authTables.accounts).values({
+      id: "admin_credential",
+      providerId: "credential",
+      accountId: "internal_admin",
+      userId: "internal_admin",
+      password: await hashPassword("Reference-Password-123"),
+    });
     const trialCustomers = new Set<string>();
     const checkoutSessions = new Map<string, Record<string, unknown>>();
     const customerPlans = new Map<string, string>();
-    const orgs = ["reports", "combined", "unpaid", "exempt", "denied"];
+    const orgs = ["reports", "combined", "unpaid", "exempt", "denied", "invalid", "testing"];
     for (const id of orgs) {
       await orm.insert(authTables.organizations).values({
         id: `org_${id}`,
@@ -167,7 +182,7 @@ export async function bootReference(topology: "local" | "shared") {
           role: "member",
         });
       }
-      if (id !== "unpaid" && id !== "exempt")
+      if (!["unpaid", "exempt", "testing"].includes(id))
         customerPlans.set(`cus_${id}`, id === "reports" ? "price_reports" : "price_combined");
     }
     const creates: { kind: string; params: URLSearchParams }[] = [];
@@ -616,8 +631,14 @@ export async function bootReference(topology: "local" | "shared") {
     await built.start({ listen: false });
     for (const id of orgs.filter((id) => customerPlans.has(`cus_${id}`)))
       (await billing.syncStripeData({ customerId: `cus_${id}` }))._unsafeUnwrap();
+    await orm.insert(billingTables.billingTestPlanAssignments).values({
+      organizationId: "org_invalid",
+      environment: "sandbox",
+      testPlanName: "Retired test",
+    });
     return {
       built,
+      billing,
       pool,
       orm,
       port,

@@ -92,7 +92,7 @@ export function BillingProvider({
 
   if (!effectiveAccess.hasAccess) return planPage;
 
-  // Legacy exemption is migration-only; see docs/agents/test-plan-migration.md.
+  // Legacy exemption is migration-only until #167; see docs/agents/test-plan-migration.md.
   if (
     effectiveAccess.source.kind === "test_plan" ||
     effectiveAccess.source.kind === "legacy_exemption"

@@ -19,6 +19,12 @@ export const catalog: ResolvedStripePlans = {
     }),
     { "reports@1": ["reports.publish"], "assistant@1": ["assistant.use"] }
   ),
+  productBundles: { reports: ["reports@1"], assistant: ["assistant@1"] },
+  testPlans: [
+    { name: "Reports test", bundles: ["reports@1"] },
+    { name: "Assistant test", bundles: ["assistant@1"] },
+    { name: "Suite test", bundles: ["reports@1", "assistant@1"] },
+  ],
   plans: [
     {
       name: "Reports",

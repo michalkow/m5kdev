@@ -28,6 +28,7 @@ import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { NuqsTable, type NuqsTableColumn } from "../../table/components/NuqsTable";
 import useNuqsTable from "../../table/hooks/useNuqsTable";
+import { BillingProductAccessPanel } from "./BillingProductAccessPanel";
 
 type BillingAdminRow =
   inferRouterOutputs<BackendTRPCRouter>["billing"]["listAdminOrganizationBilling"]["rows"][number];
@@ -134,6 +135,7 @@ export function BillingAdminPage({
   const trpc = useAppTRPC<BackendTRPCRouter>();
   const queryClient = useQueryClient();
   const [dialog, setDialog] = useState<BillingAdminDialog | null>(null);
+  const [accessOrganizationId, setAccessOrganizationId] = useState<string | null>(null);
   const [currency, setCurrency] = useState("");
   const [priceId, setPriceId] = useState("");
   const [couponId, setCouponId] = useState("");
@@ -166,6 +168,7 @@ export function BillingAdminPage({
         [
           trpc.billing.listAdminOrganizationBilling.queryKey(),
           trpc.billing.getOrganizationAccess.queryKey(),
+          trpc.billing.getAdminProductAccess.queryKey(),
           trpc.billing.getEntitlements.queryKey(),
           trpc.billing.getActiveSubscription.queryKey(),
         ].map((queryKey) => queryClient.invalidateQueries({ queryKey }))
@@ -245,22 +248,43 @@ export function BillingAdminPage({
     {
       id: "accessSource",
       header: t("web-ui:billing.admin.accessSource"),
-      cell: ({ row }) => (
-        <div className="space-y-1">
-          <Chip variant="soft">
-            {t(`web-ui:billing.admin.accessSource.${row.original.access.source.kind}`)}
-          </Chip>
-          {"planName" in row.original.access.source ? (
-            <p>{row.original.access.source.planName}</p>
-          ) : null}
-        </div>
-      ),
+      cell: ({ row }) => {
+        const evaluation = row.original.access;
+        return (
+          <div className="space-y-1">
+            <Chip variant="soft">
+              {evaluation.state === "error"
+                ? t("web-ui:billing.admin.availability.error")
+                : t(`web-ui:billing.admin.accessSource.${evaluation.value.source.kind}`)}
+            </Chip>
+            {evaluation.state === "error" ? (
+              <p>{evaluation.testPlanName}</p>
+            ) : "planName" in evaluation.value.source ? (
+              <p>{evaluation.value.source.planName}</p>
+            ) : null}
+            <Button
+              size="sm"
+              variant="secondary"
+              onPress={() => setAccessOrganizationId(row.original.organizationId)}
+            >
+              {t("web-ui:billing.admin.productAccess")}
+            </Button>
+          </div>
+        );
+      },
     },
     {
       id: "testPlan",
       header: t("web-ui:billing.admin.testPlan"),
       cell: ({ row }) => {
-        const source = row.original.access.source;
+        const evaluation = row.original.access;
+        const source = evaluation.state === "ready" ? evaluation.value.source : undefined;
+        const selectedPlan =
+          evaluation.state === "error"
+            ? evaluation.testPlanName
+            : source?.kind === "test_plan"
+              ? source.planName
+              : null;
         return (
           <div className="min-w-52 space-y-1">
             <p className="text-xs text-muted">{t("web-ui:billing.admin.testPlanInternal")}</p>
@@ -270,8 +294,8 @@ export function BillingAdminPage({
               <Select
                 aria-label={t("web-ui:billing.admin.testPlan")}
                 selectedKey={
-                  source.kind === "test_plan"
-                    ? `test:${source.planName}`
+                  selectedPlan !== null
+                    ? `test:${selectedPlan}`
                     : `subscription:${row.original.organizationId}`
                 }
                 isDisabled={testPlansQuery.isPending || setTestPlan.isPending}
@@ -297,6 +321,12 @@ export function BillingAdminPage({
                       {t("web-ui:billing.admin.noTestPlan")}
                       <ListBox.ItemIndicator />
                     </ListBox.Item>
+                    {selectedPlan &&
+                    !testPlansQuery.data?.some((plan) => plan.name === selectedPlan) ? (
+                      <ListBox.Item id={`test:${selectedPlan}`} textValue={selectedPlan} isDisabled>
+                        {selectedPlan}
+                      </ListBox.Item>
+                    ) : null}
                     {(testPlansQuery.data ?? []).map((plan) => (
                       <ListBox.Item key={plan.name} id={`test:${plan.name}`} textValue={plan.name}>
                         {plan.name}
@@ -573,6 +603,27 @@ export function BillingAdminPage({
         hideFilters
       />
 
+      <Modal
+        isOpen={Boolean(accessOrganizationId)}
+        onOpenChange={(open) => !open && setAccessOrganizationId(null)}
+      >
+        <Modal.Backdrop>
+          <Modal.Container>
+            <Modal.Dialog className="sm:max-w-2xl">
+              <Modal.CloseTrigger />
+              <Modal.Header>
+                <Modal.Heading>{t("web-ui:billing.admin.productAccess")}</Modal.Heading>
+              </Modal.Header>
+              <Modal.Body>
+                {accessOrganizationId ? (
+                  <BillingProductAccessPanel organizationId={accessOrganizationId} />
+                ) : null}
+              </Modal.Body>
+            </Modal.Dialog>
+          </Modal.Container>
+        </Modal.Backdrop>
+      </Modal>
+
       <Modal isOpen={Boolean(dialog)} onOpenChange={(open) => !open && setDialog(null)}>
         <Modal.Backdrop>
           <Modal.Container>
@@ -591,7 +642,14 @@ export function BillingAdminPage({
               </Modal.Header>
               <Modal.Body className="space-y-4">
                 {dialog?.kind === "clearExempt" ? (
-                  <p className="text-sm">{t("web-ui:billing.admin.skipCheckOffWarn")}</p>
+                  <p className="text-sm">
+                    {t(
+                      dialog.row.access.state === "ready" &&
+                        dialog.row.access.value.source.kind === "test_plan"
+                        ? "web-ui:billing.admin.skipCheckOffTestPlan"
+                        : "web-ui:billing.admin.skipCheckOffWarn"
+                    )}
+                  </p>
                 ) : null}
                 {dialog?.kind === "currency" ? (
                   <Select

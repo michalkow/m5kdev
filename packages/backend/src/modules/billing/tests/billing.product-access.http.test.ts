@@ -112,7 +112,7 @@ it.each([false, true])(
         await f.billing.listAdminOrganizationBilling({}, admin)
       )._unsafeUnwrap();
       expect(
-        stillAssigned.rows.find((row) => row.organizationId === "org_one")?.access.source
+        stillAssigned.rows.find((row) => row.organizationId === "org_one")?.access.value.source
       ).toEqual({ kind: "test_plan", planName: "Reports test" });
       // A real qualifying Subscription uses the same ceiling after Test-plan removal.
       f.recordSubscription("cus_one");

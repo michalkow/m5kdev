@@ -1,6 +1,8 @@
 # Test-plan migration and legacy bypass removal
 
-This is the migration/removal plan for [ADR-0049](../adr/0049-test-plans-and-experience-product-boundaries.md). The decision is accepted; this document does not mean the runtime migration has shipped. `billingExempt` / “Skip subscription check” is deprecated for future use and retained temporarily to preserve existing access until every consuming app migrates.
+This is the migration/removal plan for [ADR-0049](../adr/0049-test-plans-and-experience-product-boundaries.md). The framework feature is implemented; consuming apps still need their own schema rollout and explicit Organization migrations. `billingExempt` / “Skip subscription check” is deprecated for future use and retained temporarily to preserve existing access until every consuming app migrates.
+
+Final retirement is tracked by [migration-contract issue #167](https://github.com/michalkow/m5kdev/issues/167), blocked by feature delivery and every consuming app’s migration sign-off. Do not close that issue or remove compatibility merely because the framework tests pass. See [adoption instructions](../test-plan-adoption.md).
 
 ## Checkpoints
 
@@ -35,3 +37,14 @@ Use a fresh repository-wide search for `billingExempt`, `billing_exempt`, `setAd
 - `skipPlanCheck` is the app-wide frontend chrome override, not the persisted organization blanket entitlement grant. It is not automatically deprecated or removed by this decision and must not become a substitute for Test-plan entitlements.
 - `allowCardlessTrial`, normal Stripe Trials/Coupons, environment-scoped Subscription records, and canonical MCP authentication remain supported. Remove only exemption-specific branches within those flows.
 - Historical database migrations/snapshots and changelogs are never rewritten to erase the old field. Legacy compatibility exists only until all apps migrate; its final removal is part of this plan.
+
+
+## Consuming-app sign-off inventory
+
+No consuming-app migration sign-off has been recorded by this framework change. Before closing #167, maintain an explicit inventory covering external/generated consumers as well as this repository:
+
+| App / deployment | Framework version | DB / schema (no credentials) | Exempt Organizations remaining | Replacement access verified | Deployed legacy readers/writers removed | Owner / sign-off |
+| --- | --- | --- | --- | --- | --- | --- |
+| Record each consuming app before retirement | Pending | Pending | Not measured | Pending | Pending | Pending |
+
+Keep historical guides clearly version-scoped. The active Billing guide and repository adoption guide direct new testing assignments to Test plans. Starter still omits BillingModule, so no Starter end-user behavior or guide locale changes are introduced by this framework-only access feature.

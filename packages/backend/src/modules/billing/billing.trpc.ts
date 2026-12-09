@@ -1,5 +1,6 @@
 import {
   activeSubscriptionSchema,
+  adminProductAccessSchema,
   applyAdminCouponInputSchema,
   billingAdminListInputSchema,
   billingAdminListOutputSchema,
@@ -49,6 +50,13 @@ export function createBillingTRPC(
     getOrganizationAccess: organizationProcedure
       .output(organizationAccessSchema)
       .query(async ({ ctx }) => handleTRPCResult(await billingService.getOrganizationAccess(ctx))),
+
+    getAdminProductAccess: adminProcedure
+      .input(organizationIdInputSchema)
+      .output(adminProductAccessSchema)
+      .query(async ({ input, ctx }) =>
+        handleTRPCResult(await billingService.getAdminProductAccess(input, ctx))
+      ),
 
     listAdminTestPlans: adminProcedure
       .output(z.array(testPlanSchema))
@@ -102,6 +110,7 @@ export function createBillingTRPC(
         return handleTRPCResult(await billingService.setAdminOrganizationCurrency(input, ctx));
       }),
 
+    /** @deprecated Migration API retained until #167; docs/agents/test-plan-migration.md. */
     setAdminBillingExempt: adminProcedure
       .input(setAdminBillingExemptInputSchema)
       .mutation(async ({ input, ctx }) => {

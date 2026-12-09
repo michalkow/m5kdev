@@ -2,6 +2,8 @@ import type { PublicExperience } from "@m5kdev/commons/modules/app/experience.sc
 import { unknownCapabilities } from "@m5kdev/commons/modules/billing/billing.entitlements";
 import {
   type ActiveSubscription,
+  type AdminAccessEvaluation,
+  adminProductAccessSchema,
   applyAdminCouponInputSchema,
   type BillingCoupon,
   type BillingSchema,
@@ -13,6 +15,7 @@ import {
   createAdminSubscriptionInputSchema,
   type EntitlementDecision,
   type EntitlementSnapshot,
+  type ExperienceAccess,
   type OrganizationAccess,
   organizationIdInputSchema,
   setAdminAllowCardlessTrialInputSchema,
@@ -1134,6 +1137,93 @@ export class BillingService extends BasePermissionService<
     return ok(true);
   }
 
+  private async evaluateAdminAccess(
+    organizationId: string
+  ): ServerResultAsync<AdminAccessEvaluation> {
+    const result = await this.resolveOrganizationAccess(organizationId);
+    if (result.isOk()) return ok({ state: "ready", value: result.value });
+    // Only the expected catalog-reference failure becomes a recoverable admin diagnostic.
+    if (result.error.code === "BAD_REQUEST" && result.error.context?.kind === "test_plan") {
+      const assignment = await this.repository.billing.getTestPlanAssignment(organizationId);
+      if (assignment.isErr()) return err(assignment.error);
+      if (assignment.value)
+        return ok({
+          state: "error",
+          reason: "unknown_test_plan",
+          testPlanName: assignment.value.testPlanName,
+        });
+    }
+    return err(result.error);
+  }
+
+  private experienceAccess(
+    experience: PublicExperience,
+    evaluation: AdminAccessEvaluation
+  ): ExperienceAccess {
+    const catalogKeys = Object.keys(this.repository.billing.entitlements?.capabilities ?? {});
+    const ceiling = this.productCapabilities(experience);
+    const supportedCapabilities = ceiling === undefined ? catalogKeys : [...ceiling];
+    const base = {
+      id: experience.id,
+      name: experience.brand.name,
+      product: experience.product,
+      supportedCapabilities,
+    };
+    if (evaluation.state === "error")
+      return {
+        ...base,
+        state: "error",
+        reason: evaluation.reason,
+        allowedCapabilities: [],
+        missingCapabilities: supportedCapabilities,
+      };
+    const rights = new Set(evaluation.value.allowedCapabilities);
+    const allowedCapabilities = supportedCapabilities.filter((key) => rights.has(key));
+    const missingCapabilities = supportedCapabilities.filter((key) => !rights.has(key));
+    const capabilities = { allowedCapabilities, missingCapabilities };
+    if (!evaluation.value.hasAccess)
+      return { ...base, ...capabilities, state: "unavailable", reason: "no_access" };
+    if (ceiling === undefined && catalogKeys.length === 0)
+      return { ...base, ...capabilities, state: "available", reason: "unrestricted" };
+    if (supportedCapabilities.length === 0)
+      return { ...base, ...capabilities, state: "unavailable", reason: "unsupported_product" };
+    if (allowedCapabilities.length === 0)
+      return { ...base, ...capabilities, state: "unavailable", reason: "no_capabilities" };
+    return {
+      ...base,
+      ...capabilities,
+      state: missingCapabilities.length ? "partial" : "available",
+      reason: missingCapabilities.length ? "partial_capabilities" : "all_capabilities",
+    };
+  }
+
+  getAdminProductAccess = this.procedure("getAdminProductAccess")
+    .input(organizationIdInputSchema)
+    .output(adminProductAccessSchema)
+    .requireAuth("admin")
+    .access({ action: "read" })
+    .handle(async ({ input }) => {
+      const access = await this.evaluateAdminAccess(input.organizationId);
+      if (access.isErr()) return err(access.error);
+      const subscription = await this.repository.billing.getLatestSubscription(
+        input.organizationId
+      );
+      if (subscription.isErr()) return err(subscription.error);
+      const registry = this.presentation.registry;
+      const experiences = registry
+        ? Object.entries(registry.config.definitions)
+            .filter(([, definition]) => !definition.disabled)
+            .map(([id]) => this.experienceAccess(registry.get(id), access.value))
+        : [];
+      return ok({
+        organizationId: input.organizationId,
+        environment: this.repository.billing.environment,
+        access: access.value,
+        subscription: subscription.value,
+        experiences,
+      });
+    });
+
   listAdminOrganizationBilling = this.procedure("listAdminOrganizationBilling")
     .input(billingAdminListInputSchema)
     .output(billingAdminListOutputSchema)
@@ -1153,7 +1243,7 @@ export class BillingService extends BasePermissionService<
       }
       const rows = [];
       for (const row of listed.value.rows) {
-        const access = await this.resolveOrganizationAccess(row.organizationId);
+        const access = await this.evaluateAdminAccess(row.organizationId);
         if (access.isErr()) return err(access.error);
         rows.push({
           ...row,
@@ -1234,6 +1324,7 @@ export class BillingService extends BasePermissionService<
       return this.setOrganizationCurrency(input);
     });
 
+  /** @deprecated Compatibility only; retirement #167 after all apps migrate. See docs/agents/test-plan-migration.md. */
   setAdminBillingExempt = this.procedure("setAdminBillingExempt")
     .input(setAdminBillingExemptInputSchema)
     .requireAuth("admin")

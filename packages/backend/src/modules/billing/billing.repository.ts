@@ -458,7 +458,7 @@ export class BillingRepository extends BaseTableRepository<
     });
   }
 
-  /** @deprecated Migration only; remove after every app migrates. See docs/agents/test-plan-migration.md. */
+  /** @deprecated Migration only; remove under #167 after every app migrates. See docs/agents/test-plan-migration.md. */
   setBillingExempt({
     organizationId,
     billingExempt,

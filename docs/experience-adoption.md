@@ -1,6 +1,6 @@
 # Domain-selected Experiences
 
-Experiences are presentation configuration, independent of Organization tenancy, Billing Entitlements and Grants. Apps own their routes and workflows; the Kernel owns host resolution. See ADR-0038 and specification #88.
+Experiences select product presentation independently of Organization tenancy and access assignment. Opt-in Billing `productBundles` restrict the Capabilities accepted/presented through an Experience without granting any rights. Apps own their routes and workflows; the Kernel owns host resolution. See ADR-0038 and specification #88.
 
 ## Configure public identity
 
@@ -584,3 +584,14 @@ accept arbitrary existing credentials. Public invalid magic-link send requests
 return the same success response for known and unknown emails and deliver no
 usable link. Recovery invalid-token/continuation errors are classified separately
 from password-policy errors, so a rejected password can reuse its valid link.
+
+
+## Product access and internal Test plans
+
+Billing consumers may configure `productBundles` using each Experience definition's product key and existing immutable Bundle names. This is a ceiling intersected with the Organization's Test-plan/Subscription rights. Alternate brands of one product share the ceiling; a full-suite Organization still receives each product's distinct UI and backend behavior. Omitting the mapping preserves unrestricted consumers; a missing product in an opted-in map has no supported Capabilities. Partial capability subsets remain usable.
+
+Forward the trusted request Experience into capability-protected service procedures and pass it to direct `BillingService.requireAll` calls when the operation is experience-bound. Kernel tRPC and `BillingPermissionService` already do this. Never accept a client-selected product as authorization. Neutral API/MCP calls keep organization-scoped checks and the canonical MCP issuer/resource unchanged.
+
+Pass the validated descriptor into `AppConfigProvider`. Scoped access/snapshot responses include Experience identity, and frontend providers partition caches locally while preserving normal targeted invalidation. The backend remains authoritative.
+
+Use `/admin/billing` → Organization **Product access** to inspect source, Bundle/Capability rights, per-Experience availability and the independent Stripe Subscription. Internal Test plans need no Stripe provisioning; customers use Stripe Trials/discounts. Follow [Test-plan adoption](test-plan-adoption.md) for the additive schema export, migration commands, error recovery and owned-local compiled verification. Existing exemptions remain until explicit migration; [#167](https://github.com/michalkow/m5kdev/issues/167) tracks their final retirement after every app signs off.

@@ -25,6 +25,7 @@ jest.mock("@m5kdev/frontend/modules/app/hooks/useAppTrpc", () => ({
         queryOptions: () => ({ queryKey: ["testPlans"] }),
       },
       getOrganizationAccess: { queryKey: () => ["access"] },
+      getAdminProductAccess: { queryKey: () => ["adminAccess"] },
       getEntitlements: { queryKey: () => ["entitlements"] },
       getActiveSubscription: { queryKey: () => ["subscription"] },
       setAdminTestPlan: {
@@ -71,12 +72,15 @@ const unpaidRow: AdminOrganizationBillingRow = {
   subscription: null,
   coupon: null,
   access: {
-    organizationId: "org-1",
-    environment: "sandbox",
-    hasAccess: false,
-    source: { kind: "none" },
-    bundles: [],
-    allowedCapabilities: [],
+    state: "ready",
+    value: {
+      organizationId: "org-1",
+      environment: "sandbox",
+      hasAccess: false,
+      source: { kind: "none" },
+      bundles: [],
+      allowedCapabilities: [],
+    },
   },
 };
 
@@ -231,6 +235,7 @@ describe("BillingAdminPage", () => {
     expect(mockInvalidateQueries.mock.calls.map(([options]) => options.queryKey)).toEqual([
       ["list"],
       ["access"],
+      ["adminAccess"],
       ["entitlements"],
       ["subscription"],
     ]);
@@ -241,11 +246,15 @@ describe("BillingAdminPage", () => {
       {
         ...subscribedRow,
         access: {
-          ...unpaidRow.access,
-          hasAccess: true,
-          source: { kind: "test_plan", planName: "TypeOrb test" },
-          bundles: ["typeorb@1"],
-          allowedCapabilities: ["typeorb.publish"],
+          state: "ready",
+          value: {
+            organizationId: "org-1",
+            environment: "sandbox",
+            hasAccess: true,
+            source: { kind: "test_plan", planName: "TypeOrb test" },
+            bundles: ["typeorb@1"],
+            allowedCapabilities: ["typeorb.publish"],
+          },
         },
       },
     ];

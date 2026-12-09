@@ -2,7 +2,7 @@
 
 Internal testing needs selectable product access without Stripe, while each Experience must retain its product behavior even when an Organization can use several products. An AdminActor assigns one app-configured Test plan naming existing Bundle revisions to an Organization in the active Billing environment; it replaces subscription-derived access while assigned and creates no Stripe Customer or Subscription. Customer access continues through Stripe Subscriptions, including Trials and discounted Subscriptions.
 
-This decision extends ADR-0034 with Test plans as an entitlement source, supersedes ADR-0023's blanket exemption as the ongoing testing workflow, and revises ADR-0038's presentation-only boundary. It is an accepted target contract; the runtime still implements the earlier contracts until the migration is delivered.
+This decision extends ADR-0034 with Test plans as an entitlement source, supersedes ADR-0023's blanket exemption as the ongoing testing workflow, and revises ADR-0038's presentation-only boundary. This contract is implemented in the framework. App-owned schema rollout and explicit migration of existing Organizations remain the consuming app’s responsibility; legacy compatibility is retained until the all-app gate.
 
 ## Access and presentation
 
@@ -19,7 +19,7 @@ Existing `billingExempt` Organizations retain their current access until explici
 
 `billingExempt` and its blanket-access branches are deprecated migration support, not a permanent alternative to Test plans. Retire the control for new exemptions while preserving an explicit migration path for existing ones. After every consuming app and its Organizations have migrated, delete the legacy API, runtime branches, payload fields, UI, and obsolete tests. Drop persisted fields only through a later generated, backward-compatible migration-contract release, after deployed code no longer reads or writes them.
 
-The [migration and deletion inventory](../agents/test-plan-migration.md) identifies the affected code, preservation checkpoints, and exit criteria. Historical migrations, snapshots, release notes, and ADRs remain historical records.
+Final retirement is tracked by [issue #167](https://github.com/michalkow/m5kdev/issues/167). The [migration and deletion inventory](../agents/test-plan-migration.md) identifies the affected code, preservation checkpoints, and exit criteria. Historical migrations, snapshots, release notes, and ADRs remain historical records.
 
 ## Considered options
 

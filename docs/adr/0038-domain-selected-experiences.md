@@ -1,6 +1,6 @@
 # Domains select Experiences; Organizations retain access authority
 
-> Updated boundary: [ADR-0049](0049-test-plans-and-experience-product-boundaries.md) adds enforced product restrictions for requests with Experience context. Ordinary neutral API/MCP calls retain Organization Entitlements and Grants; the presentation-only contract below remains the current implementation until the change ships.
+> Updated boundary: [ADR-0049](0049-test-plans-and-experience-product-boundaries.md) adds enforced product restrictions for requests with Experience context. Ordinary neutral API/MCP calls retain Organization Entitlements and Grants; the presentation-only text below is historical; the product ceiling is implemented as an explicit opt-in.
 
 One backend may present several app-owned Experiences. An Experience combines a product key, a reusable Brand Profile, canonical web/API origins and an email profile; domains select it before authentication. Kernel app infrastructure owns registry normalization and request resolution, while apps own shells and workflows. Presentation never changes OrganizationActor, Billing Entitlements, Grants, or the canonical MCP issuer/resource (ADR-0034 and ADR-0029).
 

@@ -103,7 +103,7 @@ export const organizationAccessSchema = z.object({
 });
 export type OrganizationAccess = z.infer<typeof organizationAccessSchema>;
 
-/** @deprecated Migration only; see docs/agents/test-plan-migration.md. */
+/** @deprecated Migration only until #167; see docs/agents/test-plan-migration.md. */
 export const setAdminBillingExemptInputSchema = z.object({
   organizationId: z.string(),
   billingExempt: z.boolean(),
@@ -119,6 +119,43 @@ export const cancelAdminSubscriptionInputSchema = z.object({
   when: z.enum(["immediate", "period_end"]),
 });
 
+export const adminAccessEvaluationSchema = z.discriminatedUnion("state", [
+  z.object({ state: z.literal("ready"), value: organizationAccessSchema }),
+  z.object({
+    state: z.literal("error"),
+    reason: z.literal("unknown_test_plan"),
+    testPlanName: z.string(),
+  }),
+]);
+export type AdminAccessEvaluation = z.infer<typeof adminAccessEvaluationSchema>;
+
+export const experienceAccessSchema = z.object({
+  id: experienceIdSchema,
+  name: z.string(),
+  product: z.string(),
+  state: z.enum(["available", "partial", "unavailable", "error"]),
+  reason: z.enum([
+    "all_capabilities",
+    "partial_capabilities",
+    "no_capabilities",
+    "no_access",
+    "unknown_test_plan",
+    "unrestricted",
+    "unsupported_product",
+  ]),
+  supportedCapabilities: z.array(z.string()),
+  allowedCapabilities: z.array(z.string()),
+  missingCapabilities: z.array(z.string()),
+});
+export const adminProductAccessSchema = z.object({
+  organizationId: z.string(),
+  environment: stripeEnvironmentSchema,
+  access: adminAccessEvaluationSchema,
+  subscription: billingSchema.nullable(),
+  experiences: z.array(experienceAccessSchema),
+});
+export type ExperienceAccess = z.infer<typeof experienceAccessSchema>;
+
 export const adminOrganizationBillingRowSchema = z.object({
   id: z.string(),
   organizationId: z.string(),
@@ -131,7 +168,7 @@ export const adminOrganizationBillingRowSchema = z.object({
   openSubscription: z.boolean(),
   subscription: billingSchema.nullable(),
   coupon: billingCouponSchema.nullable(),
-  access: organizationAccessSchema,
+  access: adminAccessEvaluationSchema,
 });
 
 export const billingAdminListInputSchema = querySchema;
@@ -167,6 +204,7 @@ export type EntitlementSnapshot = z.infer<typeof entitlementSnapshotSchema>;
 
 export type BillingCoupon = z.infer<typeof billingCouponSchema>;
 export type CreateAdminSubscriptionInput = z.infer<typeof createAdminSubscriptionInputSchema>;
+/** @deprecated Migration API until #167; docs/agents/test-plan-migration.md. */
 export type SetAdminBillingExemptInput = z.infer<typeof setAdminBillingExemptInputSchema>;
 export type SetAdminAllowCardlessTrialInput = z.infer<typeof setAdminAllowCardlessTrialInputSchema>;
 export type AdminOrganizationBillingRow = z.infer<typeof adminOrganizationBillingRowSchema>;

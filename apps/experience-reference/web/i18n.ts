@@ -3,6 +3,7 @@ import { initReactI18next } from "react-i18next";
 import shared from "../node_modules/@m5kdev/web-ui/dist/translations/en/web-ui.json";
 
 const reference = {
+  accessOverride: "Internal or legacy access override",
   organizationPreference: "Reference office",
   refreshSubscription: "Refresh subscription",
   reportsNavigation: "Reports workspace",

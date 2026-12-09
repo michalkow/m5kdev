@@ -43,6 +43,7 @@ describe("scaffoldProject", () => {
       "managedMemoryOptions"
     );
     expect(await read("apps/server/src/schema.ts")).toContain("aiAllowanceOverrides");
+    expect(await read("apps/server/src/schema.ts")).toContain("billingTestPlanAssignments");
     expect(await read("AGENTS.md")).toContain("strictSchema");
     expect(
       JSON.parse(await read("apps/server/package.json")).scripts["ai:extract-links"]
