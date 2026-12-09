@@ -8,6 +8,7 @@ import type {
   ResolvedStripePlans,
   StripeEnvironment,
   StripePlan,
+  TestPlan,
 } from "@m5kdev/commons/modules/billing/billing.types";
 import {
   assertEntitlementCatalog,
@@ -46,7 +47,10 @@ const OPEN_STATUSES: readonly string[] = [
 
 type OrganizationRow = InferSelectModel<Schema["organizations"]>;
 type CustomerIdField = "stripeCustomerId" | "stripeSandboxCustomerId";
-type OrganizationBillingListRow = Omit<AdminOrganizationBillingRow, "coupon" | "defaultTrialDays">;
+type OrganizationBillingListRow = Omit<
+  AdminOrganizationBillingRow,
+  "coupon" | "defaultTrialDays" | "access"
+>;
 
 function isStripeResourceMissing(error: unknown): boolean {
   return (
@@ -92,6 +96,7 @@ export class BillingRepository extends BaseTableRepository<
   public seatBilling: boolean;
   public nonBillableRoleKeys: readonly string[];
   public entitlements?: EntitlementCatalog;
+  public testPlans: readonly TestPlan[];
   private readonly portalReturnUrl?: string;
   private readonly checkoutUrls?: { successUrl: string; cancelUrl: string };
   private readonly checkoutSessionCreate?: Partial<Stripe.Checkout.SessionCreateParams>;
@@ -131,11 +136,13 @@ export class BillingRepository extends BaseTableRepository<
     this.seatBilling = config.seatBilling;
     this.nonBillableRoleKeys = config.nonBillableRoleKeys;
     this.entitlements = config.entitlements;
+    this.testPlans = config.testPlans ?? [];
     assertEntitlementCatalog({
       plans: this.plans,
       production: config.productionPlans,
       sandbox: config.sandboxPlans,
       entitlements: this.entitlements,
+      testPlans: this.testPlans,
     });
     if (!this.defaultCurrency) {
       throw new Error("Billing catalog requires defaultCurrency");
@@ -410,6 +417,45 @@ export class BillingRepository extends BaseTableRepository<
     return ok(updated.value.length > 0);
   }
 
+  getTestPlanAssignment(organizationId: string) {
+    return this.throwableQuery(async () => {
+      const [assignment] = await this.orm
+        .select()
+        .from(this.schema.billingTestPlanAssignments)
+        .where(
+          and(
+            eq(this.schema.billingTestPlanAssignments.organizationId, organizationId),
+            eq(this.schema.billingTestPlanAssignments.environment, this.environment)
+          )
+        )
+        .limit(1);
+      return assignment ?? null;
+    });
+  }
+
+  setTestPlanAssignment(organizationId: string, testPlanName: string | null) {
+    return this.throwableQuery(async () => {
+      const table = this.schema.billingTestPlanAssignments;
+      if (testPlanName === null) {
+        await this.orm
+          .delete(table)
+          .where(
+            and(eq(table.organizationId, organizationId), eq(table.environment, this.environment))
+          );
+      } else {
+        await this.orm
+          .insert(table)
+          .values({ organizationId, environment: this.environment, testPlanName })
+          .onConflictDoUpdate({
+            target: [table.organizationId, table.environment],
+            set: { testPlanName, updatedAt: new Date() },
+          });
+      }
+      return true;
+    });
+  }
+
+  /** @deprecated Migration only; remove after every app migrates. See docs/agents/test-plan-migration.md. */
   setBillingExempt({
     organizationId,
     billingExempt,

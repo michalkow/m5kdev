@@ -89,15 +89,15 @@ A stable, code-defined key for an Organization-level product ability (`resources
 _Avoid_: Entitlement (that is the resolved right); Plan; Feature; flag; treating a brand or app name as the guard key
 
 **Entitlement**:
-An Organization's current right to a Capability. It is the union of Bundles on the current-environment ACCESS_STATUS Subscription's Plan, or every Capability in the app catalog when the Organization is billingExempt. Absent both, the Capability is denied. A protected operation needs a live OrganizationActor, the required Entitlements, and the resource Grant; Entitlement is decided before Grant. Every listed Capability must be present. Owned by Billing; apps that omit Billing have no Entitlement checks. The frontend snapshot is not authoritative. See [ADR-0034](docs/adr/0034-billing-owns-organization-entitlements.md).
+An Organization's current right to a Capability, supplied by its assigned Test plan or otherwise by the Bundles on its qualifying Subscription's Plan; a legacy billingExempt Organization retains all catalog Capabilities until migrated. Experience-bound operations also respect the Experience's product boundary, and protected operations still require the appropriate Actor and resource Grants; Billing owns Entitlements and the frontend snapshot is not authoritative. See [ADR-0049](docs/adr/0049-test-plans-and-experience-product-boundaries.md), which extends [ADR-0034](docs/adr/0034-billing-owns-organization-entitlements.md).
 _Avoid_: Grant; Feature flag; Member-specific app assignment; calling an Assignment an Entitlement at a call site; string globs (`resources.*`); treating skipPlanCheck as every Capability allowed; a Backend Module named Entitlement
 
 **Bundle**:
-An immutable named revision of Capabilities assigned together (`knowledge@1`, `typeorb@1`, `brain@1`). A Plan names one or more Bundles. Removing that Plan's Subscription removes those contributions.
+An immutable named revision of Capabilities assigned together (`knowledge@1`, `typeorb@1`, `brain@1`). A Plan or Test plan names one or more Bundles.
 _Avoid_: Plan (that is the commercial offering); Capability; Grant; Entitlement; editing a Bundle in place; per-Capability overrides (not in v1); Stripe Feature
 
 **Assignment**:
-The Bundles implied by an Organization's current-environment ACCESS_STATUS Subscription Plan, derived at evaluation time from that Plan's `bundles`. Not a table. It ends when that Subscription leaves ACCESS_STATUS. `billingExempt` does not create Assignments; it allows every catalog Capability instead.
+The Bundles supplied to an Organization by its selected Test plan or, absent one, its current-environment ACCESS_STATUS Subscription's Plan. It ends when the Test plan is removed/replaced or the supplying Subscription leaves ACCESS_STATUS; legacy `billingExempt` allows catalog Capabilities without creating Assignments.
 _Avoid_: Grant; Entitlement (that is the resolved Capability set); a persisted entitlements table; Organization flags; Override; Stripe Entitlements API
 
 **Action**:
@@ -119,7 +119,7 @@ _Avoid_: multiple Owners as a product feature; inviting Owner; org members UI as
 ### Composition
 
 **Experience**:
-A product's public presentation under a configured domain, combining its product identity, Brand Profile and canonical destinations. It is independent of the visiting User, Organization, Entitlements and Grants.
+A product's public presentation under a configured domain, combining its product identity, Brand Profile and canonical destinations. Its identity is independent of the visiting User and Organization; its product constrains Experience-bound operations without granting Organization Entitlements or resource Grants. See [ADR-0049](docs/adr/0049-test-plans-and-experience-product-boundaries.md).
 _Avoid_: tenant, Plan, Capability, Member-to-product assignment
 
 **Brand Profile**:
@@ -326,6 +326,10 @@ _Avoid_: Upload (the action), Asset, Attachment, Blob; a local-disk object as a 
 Named commercial offering in app code (`StripePlan` / `StripePlansConfig`). Not a database row. Not a Stripe Product. A Plan cites one Stripe Product id per currency and 1..N Prices under each Product. When Entitlements are in use, the Plan names 1..N Bundle revisions (a brand Plan lists that brand plus shared brain Bundles; an all-in-one Plan lists every included Bundle). The catalog names a Trial Plan per currency. Seat billing is a catalog switch, not a per-Plan field. See [ADR-0017](docs/adr/0017-billing-org-paywall-seat-billing-opt-in.md), [ADR-0019](docs/adr/0019-billing-prices-per-currency-product.md), [ADR-0020](docs/adr/0020-trial-price-at-start-card-catalog-switch.md), and [ADR-0034](docs/adr/0034-billing-owns-organization-entitlements.md).
 _Avoid_: Product (that is the per-currency Stripe Product); Tier; Subscription; Bundle (the Plan names Bundles; it is not one); `limits` / `group`; treating monthly/quarterly/yearly as separate Plans; `annualDiscountPriceId` as a unique field; a single global trial Plan name when currencies disagree; Stripe Feature
 
+**Test plan**:
+A named selection of Bundles assigned to an Organization by an AdminActor for internal testing, independent of Stripe and taking precedence over subscription-derived access while assigned. Test plans are reserved for internal testing; customer access uses Stripe Subscriptions, including Trials and discounted Subscriptions. See [ADR-0049](docs/adr/0049-test-plans-and-experience-product-boundaries.md).
+_Avoid_: Plan (the commercial offering); Trial Plan; Stripe sandbox Subscription; fake Subscription; customer complimentary access; per-User access
+
 **Price**:
 One recurring option on a Plan: Stripe Price id, currency, interval, interval_count, unit amount, and optional `freeTrialDays`. Monthly, quarterly, and yearly are Prices on the same Plan. The Trial Plan's Product may name one default Price for Trial.
 _Avoid_: Plan; Product; Subscription (that is the synced row)
@@ -363,7 +367,7 @@ An app-level switch on `StripePlansConfig`. On: Stripe quantity is the count of 
 _Avoid_: usage/metered billing; mixing on and off across Plans; billed Memberships when the switch is off; Seat as a synonym for Membership
 
 **billingExempt**:
-An Organization boolean. When true, that Organization is exempt from the paywall and from Seat billing, and when Entitlements are in use it is allowed every Capability currently in the app catalog (including Capabilities added after the flag was set). AdminActor sets it on Billing Module admin; new Organizations start false; children do not inherit. See [ADR-0023](docs/adr/0023-organization-billing-exempt.md) and [ADR-0034](docs/adr/0034-billing-owns-organization-entitlements.md).
+A deprecated Organization-wide exemption from the paywall and Seat billing that allows every catalog Capability, retained temporarily for existing Organizations until all consuming apps migrate. New internal testing uses Test plans and customer access uses Stripe Subscriptions; a selected Test plan takes precedence over this legacy exemption. See [ADR-0049](docs/adr/0049-test-plans-and-experience-product-boundaries.md) and its [removal plan](docs/agents/test-plan-migration.md); the original behavior is recorded in [ADR-0023](docs/adr/0023-organization-billing-exempt.md).
 _Avoid_: skipPlanCheck (that is the app-wide BillingProvider override and does not grant Capabilities); skip subscription check as the Kernel noun; grandfathered; Coupon as the bypass; stuffing this into Organization flags; using this to start Trial without a card (that is allowCardlessTrial)
 
 **allowCardlessTrial**:
@@ -371,7 +375,7 @@ An Organization boolean. AdminActor may waive catalog `trialRequiresPaymentMetho
 _Avoid_: billingExempt; skip credit card check as the Kernel noun; a second cardless Trial via the switch; stuffing this into Organization flags; using Checkout to add a card onto the open Trial
 
 **Subscription**:
-Local row re-synced from Stripe; Stripe is the source of truth. The billed party is the Organization, not a User. One mutable row per Organization per Stripe environment (`production` | `sandbox`), the same split as Customer and Plan catalogs. Paywall, admin, Checkout, and Seat billing use this process environment's row only. Stamp MemberId for attribution; do not key billing by UserId. Access while the current-environment status is `active`, `trialing`, or `past_due`, or while the Organization is billingExempt. When Entitlements are in use, a current-environment ACCESS_STATUS Subscription is the source of that Plan's Bundle Assignments; it does not use the Stripe Entitlements API. See [ADR-0017](docs/adr/0017-billing-org-paywall-seat-billing-opt-in.md), [ADR-0023](docs/adr/0023-organization-billing-exempt.md), [ADR-0024](docs/adr/0024-subscription-per-stripe-environment.md), and [ADR-0034](docs/adr/0034-billing-owns-organization-entitlements.md).
+Local row re-synced from Stripe; Stripe is the source of truth. The billed party is the Organization, not a User. One mutable row per Organization per Stripe environment (`production` | `sandbox`), the same split as Customer and Plan catalogs. Paywall, admin, Checkout, and Seat billing use this process environment's row only. Stamp MemberId for attribution; do not key billing by UserId. Access while the current-environment status is `active`, `trialing`, or `past_due`, or while the Organization is billingExempt. When Entitlements are in use, a current-environment ACCESS_STATUS Subscription supplies that Plan's Bundle Assignments unless a Test plan overrides access; it does not use the Stripe Entitlements API. See [ADR-0017](docs/adr/0017-billing-org-paywall-seat-billing-opt-in.md), [ADR-0023](docs/adr/0023-organization-billing-exempt.md), [ADR-0024](docs/adr/0024-subscription-per-stripe-environment.md), and [ADR-0034](docs/adr/0034-billing-owns-organization-entitlements.md).
 _Avoid_: Plan, personal User subscription; Stripe customer linkage on the User; one row shared across live and test Stripe; a sandbox ACCESS_STATUS granting production access; treating skipPlanCheck as every Capability allowed
 
 **Tag**:

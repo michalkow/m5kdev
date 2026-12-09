@@ -3,6 +3,11 @@ import type { ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { BillingAdminPage } from "../components/BillingAdminPage";
 
+const mockInvalidateQueries = jest.fn();
+const mockMutate = jest.fn();
+let mockSelectChange: ((key: string) => void) | undefined;
+let mockTestPlanOptions: { onSuccess: () => Promise<void> } | undefined;
+
 jest.mock("react-i18next", () => ({
   useTranslation: () => ({
     t: (key: string) => key,
@@ -15,6 +20,18 @@ jest.mock("@m5kdev/frontend/modules/app/hooks/useAppTrpc", () => ({
       listAdminOrganizationBilling: {
         queryOptions: () => ({ queryKey: ["list"] }),
         queryKey: () => ["list"],
+      },
+      listAdminTestPlans: {
+        queryOptions: () => ({ queryKey: ["testPlans"] }),
+      },
+      getOrganizationAccess: { queryKey: () => ["access"] },
+      getEntitlements: { queryKey: () => ["entitlements"] },
+      getActiveSubscription: { queryKey: () => ["subscription"] },
+      setAdminTestPlan: {
+        mutationOptions: (options: { onSuccess: () => Promise<void> }) => {
+          mockTestPlanOptions = options;
+          return options;
+        },
       },
       listAdminCoupons: {
         queryOptions: () => ({ queryKey: ["coupons"] }),
@@ -32,9 +49,13 @@ jest.mock("@m5kdev/frontend/modules/app/hooks/useAppTrpc", () => ({
 }));
 
 jest.mock("@tanstack/react-query", () => ({
-  useQuery: () => ({ data: [] }),
-  useMutation: () => ({ mutate: jest.fn(), isPending: false }),
-  useQueryClient: () => ({ invalidateQueries: jest.fn() }),
+  useQuery: () => ({
+    data: [{ name: "TypeOrb test", bundles: ["typeorb@1"] }],
+    isPending: false,
+    isError: false,
+  }),
+  useMutation: () => ({ mutate: mockMutate, isPending: false }),
+  useQueryClient: () => ({ invalidateQueries: mockInvalidateQueries }),
 }));
 
 const unpaidRow: AdminOrganizationBillingRow = {
@@ -49,6 +70,14 @@ const unpaidRow: AdminOrganizationBillingRow = {
   openSubscription: false,
   subscription: null,
   coupon: null,
+  access: {
+    organizationId: "org-1",
+    environment: "sandbox",
+    hasAccess: false,
+    source: { kind: "none" },
+    bundles: [],
+    allowedCapabilities: [],
+  },
 };
 
 const subscribedRow: AdminOrganizationBillingRow = {
@@ -146,6 +175,28 @@ jest.mock(
     Modal.Heading = ({ children }: { children?: ReactNode }) => <div>{children}</div>;
     Modal.Body = ({ children }: { children?: ReactNode }) => <div>{children}</div>;
     Modal.Footer = ({ children }: { children?: ReactNode }) => <div>{children}</div>;
+    function Select({
+      children,
+      onSelectionChange,
+      ...props
+    }: {
+      children?: ReactNode;
+      onSelectionChange?: (key: string) => void;
+      "aria-label"?: string;
+    }) {
+      if (props["aria-label"] === "web-ui:billing.admin.testPlan")
+        mockSelectChange = onSelectionChange;
+      return <div>{children}</div>;
+    }
+    Select.Trigger = ({ children }: { children?: ReactNode }) => <div>{children}</div>;
+    Select.Value = () => <span />;
+    Select.Indicator = () => <span />;
+    Select.Popover = ({ children }: { children?: ReactNode }) => <div>{children}</div>;
+    function ListBox({ children }: { children?: ReactNode }) {
+      return <div>{children}</div>;
+    }
+    ListBox.Item = ({ children }: { children?: ReactNode }) => <div>{children}</div>;
+    ListBox.ItemIndicator = () => <span />;
     return {
       Button,
       Switch,
@@ -154,8 +205,8 @@ jest.mock(
       Modal,
       Input: () => null,
       Label: () => null,
-      ListBox: () => null,
-      Select: () => null,
+      ListBox,
+      Select,
       TextField: () => null,
     };
   },
@@ -163,6 +214,48 @@ jest.mock(
 );
 
 describe("BillingAdminPage", () => {
+  it("assigns and removes Test plans and refreshes the affected access views", async () => {
+    mockMutate.mockClear();
+    mockInvalidateQueries.mockClear();
+    tableRows = [unpaidRow];
+    renderToStaticMarkup(<BillingAdminPage plans={[]} />);
+    expect(mockSelectChange).toEqual(expect.any(Function));
+    mockSelectChange?.("test:TypeOrb test");
+    expect(mockMutate).toHaveBeenLastCalledWith({
+      organizationId: "org-1",
+      testPlanName: "TypeOrb test",
+    });
+    mockSelectChange?.("subscription:org-1");
+    expect(mockMutate).toHaveBeenLastCalledWith({ organizationId: "org-1", testPlanName: null });
+    await mockTestPlanOptions?.onSuccess();
+    expect(mockInvalidateQueries.mock.calls.map(([options]) => options.queryKey)).toEqual([
+      ["list"],
+      ["access"],
+      ["entitlements"],
+      ["subscription"],
+    ]);
+  });
+
+  it("labels internal Test-plan access separately from the real Stripe subscription", () => {
+    tableRows = [
+      {
+        ...subscribedRow,
+        access: {
+          ...unpaidRow.access,
+          hasAccess: true,
+          source: { kind: "test_plan", planName: "TypeOrb test" },
+          bundles: ["typeorb@1"],
+          allowedCapabilities: ["typeorb.publish"],
+        },
+      },
+    ];
+    const markup = renderToStaticMarkup(<BillingAdminPage plans={[]} />);
+    expect(markup).toContain("web-ui:billing.admin.accessSource.test_plan");
+    expect(markup).toContain("TypeOrb test");
+    expect(markup).toContain("web-ui:billing.admin.testPlanInternal");
+    expect(markup).toContain("web-ui:billing.admin.applyCoupon");
+  });
+
   it("puts unpaid row actions in a kebab instead of a Button strip", () => {
     tableRows = [unpaidRow];
     const markup = renderToStaticMarkup(<BillingAdminPage plans={[]} />);

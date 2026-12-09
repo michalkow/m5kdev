@@ -3,11 +3,13 @@ import {
   composeCapabilities,
   type EntitlementCatalog,
 } from "./billing.entitlements";
+import { testPlanSchema } from "./billing.schema";
 import type {
   ResolvedStripePlans,
   StripePlan,
   StripePlanPrice,
   StripePlansConfig,
+  TestPlan,
 } from "./billing.types";
 
 export const getEnvironmentPlans = (
@@ -18,6 +20,7 @@ export const getEnvironmentPlans = (
     production: plansConfig.production,
     sandbox: plansConfig.sandbox,
     entitlements: plansConfig.entitlements,
+    testPlans: plansConfig.testPlans,
   });
   const isProduction = environment === "production";
   const plans = isProduction ? plansConfig.production : plansConfig.sandbox;
@@ -30,6 +33,7 @@ export const getEnvironmentPlans = (
     seatBilling: plansConfig.seatBilling ?? false,
     nonBillableRoleKeys: plansConfig.nonBillableRoleKeys ?? [],
     entitlements: plansConfig.entitlements,
+    testPlans: plansConfig.testPlans,
     productionPlans: plansConfig.production,
     sandboxPlans: plansConfig.sandbox,
   };
@@ -40,7 +44,9 @@ export function assertEntitlementCatalog({
   production,
   sandbox,
   entitlements,
+  testPlans,
 }: {
+  testPlans?: readonly TestPlan[];
   plans?: readonly StripePlan[];
   production?: readonly StripePlan[];
   sandbox?: readonly StripePlan[];
@@ -51,6 +57,20 @@ export function assertEntitlementCatalog({
     assertBundlesNameKnownCapabilities(entitlements.capabilities, entitlements.bundles);
   }
   const bundles = entitlements?.bundles ?? {};
+  const testNames = new Set<string>();
+  for (const candidate of testPlans ?? []) {
+    const parsed = testPlanSchema.safeParse(candidate);
+    if (!parsed.success || parsed.data.name !== candidate.name) {
+      throw new Error("Invalid Test plan configuration");
+    }
+    if (testNames.has(candidate.name)) throw new Error(`Duplicate Test plan ${candidate.name}`);
+    testNames.add(candidate.name);
+    for (const bundle of candidate.bundles) {
+      if (!Object.hasOwn(bundles, bundle)) {
+        throw new Error(`Test plan ${candidate.name} names unknown Bundle ${bundle}`);
+      }
+    }
+  }
   const planLists = [plans, production, sandbox].filter(
     (list): list is readonly StripePlan[] => list != null
   );
@@ -69,7 +89,7 @@ export function capabilitiesOfPlan({
   plan,
   entitlements,
 }: {
-  plan: StripePlan | undefined;
+  plan: Pick<StripePlan, "bundles"> | undefined;
   entitlements?: EntitlementCatalog;
 }): string[] {
   if (!plan || !entitlements) return [];

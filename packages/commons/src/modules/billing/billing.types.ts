@@ -17,6 +17,12 @@ export type StripePlanProduct = {
   defaultPriceId?: string;
 };
 
+/** Internal access configuration only; never offered by Stripe Checkout. */
+export type TestPlan = {
+  name: string;
+  bundles: readonly string[];
+};
+
 export type StripePlan = {
   name: string;
   products: Record<string, StripePlanProduct>;
@@ -37,6 +43,7 @@ export type StripePlansConfig = {
   production: StripePlan[];
   sandbox: StripePlan[];
   entitlements?: EntitlementCatalog;
+  testPlans?: readonly TestPlan[];
 };
 
 export type StripeEnvironment = z.infer<typeof stripeEnvironmentSchema>;
@@ -50,6 +57,7 @@ export type ResolvedStripePlans = {
   seatBilling: boolean;
   nonBillableRoleKeys: readonly string[];
   entitlements?: EntitlementCatalog;
+  testPlans?: readonly TestPlan[];
   /** Full catalog Plan lists; Billing boot-validates both even when `plans` is the current environment. */
   productionPlans?: readonly StripePlan[];
   sandboxPlans?: readonly StripePlan[];

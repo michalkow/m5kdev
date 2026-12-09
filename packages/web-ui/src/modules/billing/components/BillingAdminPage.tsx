@@ -150,6 +150,8 @@ export function BillingAdminPage({
     prefix: "ba",
   });
 
+  const testPlansQuery = useQuery(trpc.billing.listAdminTestPlans.queryOptions());
+
   const couponsQuery = useQuery({
     ...trpc.billing.listAdminCoupons.queryOptions(),
     enabled: dialog?.kind === "subscription" || dialog?.kind === "coupon",
@@ -160,14 +162,25 @@ export function BillingAdminPage({
     onSuccess: async () => {
       toast.success(t(successKey));
       setDialog(null);
-      await queryClient.invalidateQueries({
-        queryKey: trpc.billing.listAdminOrganizationBilling.queryKey(),
-      });
+      await Promise.all(
+        [
+          trpc.billing.listAdminOrganizationBilling.queryKey(),
+          trpc.billing.getOrganizationAccess.queryKey(),
+          trpc.billing.getEntitlements.queryKey(),
+          trpc.billing.getActiveSubscription.queryKey(),
+        ].map((queryKey) => queryClient.invalidateQueries({ queryKey }))
+      );
     },
     onError: (error: unknown) => {
       toast.error(error instanceof Error ? error.message : String(error));
     },
   });
+
+  const setTestPlan = useMutation(
+    trpc.billing.setAdminTestPlan.mutationOptions(
+      mutationOptions("web-ui:billing.admin.testPlanSuccess")
+    )
+  );
 
   const setCurrencyMutation = useMutation(
     trpc.billing.setAdminOrganizationCurrency.mutationOptions(
@@ -230,6 +243,75 @@ export function BillingAdminPage({
       header: t("web-ui:billing.admin.organization"),
     },
     {
+      id: "accessSource",
+      header: t("web-ui:billing.admin.accessSource"),
+      cell: ({ row }) => (
+        <div className="space-y-1">
+          <Chip variant="soft">
+            {t(`web-ui:billing.admin.accessSource.${row.original.access.source.kind}`)}
+          </Chip>
+          {"planName" in row.original.access.source ? (
+            <p>{row.original.access.source.planName}</p>
+          ) : null}
+        </div>
+      ),
+    },
+    {
+      id: "testPlan",
+      header: t("web-ui:billing.admin.testPlan"),
+      cell: ({ row }) => {
+        const source = row.original.access.source;
+        return (
+          <div className="min-w-52 space-y-1">
+            <p className="text-xs text-muted">{t("web-ui:billing.admin.testPlanInternal")}</p>
+            {testPlansQuery.isError ? (
+              <p role="alert">{t("web-ui:billing.loadError")}</p>
+            ) : (
+              <Select
+                aria-label={t("web-ui:billing.admin.testPlan")}
+                selectedKey={
+                  source.kind === "test_plan"
+                    ? `test:${source.planName}`
+                    : `subscription:${row.original.organizationId}`
+                }
+                isDisabled={testPlansQuery.isPending || setTestPlan.isPending}
+                onSelectionChange={(key) => {
+                  if (key === null) return;
+                  const selected = String(key);
+                  setTestPlan.mutate({
+                    organizationId: row.original.organizationId,
+                    testPlanName: selected.startsWith("test:") ? selected.slice(5) : null,
+                  });
+                }}
+              >
+                <Select.Trigger>
+                  <Select.Value />
+                  <Select.Indicator />
+                </Select.Trigger>
+                <Select.Popover>
+                  <ListBox>
+                    <ListBox.Item
+                      id={`subscription:${row.original.organizationId}`}
+                      textValue={t("web-ui:billing.admin.noTestPlan")}
+                    >
+                      {t("web-ui:billing.admin.noTestPlan")}
+                      <ListBox.ItemIndicator />
+                    </ListBox.Item>
+                    {(testPlansQuery.data ?? []).map((plan) => (
+                      <ListBox.Item key={plan.name} id={`test:${plan.name}`} textValue={plan.name}>
+                        {plan.name}
+                        <ListBox.ItemIndicator />
+                      </ListBox.Item>
+                    ))}
+                  </ListBox>
+                </Select.Popover>
+              </Select>
+            )}
+          </div>
+        );
+      },
+    },
+    {
       id: "billingExempt",
       header: t("web-ui:billing.admin.skipCheck"),
       cell: ({ row }) => {
@@ -238,7 +320,8 @@ export function BillingAdminPage({
           <Switch
             aria-label={t("web-ui:billing.admin.skipCheck")}
             isSelected={item.billingExempt}
-            isDisabled={setExempt.isPending}
+            // Deprecated migration control: existing exemptions may be cleared, never newly assigned here.
+            isDisabled={setExempt.isPending || !item.billingExempt}
             onChange={(next) => {
               if (!next && !hasAccessStatus(item)) {
                 openDialog({ kind: "clearExempt", row: item });

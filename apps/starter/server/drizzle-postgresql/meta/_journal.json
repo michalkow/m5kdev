@@ -78,6 +78,13 @@
       "when": 1796817294439,
       "tag": "0010_loving_joseph",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1796817316697,
+      "tag": "0011_glorious_jubilee",
+      "breakpoints": true
     }
   ]
 }

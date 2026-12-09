@@ -72,6 +72,36 @@ export const setOrganizationCurrencyInputSchema = z.object({
   currency: z.string(),
 });
 
+export const testPlanSchema = z
+  .object({
+    name: z.string().trim().min(1),
+    bundles: z.array(z.string().min(1)),
+  })
+  .strict();
+
+export const setAdminTestPlanInputSchema = z.object({
+  organizationId: z.string().min(1),
+  testPlanName: z.string().min(1).nullable(),
+});
+
+export const organizationAccessSourceSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("test_plan"), planName: z.string() }),
+  z.object({ kind: z.literal("legacy_exemption") }),
+  z.object({ kind: z.literal("subscription"), planName: z.string() }),
+  z.object({ kind: z.literal("none") }),
+]);
+
+export const organizationAccessSchema = z.object({
+  organizationId: z.string(),
+  environment: stripeEnvironmentSchema,
+  source: organizationAccessSourceSchema,
+  hasAccess: z.boolean(),
+  bundles: z.array(z.string()),
+  allowedCapabilities: z.array(z.string()),
+});
+export type OrganizationAccess = z.infer<typeof organizationAccessSchema>;
+
+/** @deprecated Migration only; see docs/agents/test-plan-migration.md. */
 export const setAdminBillingExemptInputSchema = z.object({
   organizationId: z.string(),
   billingExempt: z.boolean(),
@@ -99,6 +129,7 @@ export const adminOrganizationBillingRowSchema = z.object({
   openSubscription: z.boolean(),
   subscription: billingSchema.nullable(),
   coupon: billingCouponSchema.nullable(),
+  access: organizationAccessSchema,
 });
 
 export const billingAdminListInputSchema = querySchema;

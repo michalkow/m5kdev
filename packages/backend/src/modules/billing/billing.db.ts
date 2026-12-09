@@ -3,6 +3,30 @@ import { sql } from "drizzle-orm";
 import { boolean, integer, text, timestamp, uniqueIndex } from "drizzle-orm/pg-core";
 import { v4 as uuidv4 } from "uuid";
 import { appDatabaseSchema } from "../../base/database.schema";
+import { organizations } from "../auth/auth.db";
+
+/** Billing owns this assignment; Stripe synchronization never writes it. */
+export const billingTestPlanAssignments = appDatabaseSchema.table(
+  "billing_test_plan_assignments",
+  {
+    id: text("id").primaryKey().$default(uuidv4),
+    createdAt: timestamp("created_at", { withTimezone: true, mode: "date" })
+      .notNull()
+      .$default(() => new Date()),
+    updatedAt: timestamp("updated_at", { withTimezone: true, mode: "date" }),
+    organizationId: text("organization_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "cascade" }),
+    environment: text("environment").notNull().$type<StripeEnvironment>(),
+    testPlanName: text("test_plan_name").notNull(),
+  },
+  (t) => [
+    uniqueIndex("billing_test_plan_organization_environment_unique").on(
+      t.organizationId,
+      t.environment
+    ),
+  ]
+);
 
 export const subscriptions = appDatabaseSchema.table(
   "subscriptions",

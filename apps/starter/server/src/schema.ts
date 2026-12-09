@@ -66,3 +66,6 @@ export {
   supportSettingsRevisions,
 } from "@m5kdev/backend/modules/support/support.db";
 // m5k:support:end
+
+// Billing owns internal Test-plan assignments independently of Stripe Subscriptions.
+export { billingTestPlanAssignments } from "@m5kdev/backend/modules/billing/billing.db";

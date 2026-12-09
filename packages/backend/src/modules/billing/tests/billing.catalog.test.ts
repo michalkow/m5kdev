@@ -51,6 +51,26 @@ function plansConfig(overrides: Partial<StripePlansConfig> = {}): StripePlansCon
 }
 
 describe("Billing Entitlement catalog", () => {
+  it("resolves internal Test plans independently of Stripe prices", () => {
+    const result = getEnvironmentPlans(
+      plansConfig({ testPlans: [{ name: "Internal", bundles: ["brain@1"] }] })
+    );
+    expect(result.testPlans).toEqual([{ name: "Internal", bundles: ["brain@1"] }]);
+  });
+
+  it.each([
+    [{ name: "Internal", bundles: ["missing@1"] }],
+    [
+      { name: "Internal", bundles: ["brain@1"] },
+      { name: "Internal", bundles: [] },
+    ],
+    [{ name: " ", bundles: ["brain@1"] }],
+    [{ name: " Internal ", bundles: ["brain@1"] }],
+    [{ name: "Internal", bundles: ["brain@1"], stripePriceId: "price_wrong" }],
+  ])("rejects malformed or duplicate internal Test-plan configuration: %j", (...testPlans) => {
+    expect(() => getEnvironmentPlans(plansConfig({ testPlans }))).toThrow();
+  });
+
   it("throws when composing duplicate Capability keys", () => {
     expect(() =>
       composeCapabilities(

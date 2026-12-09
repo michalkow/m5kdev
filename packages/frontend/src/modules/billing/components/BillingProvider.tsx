@@ -5,7 +5,6 @@ import i18n from "i18next";
 import { createContext } from "react";
 import { useAppTRPC } from "../../app/hooks/useAppTrpc";
 import { useSession } from "../../auth/hooks/useSession";
-import { useUserOrganizations } from "../../auth/hooks/useUserOrganizations";
 
 export const billingProviderContext = createContext<{
   isLoading: boolean;
@@ -33,27 +32,24 @@ export function BillingProvider({
 }): React.ReactNode {
   const trpc = useAppTRPC<BackendTRPCRouter>();
   const { data: session } = useSession();
-  const organizations = useUserOrganizations();
   const organizationId = session?.session.activeOrganizationId ?? undefined;
-  const billingExempt = Boolean(
-    organizations.data?.find(
-      (organization) => organization.id === session?.session.activeOrganizationId
-    )?.billingExempt
+  const access = useQuery(
+    trpc.billing.getOrganizationAccess.queryOptions(
+      organizationId ? { organizationId } : undefined,
+      { enabled: Boolean(organizationId) && !skipPlanCheck, placeholderData: undefined }
+    )
   );
-  const skipSubscriptionQuery =
-    skipPlanCheck ||
-    organizations.isPending ||
-    organizations.isError ||
-    billingExempt ||
-    !organizationId;
+  const effectiveAccess =
+    !access.isError && access.data?.organizationId === organizationId ? access.data : undefined;
+  const subscriptionBacked = effectiveAccess?.source.kind === "subscription";
 
   const subscription = useQuery(
     trpc.billing.getActiveSubscription.queryOptions(
       organizationId ? { organizationId } : undefined,
       {
         placeholderData: undefined,
-        staleTime: 1000 * 60 * 60 * 4, // 4 hours
-        enabled: !skipSubscriptionQuery,
+        staleTime: 0,
+        enabled: !skipPlanCheck && subscriptionBacked,
       }
     )
   );
@@ -70,7 +66,7 @@ export function BillingProvider({
     );
   }
 
-  if (organizations.isError || (!billingExempt && subscription.isError)) {
+  if (access.isError || (subscriptionBacked && subscription.isError)) {
     return (
       errorPage ?? (
         <p role="alert">
@@ -82,11 +78,17 @@ export function BillingProvider({
     );
   }
 
-  if (organizations.isPending || !organizationId) {
+  if (access.isPending || !organizationId || !effectiveAccess) {
     return loader ? loader : "Loading...";
   }
 
-  if (billingExempt) {
+  if (!effectiveAccess.hasAccess) return planPage;
+
+  // Legacy exemption is migration-only; see docs/agents/test-plan-migration.md.
+  if (
+    effectiveAccess.source.kind === "test_plan" ||
+    effectiveAccess.source.kind === "legacy_exemption"
+  ) {
     return (
       <billingProviderContext.Provider value={{ isLoading: false, data: null }}>
         {children}
