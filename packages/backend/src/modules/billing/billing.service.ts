@@ -1,3 +1,4 @@
+import type { PublicExperience } from "@m5kdev/commons/modules/app/experience.schema";
 import { unknownCapabilities } from "@m5kdev/commons/modules/billing/billing.entitlements";
 import {
   type ActiveSubscription,
@@ -22,6 +23,7 @@ import {
 } from "@m5kdev/commons/modules/billing/billing.schema";
 import {
   capabilitiesOfPlan,
+  capabilitiesOfProduct,
   catalogCurrencyKeys,
   findDefaultTrialPrice,
   findPriceCurrency,
@@ -498,9 +500,10 @@ export class BillingService extends BasePermissionService<
 
   async evaluate(
     actor: AuthenticatedActor,
-    capability: string
+    capability: string,
+    experience?: PublicExperience
   ): ServerResultAsync<EntitlementDecision> {
-    const snapshot = await this.deriveEntitlements(actor);
+    const snapshot = await this.deriveEntitlements(actor, experience);
     if (snapshot.isErr()) return err(snapshot.error);
     const decision = snapshot.value.capabilities[capability];
     if (!decision) {
@@ -513,9 +516,10 @@ export class BillingService extends BasePermissionService<
 
   async requireAll(
     actor: AuthenticatedActor,
-    capabilities: readonly string[]
+    capabilities: readonly string[],
+    experience?: PublicExperience
   ): ServerResultAsync<true> {
-    const snapshot = await this.deriveEntitlements(actor);
+    const snapshot = await this.deriveEntitlements(actor, experience);
     if (snapshot.isErr()) return err(snapshot.error);
     const unknown = unknownCapabilities(snapshot.value.capabilities, capabilities);
     if (unknown.length > 0) {
@@ -538,18 +542,21 @@ export class BillingService extends BasePermissionService<
     if (!organizationId) return this.error("FORBIDDEN", "Organization is required");
     const readGuard = this.accessGuard(ctx.actor, "read", { organizationId });
     if (readGuard.isErr()) return err(readGuard.error);
-    return this.deriveEntitlements(ctx.actor);
+    return this.deriveEntitlements(ctx.actor, ctx.experience);
   }
 
   private async deriveEntitlements(
-    actor: AuthenticatedActor
+    actor: AuthenticatedActor,
+    experience?: PublicExperience
   ): ServerResultAsync<EntitlementSnapshot> {
     const organizationId = actor.organizationId;
     if (!organizationId) return this.error("FORBIDDEN", "Organization is required");
 
     const access = await this.resolveOrganizationAccess(organizationId);
     if (access.isErr()) return err(access.error);
-    const allowed = new Set(access.value.allowedCapabilities);
+    const supported = this.productCapabilities(experience);
+    const scoped = this.scopeOrganizationAccess(access.value, experience, supported);
+    const allowed = new Set(scoped.allowedCapabilities);
     const capabilities = Object.fromEntries(
       Object.keys(this.repository.billing.entitlements?.capabilities ?? {}).map((capability) => {
         const isAllowed = allowed.has(capability);
@@ -560,14 +567,21 @@ export class BillingService extends BasePermissionService<
             allowed: isAllowed,
             reason: isAllowed
               ? ("allowed" as const)
-              : access.value.hasAccess
-                ? ("missing_capability" as const)
-                : ("no_subscription" as const),
+              : supported && !supported.has(capability)
+                ? ("unsupported_product" as const)
+                : access.value.hasAccess
+                  ? ("missing_capability" as const)
+                  : ("no_subscription" as const),
           },
         ];
       })
     );
-    return ok({ organizationId, allowed: [...allowed], capabilities });
+    return ok({
+      organizationId,
+      ...(scoped.experienceId ? { experienceId: scoped.experienceId } : {}),
+      allowed: [...allowed],
+      capabilities,
+    });
   }
 
   async getOrganizationAccess(ctx: OrganizationContext): ServerResultAsync<OrganizationAccess> {
@@ -575,7 +589,39 @@ export class BillingService extends BasePermissionService<
     if (!organizationId) return this.error("FORBIDDEN", "Organization is required");
     const guard = this.accessGuard(ctx.actor, "read", { organizationId });
     if (guard.isErr()) return err(guard.error);
-    return this.resolveOrganizationAccess(organizationId);
+    const access = await this.resolveOrganizationAccess(organizationId);
+    if (access.isErr()) return err(access.error);
+    return ok(
+      this.scopeOrganizationAccess(
+        access.value,
+        ctx.experience,
+        this.productCapabilities(ctx.experience)
+      )
+    );
+  }
+
+  private productCapabilities(experience?: PublicExperience): Set<string> | undefined {
+    const supported = capabilitiesOfProduct({
+      product: experience?.product,
+      productBundles: this.repository.billing.productBundles,
+      entitlements: this.repository.billing.entitlements,
+    });
+    return supported === undefined ? undefined : new Set(supported);
+  }
+
+  private scopeOrganizationAccess(
+    access: OrganizationAccess,
+    experience: PublicExperience | undefined,
+    supported: ReadonlySet<string> | undefined
+  ): OrganizationAccess {
+    if (supported === undefined || !experience) return access;
+    const allowedCapabilities = access.allowedCapabilities.filter((key) => supported.has(key));
+    return {
+      ...access,
+      experienceId: experience.id,
+      allowedCapabilities,
+      hasAccess: access.hasAccess && allowedCapabilities.length > 0,
+    };
   }
 
   private async resolveOrganizationAccess(

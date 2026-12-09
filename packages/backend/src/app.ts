@@ -986,7 +986,7 @@ export function createBackendApp<const Modules extends readonly BackendAppModule
   const trpcMethods = createTRPCMethods({
     memberships,
     requireEntitlements: billing
-      ? (actor, capabilities) => billing.requireAll(actor, capabilities)
+      ? (actor, capabilities, experience) => billing.requireAll(actor, capabilities, experience)
       : undefined,
   });
   const routerFragments = {} as BuiltModuleRouters<Modules>;

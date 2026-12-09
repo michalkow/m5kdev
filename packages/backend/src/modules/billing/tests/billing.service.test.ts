@@ -20,7 +20,8 @@ import type Stripe from "stripe";
 import { createBackendApp } from "../../../app";
 import { createServiceActor } from "../../../base/base.actor";
 import type { ResourceGrant } from "../../../base/base.grants";
-import { prepareExperienceTables } from "../../../test/experience.fixtures";
+import { ExperienceRegistry } from "../../../experience";
+import { experienceConfig, prepareExperienceTables } from "../../../test/experience.fixtures";
 import { createTestPool } from "../../../test/postgresql";
 import * as authTables from "../../auth/auth.db";
 import { EmailModule } from "../../email/email.module";
@@ -3431,6 +3432,139 @@ describe("BillingService Organization Entitlements", () => {
   afterEach(async () => {
     await client.end();
     await fs.rm(outputDirectory, { recursive: true, force: true });
+  });
+
+  it("limits full-suite Test-plan capabilities to the entered product while neutral calls retain access", async () => {
+    const billing = await bootBilling({
+      client,
+      templates: requiredTemplates,
+      outputDirectory,
+      stripe: createStripeStub({}),
+      catalog: entitledCatalog({
+        testPlans: [{ name: "Suite test", bundles: ["typeorb@1", "knowledge@1"] }],
+        productBundles: { radar: ["knowledge@1"], horeka: ["typeorb@1"] },
+      }),
+    });
+    await billing.setAdminTestPlan(
+      { organizationId: ORG_ID, testPlanName: "Suite test" },
+      adminCtx()
+    );
+    const registry = new ExperienceRegistry(experienceConfig);
+    const denied = await billing.requireAll(
+      memberCtx().actor,
+      ["typeorb.publish"],
+      registry.get("radar")
+    );
+    expect(denied.isErr()).toBe(true);
+    if (denied.isOk()) throw new Error("Expected product denial");
+    expect(denied.error.context).toMatchObject({ reason: "unsupported_product" });
+    expect((await billing.requireAll(memberCtx().actor, ["typeorb.publish"])).isOk()).toBe(true);
+  });
+
+  it("enforces the entered product on capability-protected service Procedures", async () => {
+    const billing = await bootBilling({
+      client,
+      templates: requiredTemplates,
+      outputDirectory,
+      stripe: createStripeStub({}),
+      catalog: entitledCatalog({
+        testPlans: [{ name: "Suite test", bundles: ["typeorb@1", "knowledge@1"] }],
+        productBundles: { radar: ["knowledge@1"], horeka: ["typeorb@1"] },
+      }),
+    });
+    await billing.setAdminTestPlan(
+      { organizationId: ORG_ID, testPlanName: "Suite test" },
+      adminCtx()
+    );
+    const service = createPublishService(billing, memberWriteAll);
+    const registry = new ExperienceRegistry(experienceConfig);
+    const denied = await service.publish(undefined, {
+      ...memberCtx(),
+      experience: registry.get("radar"),
+    });
+    expect(denied.isErr()).toBe(true);
+    expect(denied.isErr() && denied.error.context).toMatchObject({ reason: "unsupported_product" });
+    expect(
+      (
+        await service.publish(undefined, { ...memberCtx(), experience: registry.get("horeka") })
+      ).isOk()
+    ).toBe(true);
+    expect((await service.publish(undefined, memberCtx())).isOk()).toBe(true);
+    const restricted = createPublishService(billing, ownerWriteAll);
+    const grantDenied = await restricted.publish(undefined, {
+      ...memberCtx(),
+      experience: registry.get("horeka"),
+    });
+    expect(grantDenied.isErr()).toBe(true);
+    expect(grantDenied.isErr() && grantDenied.error.context).not.toMatchObject({
+      kind: "entitlement",
+    });
+  });
+
+  it("keeps partial product access usable and shares the same decisions with snapshots and alternate brands", async () => {
+    const billing = await bootBilling({
+      client,
+      templates: requiredTemplates,
+      outputDirectory,
+      stripe: createStripeStub({}),
+      catalog: entitledCatalog({
+        testPlans: [{ name: "Basic test", bundles: ["brain@1"] }],
+        productBundles: { radar: ["knowledge@1"], horeka: ["typeorb@1"] },
+      }),
+    });
+    await billing.setAdminTestPlan(
+      { organizationId: ORG_ID, testPlanName: "Basic test" },
+      adminCtx()
+    );
+    const registry = new ExperienceRegistry(experienceConfig);
+    for (const id of ["radar", "partner"] as const) {
+      const ctx = { ...memberCtx(), experience: registry.get(id) };
+      expect((await billing.getOrganizationAccess(ctx))._unsafeUnwrap()).toMatchObject({
+        hasAccess: true,
+        allowedCapabilities: ["resources.analyze"],
+        experienceId: id,
+      });
+      const snapshot = (await billing.snapshot(ctx))._unsafeUnwrap();
+      expect(snapshot.allowed).toEqual(["resources.analyze"]);
+      expect(snapshot.capabilities["typeorb.publish"]).toMatchObject({
+        allowed: false,
+        reason: "unsupported_product",
+      });
+      expect(snapshot.capabilities["apps.knowledge"]).toMatchObject({
+        allowed: false,
+        reason: "missing_capability",
+      });
+    }
+  });
+
+  it("preserves unrestricted existing consumers without product mappings and denies unmapped products when opted in", async () => {
+    const common = {
+      client,
+      templates: requiredTemplates,
+      outputDirectory,
+      stripe: createStripeStub({}),
+    };
+    const testPlans = [{ name: "Suite test", bundles: ["typeorb@1", "knowledge@1"] }];
+    const billing = await bootBilling({ ...common, catalog: entitledCatalog({ testPlans }) });
+    await billing.setAdminTestPlan(
+      { organizationId: ORG_ID, testPlanName: "Suite test" },
+      adminCtx()
+    );
+    const experience = new ExperienceRegistry(experienceConfig).get("horeka");
+    expect(
+      (await billing.requireAll(memberCtx().actor, ["apps.knowledge"], experience)).isOk()
+    ).toBe(true);
+    const scoped = await bootBilling({
+      ...common,
+      catalog: entitledCatalog({ testPlans, productBundles: { radar: ["knowledge@1"] } }),
+    });
+    expect(
+      (await scoped.requireAll(memberCtx().actor, ["typeorb.publish"], experience)).isErr()
+    ).toBe(true);
+    expect(
+      (await scoped.getOrganizationAccess({ ...memberCtx(), experience }))._unsafeUnwrap().hasAccess
+    ).toBe(false);
+    expect((await scoped.requireAll(memberCtx().actor, ["typeorb.publish"])).isOk()).toBe(true);
   });
 
   it("assigns a Test plan without Stripe and supplies its real Organization access", async () => {

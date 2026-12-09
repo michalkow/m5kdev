@@ -1,8 +1,9 @@
 import type { BackendTRPCRouter } from "@m5kdev/backend/types";
 import type { ActiveSubscription } from "@m5kdev/commons/modules/billing/billing.schema";
-import { useQuery } from "@tanstack/react-query";
+import { hashKey, useQuery } from "@tanstack/react-query";
 import i18n from "i18next";
-import { createContext } from "react";
+import { createContext, useContext } from "react";
+import { AppConfigContext } from "../../app/components/AppConfigProvider";
 import { useAppTRPC } from "../../app/hooks/useAppTrpc";
 import { useSession } from "../../auth/hooks/useSession";
 
@@ -33,14 +34,21 @@ export function BillingProvider({
   const trpc = useAppTRPC<BackendTRPCRouter>();
   const { data: session } = useSession();
   const organizationId = session?.session.activeOrganizationId ?? undefined;
-  const access = useQuery(
-    trpc.billing.getOrganizationAccess.queryOptions(
-      organizationId ? { organizationId } : undefined,
-      { enabled: Boolean(organizationId) && !skipPlanCheck, placeholderData: undefined }
-    )
+  const experienceId = useContext(AppConfigContext)?.experience?.id;
+  const accessOptions = trpc.billing.getOrganizationAccess.queryOptions(
+    organizationId ? { organizationId } : undefined,
+    { enabled: Boolean(organizationId) && !skipPlanCheck, placeholderData: undefined }
   );
+  const access = useQuery({
+    ...accessOptions,
+    queryKeyHashFn: (key) => hashKey([key, { experienceId }]),
+  });
   const effectiveAccess =
-    !access.isError && access.data?.organizationId === organizationId ? access.data : undefined;
+    !access.isError &&
+    access.data?.organizationId === organizationId &&
+    (!access.data?.experienceId || access.data.experienceId === experienceId)
+      ? access.data
+      : undefined;
   const subscriptionBacked = effectiveAccess?.source.kind === "subscription";
 
   const subscription = useQuery(

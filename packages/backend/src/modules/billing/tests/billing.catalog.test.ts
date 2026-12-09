@@ -51,6 +51,25 @@ function plansConfig(overrides: Partial<StripePlansConfig> = {}): StripePlansCon
 }
 
 describe("Billing Entitlement catalog", () => {
+  it("retains product Bundle configuration when resolving either Billing environment", () => {
+    const productBundles = { typeorb: ["typeorb@1"], resources: ["brain@1"] };
+    for (const environment of ["production", "sandbox"]) {
+      expect(
+        getEnvironmentPlans(plansConfig({ productBundles }), environment).productBundles
+      ).toEqual(productBundles);
+    }
+  });
+
+  it.each([
+    { typeorb: ["missing@1"] },
+    { " ": ["brain@1"] },
+    { typeorb: "brain@1" },
+    { typeorb: [12] },
+    null,
+  ])("rejects malformed or unknown product Bundle references: %j", (productBundles) => {
+    expect(() => getEnvironmentPlans(plansConfig({ productBundles }))).toThrow();
+  });
+
   it("resolves internal Test plans independently of Stripe prices", () => {
     const result = getEnvironmentPlans(
       plansConfig({ testPlans: [{ name: "Internal", bundles: ["brain@1"] }] })

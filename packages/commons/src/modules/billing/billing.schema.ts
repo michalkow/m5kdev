@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { experienceIdSchema } from "../app/experience.schema";
 import { queryListOutput, querySchema } from "../schemas/query.schema";
 
 export const stripeEnvironmentSchema = z.enum(["production", "sandbox"]);
@@ -93,6 +94,7 @@ export const organizationAccessSourceSchema = z.discriminatedUnion("kind", [
 
 export const organizationAccessSchema = z.object({
   organizationId: z.string(),
+  experienceId: experienceIdSchema.optional(),
   environment: stripeEnvironmentSchema,
   source: organizationAccessSourceSchema,
   hasAccess: z.boolean(),
@@ -143,6 +145,7 @@ export const entitlementDecisionReasonSchema = z.enum([
   "allowed",
   "no_subscription",
   "missing_capability",
+  "unsupported_product",
 ]);
 
 export const entitlementDecisionSchema = z.object({
@@ -153,6 +156,7 @@ export const entitlementDecisionSchema = z.object({
 
 export const entitlementSnapshotSchema = z.object({
   organizationId: z.string(),
+  experienceId: experienceIdSchema.optional(),
   allowed: z.array(z.string()),
   capabilities: z.record(z.string(), entitlementDecisionSchema),
 });

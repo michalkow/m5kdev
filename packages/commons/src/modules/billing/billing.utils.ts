@@ -5,6 +5,7 @@ import {
 } from "./billing.entitlements";
 import { testPlanSchema } from "./billing.schema";
 import type {
+  ProductBundles,
   ResolvedStripePlans,
   StripePlan,
   StripePlanPrice,
@@ -21,6 +22,7 @@ export const getEnvironmentPlans = (
     sandbox: plansConfig.sandbox,
     entitlements: plansConfig.entitlements,
     testPlans: plansConfig.testPlans,
+    productBundles: plansConfig.productBundles,
   });
   const isProduction = environment === "production";
   const plans = isProduction ? plansConfig.production : plansConfig.sandbox;
@@ -34,6 +36,7 @@ export const getEnvironmentPlans = (
     nonBillableRoleKeys: plansConfig.nonBillableRoleKeys ?? [],
     entitlements: plansConfig.entitlements,
     testPlans: plansConfig.testPlans,
+    productBundles: plansConfig.productBundles,
     productionPlans: plansConfig.production,
     sandboxPlans: plansConfig.sandbox,
   };
@@ -45,7 +48,9 @@ export function assertEntitlementCatalog({
   sandbox,
   entitlements,
   testPlans,
+  productBundles,
 }: {
+  productBundles?: ProductBundles;
   testPlans?: readonly TestPlan[];
   plans?: readonly StripePlan[];
   production?: readonly StripePlan[];
@@ -57,6 +62,21 @@ export function assertEntitlementCatalog({
     assertBundlesNameKnownCapabilities(entitlements.capabilities, entitlements.bundles);
   }
   const bundles = entitlements?.bundles ?? {};
+  if (productBundles !== undefined) {
+    if (!productBundles || typeof productBundles !== "object" || Array.isArray(productBundles)) {
+      throw new Error("Invalid product Bundle configuration");
+    }
+    for (const [product, names] of Object.entries(productBundles)) {
+      if (!product.trim() || product !== product.trim() || !Array.isArray(names)) {
+        throw new Error("Invalid product Bundle configuration");
+      }
+      for (const name of names) {
+        if (typeof name !== "string" || !Object.hasOwn(bundles, name)) {
+          throw new Error(`Product ${product} names unknown Bundle ${String(name)}`);
+        }
+      }
+    }
+  }
   const testNames = new Set<string>();
   for (const candidate of testPlans ?? []) {
     const parsed = testPlanSchema.safeParse(candidate);
@@ -100,6 +120,20 @@ export function capabilitiesOfPlan({
     }
   }
   return [...allowed];
+}
+
+export function capabilitiesOfProduct({
+  product,
+  productBundles,
+  entitlements,
+}: {
+  product: string | undefined;
+  productBundles: ProductBundles | undefined;
+  entitlements: EntitlementCatalog | undefined;
+}): string[] | undefined {
+  if (product === undefined || productBundles === undefined) return undefined;
+  const bundles = Object.hasOwn(productBundles, product) ? productBundles[product] : [];
+  return capabilitiesOfPlan({ plan: { bundles }, entitlements });
 }
 
 export const formatPlanAmount = ({

@@ -97,6 +97,7 @@ export class BillingRepository extends BaseTableRepository<
   public nonBillableRoleKeys: readonly string[];
   public entitlements?: EntitlementCatalog;
   public testPlans: readonly TestPlan[];
+  public productBundles: ResolvedStripePlans["productBundles"];
   private readonly portalReturnUrl?: string;
   private readonly checkoutUrls?: { successUrl: string; cancelUrl: string };
   private readonly checkoutSessionCreate?: Partial<Stripe.Checkout.SessionCreateParams>;
@@ -137,12 +138,14 @@ export class BillingRepository extends BaseTableRepository<
     this.nonBillableRoleKeys = config.nonBillableRoleKeys;
     this.entitlements = config.entitlements;
     this.testPlans = config.testPlans ?? [];
+    this.productBundles = config.productBundles;
     assertEntitlementCatalog({
       plans: this.plans,
       production: config.productionPlans,
       sandbox: config.sandboxPlans,
       entitlements: this.entitlements,
       testPlans: this.testPlans,
+      productBundles: this.productBundles,
     });
     if (!this.defaultCurrency) {
       throw new Error("Billing catalog requires defaultCurrency");

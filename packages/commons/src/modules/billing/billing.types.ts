@@ -23,6 +23,8 @@ export type TestPlan = {
   bundles: readonly string[];
 };
 
+export type ProductBundles = Readonly<Record<string, readonly string[]>>;
+
 export type StripePlan = {
   name: string;
   products: Record<string, StripePlanProduct>;
@@ -44,6 +46,8 @@ export type StripePlansConfig = {
   sandbox: StripePlan[];
   entitlements?: EntitlementCatalog;
   testPlans?: readonly TestPlan[];
+  /** Optional product ceilings; absent means existing consumers remain unrestricted. */
+  productBundles?: ProductBundles;
 };
 
 export type StripeEnvironment = z.infer<typeof stripeEnvironmentSchema>;
@@ -58,6 +62,8 @@ export type ResolvedStripePlans = {
   nonBillableRoleKeys: readonly string[];
   entitlements?: EntitlementCatalog;
   testPlans?: readonly TestPlan[];
+  /** Optional product ceilings; absent means existing consumers remain unrestricted. */
+  productBundles?: ProductBundles;
   /** Full catalog Plan lists; Billing boot-validates both even when `plans` is the current environment. */
   productionPlans?: readonly StripePlan[];
   sandboxPlans?: readonly StripePlan[];

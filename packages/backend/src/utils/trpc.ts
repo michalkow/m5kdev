@@ -93,7 +93,8 @@ export type UserContext = {
 /** Billing supplies this check; transport infrastructure does not own Entitlements. */
 export type RequireEntitlements = (
   actor: OrganizationActor,
-  capabilities: readonly string[]
+  capabilities: readonly string[],
+  experience?: PublicExperience
 ) => ServerResultAsync<true>;
 
 export interface TRPCProcedureMeta {
@@ -176,7 +177,11 @@ function createOrganizationProcedure({
       });
       if (requireEntitlements && meta?.requiredCapabilities?.length) {
         handleTRPCResult(
-          await requireEntitlements(organizationCtx.actor, meta.requiredCapabilities)
+          await requireEntitlements(
+            organizationCtx.actor,
+            meta.requiredCapabilities,
+            organizationCtx.experience
+          )
         );
       }
       return next({ ctx: organizationCtx, input: undefined });
