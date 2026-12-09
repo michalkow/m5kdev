@@ -9,6 +9,11 @@ export class ReferenceService extends BillingPermissionService<
   constructor(billing: BillingService) {
     super({}, { billing }, referenceGrants);
   }
+  readonly useAssistant = this.procedure("useAssistant")
+    .requireAuth("organization")
+    .requireEntitlements(["assistant.use"])
+    .access({ action: "write" })
+    .handle(({ ctx }) => ok({ organizationId: ctx.actor.organizationId, assisted: true }));
   readonly publish = this.procedure("publish")
     .requireAuth("organization")
     .requireEntitlements(["reports.publish"])

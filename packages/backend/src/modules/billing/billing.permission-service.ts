@@ -117,7 +117,7 @@ function withRequireEntitlements<
               if (!actor?.organizationId) {
                 return host.error("FORBIDDEN", "Organization is required");
               }
-              return host.service.billing.requireAll(actor, capabilities);
+              return host.service.billing.requireAll(actor, capabilities, ctx.experience);
             }),
             host
           );

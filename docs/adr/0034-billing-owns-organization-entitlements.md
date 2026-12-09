@@ -1,5 +1,7 @@
 # Billing owns Organization Entitlements
 
+> Updated decision: [ADR-0049](0049-test-plans-and-experience-product-boundaries.md) adds Test plans as an explicit internal access source, defines Experience product restrictions, and retires the blanket exemption after migration. The text below records the historical contract; ADR-0049 defines the implemented replacement and temporary compatibility.
+
 Organization product availability is an Entitlement (a Capability key), not a Grant, Plan name, or feature flag. Billing owns it: a Plan names 1..N Bundles; a live ACCESS_STATUS Subscription implies those Bundles at evaluation time; `billingExempt` allows every Capability currently in the app catalog. There is no Entitlement Backend Module, no Entitlement tables, and no Stripe Entitlements API. Guards use OrganizationActor already on the Procedure. This extends [ADR-0017](0017-billing-org-paywall-seat-billing-opt-in.md) and [ADR-0023](0023-organization-billing-exempt.md).
 
 ## Considered Options

@@ -1,6 +1,7 @@
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import type { ExperienceRegistryConfig } from "@m5kdev/commons/modules/app/experience.schema";
 import {
   booleanCapability,
   composeCapabilities,
@@ -20,7 +21,8 @@ import type Stripe from "stripe";
 import { createBackendApp } from "../../../app";
 import { createServiceActor } from "../../../base/base.actor";
 import type { ResourceGrant } from "../../../base/base.grants";
-import { prepareExperienceTables } from "../../../test/experience.fixtures";
+import { ExperienceRegistry } from "../../../experience";
+import { experienceConfig, prepareExperienceTables } from "../../../test/experience.fixtures";
 import { createTestPool } from "../../../test/postgresql";
 import * as authTables from "../../auth/auth.db";
 import { EmailModule } from "../../email/email.module";
@@ -425,7 +427,12 @@ function trialConvertedEvent(): Stripe.Event {
 }
 
 async function createTables(client: Pool): Promise<void> {
-  const namespace = await prepareExperienceTables(client, { users: authTables.users });
+  const namespace = await prepareExperienceTables(client, {
+    users: authTables.users,
+    billingTestPlanAssignments: billingTables.billingTestPlanAssignments,
+  });
+  await client.query(`CREATE UNIQUE INDEX billing_test_plan_organization_environment_unique
+    ON "${namespace}".billing_test_plan_assignments (organization_id, environment)`);
   await client.query(`
     CREATE TABLE "${namespace}".organizations (
       id TEXT PRIMARY KEY NOT NULL,
@@ -562,6 +569,7 @@ async function bootBilling(options: {
   outputDirectory: string;
   stripe: Stripe;
   catalog?: ResolvedStripePlans;
+  experiences?: ExperienceRegistryConfig;
   checkoutSessionCreate?: Partial<Stripe.Checkout.SessionCreateParams>;
   billingPortalSessionCreate?: Partial<Stripe.BillingPortal.SessionCreateParams>;
 }): Promise<BillingService> {
@@ -569,10 +577,12 @@ async function bootBilling(options: {
     {
       db: { client: options.client },
       schema: { ...authTables, ...billingTables },
-      app: {
-        name: "Legacy Billing",
-        urls: { web: "https://billing.example.test", api: "https://billing.example.test" },
-      },
+      app: options.experiences
+        ? { experiences: options.experiences }
+        : {
+            name: "Legacy Billing",
+            urls: { web: "https://billing.example.test", api: "https://billing.example.test" },
+          },
       email: {
         mode: "store",
         from: "no-reply@example.com",
@@ -3426,6 +3436,881 @@ describe("BillingService Organization Entitlements", () => {
   afterEach(async () => {
     await client.end();
     await fs.rm(outputDirectory, { recursive: true, force: true });
+  });
+
+  it("authenticates and authorizes Organization access through the public Procedure", async () => {
+    const billing = await bootBilling({
+      client,
+      templates: requiredTemplates,
+      outputDirectory,
+      stripe: createStripeStub({}),
+      catalog: entitledCatalog(),
+    });
+    const memberAccess = await billing.getOrganizationAccess(undefined, memberCtx());
+    expect(memberAccess._unsafeUnwrap()).toMatchObject({
+      organizationId: ORG_ID,
+      source: { kind: "none" },
+      hasAccess: false,
+    });
+    const unauthenticated = await billing.getOrganizationAccess(undefined, { actor: null });
+    expect(unauthenticated._unsafeUnwrapErr().code).toBe("UNAUTHORIZED");
+    const missingOrganization = await billing.getOrganizationAccess(undefined, adminCtx());
+    expect(missingOrganization._unsafeUnwrapErr().code).toBe("BAD_REQUEST");
+    billing.grants = [];
+    const denied = await billing.getOrganizationAccess(undefined, memberCtx());
+    expect(denied._unsafeUnwrapErr().code).toBe("FORBIDDEN");
+  });
+
+  it("limits full-suite Test-plan capabilities to the entered product while neutral calls retain access", async () => {
+    const billing = await bootBilling({
+      client,
+      templates: requiredTemplates,
+      outputDirectory,
+      stripe: createStripeStub({}),
+      catalog: entitledCatalog({
+        testPlans: [{ name: "Suite test", bundles: ["typeorb@1", "knowledge@1"] }],
+        productBundles: { radar: ["knowledge@1"], horeka: ["typeorb@1"] },
+      }),
+    });
+    await billing.setAdminTestPlan(
+      { organizationId: ORG_ID, testPlanName: "Suite test" },
+      adminCtx()
+    );
+    const registry = new ExperienceRegistry(experienceConfig);
+    const denied = await billing.requireAll(
+      memberCtx().actor,
+      ["typeorb.publish"],
+      registry.get("radar")
+    );
+    expect(denied.isErr()).toBe(true);
+    if (denied.isOk()) throw new Error("Expected product denial");
+    expect(denied.error.context).toMatchObject({ reason: "unsupported_product" });
+    expect((await billing.requireAll(memberCtx().actor, ["typeorb.publish"])).isOk()).toBe(true);
+  });
+
+  it("enforces the entered product on capability-protected service Procedures", async () => {
+    const billing = await bootBilling({
+      client,
+      templates: requiredTemplates,
+      outputDirectory,
+      stripe: createStripeStub({}),
+      catalog: entitledCatalog({
+        testPlans: [{ name: "Suite test", bundles: ["typeorb@1", "knowledge@1"] }],
+        productBundles: { radar: ["knowledge@1"], horeka: ["typeorb@1"] },
+      }),
+    });
+    await billing.setAdminTestPlan(
+      { organizationId: ORG_ID, testPlanName: "Suite test" },
+      adminCtx()
+    );
+    const service = createPublishService(billing, memberWriteAll);
+    const registry = new ExperienceRegistry(experienceConfig);
+    const denied = await service.publish(undefined, {
+      ...memberCtx(),
+      experience: registry.get("radar"),
+    });
+    expect(denied.isErr()).toBe(true);
+    expect(denied.isErr() && denied.error.context).toMatchObject({ reason: "unsupported_product" });
+    expect(
+      (
+        await service.publish(undefined, { ...memberCtx(), experience: registry.get("horeka") })
+      ).isOk()
+    ).toBe(true);
+    expect((await service.publish(undefined, memberCtx())).isOk()).toBe(true);
+    const restricted = createPublishService(billing, ownerWriteAll);
+    const grantDenied = await restricted.publish(undefined, {
+      ...memberCtx(),
+      experience: registry.get("horeka"),
+    });
+    expect(grantDenied.isErr()).toBe(true);
+    expect(grantDenied.isErr() && grantDenied.error.context).not.toMatchObject({
+      kind: "entitlement",
+    });
+  });
+
+  it("keeps partial product access usable and shares the same decisions with snapshots and alternate brands", async () => {
+    const billing = await bootBilling({
+      client,
+      templates: requiredTemplates,
+      outputDirectory,
+      stripe: createStripeStub({}),
+      catalog: entitledCatalog({
+        testPlans: [{ name: "Basic test", bundles: ["brain@1"] }],
+        productBundles: { radar: ["knowledge@1"], horeka: ["typeorb@1"] },
+      }),
+    });
+    await billing.setAdminTestPlan(
+      { organizationId: ORG_ID, testPlanName: "Basic test" },
+      adminCtx()
+    );
+    const registry = new ExperienceRegistry(experienceConfig);
+    for (const id of ["radar", "partner"] as const) {
+      const ctx = { ...memberCtx(), experience: registry.get(id) };
+      expect((await billing.getOrganizationAccess(undefined, ctx))._unsafeUnwrap()).toMatchObject({
+        hasAccess: true,
+        allowedCapabilities: ["resources.analyze"],
+        experienceId: id,
+      });
+      const snapshot = (await billing.snapshot(ctx))._unsafeUnwrap();
+      expect(snapshot.allowed).toEqual(["resources.analyze"]);
+      expect(snapshot.capabilities["typeorb.publish"]).toMatchObject({
+        allowed: false,
+        reason: "unsupported_product",
+      });
+      expect(snapshot.capabilities["apps.knowledge"]).toMatchObject({
+        allowed: false,
+        reason: "missing_capability",
+      });
+    }
+  });
+
+  it("preserves unrestricted existing consumers without product mappings and denies unmapped products when opted in", async () => {
+    const common = {
+      client,
+      templates: requiredTemplates,
+      outputDirectory,
+      stripe: createStripeStub({}),
+    };
+    const testPlans = [{ name: "Suite test", bundles: ["typeorb@1", "knowledge@1"] }];
+    const billing = await bootBilling({ ...common, catalog: entitledCatalog({ testPlans }) });
+    await billing.setAdminTestPlan(
+      { organizationId: ORG_ID, testPlanName: "Suite test" },
+      adminCtx()
+    );
+    const experience = new ExperienceRegistry(experienceConfig).get("horeka");
+    expect(
+      (await billing.requireAll(memberCtx().actor, ["apps.knowledge"], experience)).isOk()
+    ).toBe(true);
+    const scoped = await bootBilling({
+      ...common,
+      catalog: entitledCatalog({ testPlans, productBundles: { radar: ["knowledge@1"] } }),
+    });
+    expect(
+      (await scoped.requireAll(memberCtx().actor, ["typeorb.publish"], experience)).isErr()
+    ).toBe(true);
+    expect(
+      (
+        await scoped.getOrganizationAccess(undefined, { ...memberCtx(), experience })
+      )._unsafeUnwrap().hasAccess
+    ).toBe(false);
+    expect((await scoped.requireAll(memberCtx().actor, ["typeorb.publish"])).isOk()).toBe(true);
+  });
+
+  it("assigns a Test plan without Stripe and supplies its real Organization access", async () => {
+    const stripe = createStripeStub({});
+    const billing = await bootBilling({
+      client,
+      templates: requiredTemplates,
+      outputDirectory,
+      stripe,
+      catalog: entitledCatalog({
+        testPlans: [{ name: "Knowledge test", bundles: ["knowledge@1"] }],
+      }),
+    });
+
+    const assigned = await billing.setAdminTestPlan(
+      { organizationId: ORG_ID, testPlanName: "Knowledge test" },
+      adminCtx()
+    );
+    expect(assigned._unsafeUnwrap()).toMatchObject({
+      organizationId: ORG_ID,
+      source: { kind: "test_plan", planName: "Knowledge test" },
+      hasAccess: true,
+    });
+    expect((await billing.requireAll(memberCtx().actor, ["apps.knowledge"])).isOk()).toBe(true);
+    expect((await billing.requireAll(memberCtx().actor, ["typeorb.publish"])).isErr()).toBe(true);
+    expect((await billing.getActiveSubscription(memberCtx()))._unsafeUnwrap()).toBeNull();
+    expect(stripe.customers.create).not.toHaveBeenCalled();
+    expect(stripe.subscriptions.create).not.toHaveBeenCalled();
+  });
+
+  it.each(["Membership removal", "billable Role change"])(
+    "maintains real paid quantity from five billed Members during Test-plan %s",
+    async (operation) => {
+      const stripe = createStripeStub({ subscriptionStatus: "active", quantity: 5 });
+      stripe.state.created = true;
+      const orm = drizzle(client);
+      await orm
+        .update(authTables.organizations)
+        .set({ stripeCustomerId: CUSTOMER_ID })
+        .where(eq(authTables.organizations.id, ORG_ID));
+      await orm.insert(authTables.members).values(
+        Array.from({ length: 4 }, (_, index) => ({
+          id: `paid_member_${index}`,
+          organizationId: ORG_ID,
+          name: `Member ${index}`,
+          role: "member",
+        }))
+      );
+      await insertOrgSubscription(client, {
+        id: "sub_paid",
+        environment: "production",
+        stripeCustomerId: CUSTOMER_ID,
+        status: "active",
+      });
+      const billing = await bootBilling({
+        client,
+        templates: requiredTemplates,
+        outputDirectory,
+        stripe,
+        catalog: entitledCatalog({
+          seatBilling: true,
+          trialPlanName: {},
+          nonBillableRoleKeys: ["viewer"],
+          testPlans: [{ name: "Knowledge test", bundles: ["knowledge@1"] }],
+        }),
+      });
+      await billing.setAdminTestPlan(
+        { organizationId: ORG_ID, testPlanName: "Knowledge test" },
+        adminCtx()
+      );
+      expect(stripe.subscriptions.update).not.toHaveBeenCalled();
+      // Auth calls these hooks before applying the Membership deletion/Role change.
+      const adjusted =
+        operation === "Membership removal"
+          ? await billing.adjustBillableSeats({ organizationId: ORG_ID, role: "member", delta: -1 })
+          : await billing.adjustBillableSeatsForRoleChange({
+              organizationId: ORG_ID,
+              fromRole: "member",
+              toRole: "viewer",
+            });
+      expect(adjusted._unsafeUnwrap()).toBe(true);
+      expect(stripe.subscriptions.update).toHaveBeenCalledTimes(1);
+      expect(stripe.subscriptions.update).toHaveBeenCalledWith(
+        "sub_trial",
+        expect.objectContaining({
+          items: [expect.objectContaining({ quantity: 4 })],
+        })
+      );
+      expect((await billing.getActiveSubscription(memberCtx()))._unsafeUnwrap()?.seats).toBe(4);
+      await billing.getAdminProductAccess({ organizationId: ORG_ID }, adminCtx());
+      await billing.setAdminTestPlan({ organizationId: ORG_ID, testPlanName: null }, adminCtx());
+      expect(stripe.subscriptions.update).toHaveBeenCalledTimes(1);
+      expect(stripe.subscriptions.create).not.toHaveBeenCalled();
+      expect(stripe.subscriptions.cancel).not.toHaveBeenCalled();
+    }
+  );
+
+  async function staleSeatBilling(status: "active" | "past_due" | "trialing") {
+    const stripe = createStripeStub({ subscriptionStatus: status, quantity: 1 });
+    stripe.state.created = true;
+    await drizzle(client)
+      .update(authTables.organizations)
+      .set({ stripeCustomerId: CUSTOMER_ID })
+      .where(eq(authTables.organizations.id, ORG_ID));
+    await drizzle(client).insert(authTables.members).values({
+      id: "viewer",
+      organizationId: ORG_ID,
+      name: "Viewer",
+      role: "viewer",
+    });
+    await insertOrgSubscription(client, {
+      id: "sub_real",
+      environment: "production",
+      stripeCustomerId: CUSTOMER_ID,
+      status,
+    });
+    const options = { client, templates: requiredTemplates, outputDirectory, stripe };
+    const config = entitledCatalog({
+      seatBilling: true,
+      trialPlanName: {},
+      nonBillableRoleKeys: ["viewer"],
+      plans: [{ ...plan, freeTrial: { days: 7, seats: 1 }, bundles: ["typeorb@1"] }],
+    });
+    const initial = await bootBilling({
+      ...options,
+      catalog: {
+        ...config,
+        testPlans: [{ name: "Retired test", bundles: ["knowledge@1"] }],
+      },
+    });
+    await initial.setAdminTestPlan(
+      { organizationId: ORG_ID, testPlanName: "Retired test" },
+      adminCtx()
+    );
+    return { stripe, billing: await bootBilling({ ...options, catalog: config }) };
+  }
+
+  it.each(["Membership increase", "billable Role increase"])(
+    "maintains real paid quantity with a retired Test plan during %s",
+    async (operation) => {
+      const { stripe, billing } = await staleSeatBilling("active");
+      const adjusted =
+        operation === "Membership increase"
+          ? await billing.adjustBillableSeats({ organizationId: ORG_ID, role: "member", delta: 1 })
+          : await billing.adjustBillableSeatsForRoleChange({
+              organizationId: ORG_ID,
+              fromRole: "viewer",
+              toRole: "member",
+            });
+      expect(adjusted._unsafeUnwrap()).toBe(true);
+      expect(stripe.subscriptions.update).toHaveBeenCalledTimes(1);
+      expect(stripe.subscriptions.update).toHaveBeenCalledWith(
+        "sub_trial",
+        expect.objectContaining({
+          items: [expect.objectContaining({ quantity: 2 })],
+        })
+      );
+      expect((await billing.getActiveSubscription(memberCtx()))._unsafeUnwrap()?.seats).toBe(2);
+      expect((await billing.snapshot(memberCtx()))._unsafeUnwrapErr().code).toBe("BAD_REQUEST");
+      expect(
+        (await billing.requireAll(memberCtx().actor, ["apps.knowledge"]))._unsafeUnwrapErr().context
+      ).toMatchObject({ kind: "test_plan" });
+      expect(
+        (
+          await billing.getAdminProductAccess({ organizationId: ORG_ID }, adminCtx())
+        )._unsafeUnwrap().access
+      ).toMatchObject({
+        state: "error",
+        reason: "unknown_test_plan",
+        testPlanName: "Retired test",
+      });
+      expect(
+        (
+          await billing.setAdminTestPlan({ organizationId: ORG_ID, testPlanName: null }, adminCtx())
+        )._unsafeUnwrap().source
+      ).toEqual({ kind: "subscription", planName: "pro" });
+      expect(stripe.subscriptions.update).toHaveBeenCalledTimes(1);
+    }
+  );
+
+  it.each(["past_due", "trialing"] as const)(
+    "does not waive ordinary %s admission restrictions for a retired Test plan",
+    async (status) => {
+      const { stripe, billing } = await staleSeatBilling(status);
+      const adjusted = await billing.adjustBillableSeats({
+        organizationId: ORG_ID,
+        role: "member",
+        delta: 1,
+      });
+      expect(adjusted._unsafeUnwrapErr()).toMatchObject({
+        code: "FORBIDDEN",
+        message:
+          status === "past_due"
+            ? "Cannot add billed Memberships while past_due"
+            : "Trial seat cap reached",
+      });
+      expect(stripe.subscriptions.update).not.toHaveBeenCalled();
+    }
+  );
+
+  it("admits internal Test-plan Memberships without a real Subscription or Stripe writes", async () => {
+    const stripe = createStripeStub({});
+    const billing = await bootBilling({
+      client,
+      templates: requiredTemplates,
+      outputDirectory,
+      stripe,
+      catalog: entitledCatalog({
+        seatBilling: true,
+        trialPlanName: {},
+        testPlans: [{ name: "Knowledge test", bundles: ["knowledge@1"] }],
+      }),
+    });
+    await billing.setAdminTestPlan(
+      { organizationId: ORG_ID, testPlanName: "Knowledge test" },
+      adminCtx()
+    );
+    expect((await billing.requireAll(memberCtx().actor, ["apps.knowledge"]))._unsafeUnwrap()).toBe(
+      true
+    );
+    expect(
+      (
+        await billing.adjustBillableSeats({ organizationId: ORG_ID, role: "member", delta: 1 })
+      )._unsafeUnwrap()
+    ).toBe(false);
+    expect((await billing.getActiveSubscription(memberCtx()))._unsafeUnwrap()).toBeNull();
+    await billing.getAdminProductAccess({ organizationId: ORG_ID }, adminCtx());
+    await billing.setAdminTestPlan({ organizationId: ORG_ID, testPlanName: null }, adminCtx());
+    expect(stripe.customers.create).not.toHaveBeenCalled();
+    expect(stripe.subscriptions.create).not.toHaveBeenCalled();
+    expect(stripe.subscriptions.update).not.toHaveBeenCalled();
+    expect(stripe.subscriptions.cancel).not.toHaveBeenCalled();
+  });
+
+  it("preserves legacy Seat exemption when a Test plan overrides effective access", async () => {
+    const stripe = createStripeStub({ subscriptionStatus: "active", quantity: 5 });
+    stripe.state.created = true;
+    await drizzle(client)
+      .update(authTables.organizations)
+      .set({ stripeCustomerId: CUSTOMER_ID })
+      .where(eq(authTables.organizations.id, ORG_ID));
+    await insertOrgSubscription(client, {
+      id: "sub_real",
+      environment: "production",
+      stripeCustomerId: CUSTOMER_ID,
+      status: "active",
+    });
+    const billing = await bootBilling({
+      client,
+      templates: requiredTemplates,
+      outputDirectory,
+      stripe,
+      catalog: entitledCatalog({
+        seatBilling: true,
+        trialPlanName: {},
+        testPlans: [{ name: "Knowledge test", bundles: ["knowledge@1"] }],
+      }),
+    });
+    await billing.setAdminBillingExempt(
+      { organizationId: ORG_ID, billingExempt: true },
+      adminCtx()
+    );
+    await billing.setAdminTestPlan(
+      { organizationId: ORG_ID, testPlanName: "Knowledge test" },
+      adminCtx()
+    );
+    expect(
+      (await billing.getOrganizationAccess(undefined, memberCtx()))._unsafeUnwrap().source
+    ).toEqual({
+      kind: "test_plan",
+      planName: "Knowledge test",
+    });
+    expect(
+      (
+        await billing.adjustBillableSeats({ organizationId: ORG_ID, role: "member", delta: -1 })
+      )._unsafeUnwrap()
+    ).toBe(false);
+    expect((await billing.processEvent(trialConvertedEvent()))._unsafeUnwrap()).toBe(true);
+    expect(stripe.subscriptions.update).not.toHaveBeenCalled();
+    expect(stripe.state.quantity).toBe(5);
+  });
+
+  it("replaces Test-plan bundles and restores an unchanged paid Subscription on removal", async () => {
+    await insertOrgSubscription(client, {
+      id: "sub_real",
+      environment: "production",
+      status: "active",
+    });
+    const stripe = createStripeStub({});
+    const billing = await bootBilling({
+      client,
+      templates: requiredTemplates,
+      outputDirectory,
+      stripe,
+      catalog: entitledCatalog({
+        testPlans: [
+          { name: "Knowledge test", bundles: ["knowledge@1"] },
+          { name: "TypeOrb test", bundles: ["typeorb@1"] },
+        ],
+      }),
+    });
+    const before = (await billing.getActiveSubscription(memberCtx()))._unsafeUnwrap();
+    await billing.setAdminTestPlan(
+      { organizationId: ORG_ID, testPlanName: "Knowledge test" },
+      adminCtx()
+    );
+    expect((await billing.snapshot(memberCtx()))._unsafeUnwrap().allowed.sort()).toEqual([
+      "apps.knowledge",
+      "resources.analyze",
+    ]);
+    await billing.setAdminTestPlan(
+      { organizationId: ORG_ID, testPlanName: "TypeOrb test" },
+      adminCtx()
+    );
+    expect((await billing.snapshot(memberCtx()))._unsafeUnwrap().allowed.sort()).toEqual([
+      "apps.typeorb",
+      "resources.analyze",
+      "typeorb.publish",
+    ]);
+    await billing.setAdminTestPlan(
+      { organizationId: ORG_ID, testPlanName: "Knowledge test" },
+      adminCtx()
+    );
+    const list = (await billing.listAdminOrganizationBilling({}, adminCtx()))._unsafeUnwrap();
+    expect(list.rows[0]?.access.value.source).toEqual({
+      kind: "test_plan",
+      planName: "Knowledge test",
+    });
+    expect(list.rows[0]?.subscription?.id).toBe("sub_real");
+    const removed = (
+      await billing.setAdminTestPlan({ organizationId: ORG_ID, testPlanName: null }, adminCtx())
+    )._unsafeUnwrap();
+    expect(removed.source).toEqual({ kind: "subscription", planName: "pro" });
+    expect((await billing.getActiveSubscription(memberCtx()))._unsafeUnwrap()).toEqual(before);
+    expect(stripe.subscriptions.update).not.toHaveBeenCalled();
+    expect(stripe.subscriptions.cancel).not.toHaveBeenCalled();
+  });
+
+  it("takes precedence over legacy exemption and restores it only after Test-plan removal", async () => {
+    await drizzle(client)
+      .update(authTables.organizations)
+      .set({ billingExempt: true })
+      .where(eq(authTables.organizations.id, ORG_ID));
+    const billing = await bootBilling({
+      client,
+      templates: requiredTemplates,
+      outputDirectory,
+      stripe: createStripeStub({}),
+      catalog: entitledCatalog({
+        testPlans: [{ name: "Knowledge test", bundles: ["knowledge@1"] }],
+      }),
+    });
+    await billing.setAdminTestPlan(
+      { organizationId: ORG_ID, testPlanName: "Knowledge test" },
+      adminCtx()
+    );
+    expect((await billing.requireAll(memberCtx().actor, ["typeorb.publish"])).isErr()).toBe(true);
+    const restored = (
+      await billing.setAdminTestPlan({ organizationId: ORG_ID, testPlanName: null }, adminCtx())
+    )._unsafeUnwrap();
+    expect(restored.source).toEqual({ kind: "legacy_exemption" });
+    expect((await billing.requireAll(memberCtx().actor, ["typeorb.publish"])).isOk()).toBe(true);
+  });
+
+  it("scopes Test-plan assignment to the Billing environment and restores no access when removed", async () => {
+    const testPlans = [{ name: "Knowledge test", bundles: ["knowledge@1"] }];
+    const billing = await bootBilling({
+      client,
+      templates: requiredTemplates,
+      outputDirectory,
+      stripe: createStripeStub({}),
+      catalog: entitledCatalog({ testPlans }),
+    });
+    await billing.setAdminTestPlan(
+      { organizationId: ORG_ID, testPlanName: "Knowledge test" },
+      adminCtx()
+    );
+    const sandbox = await bootBilling({
+      client,
+      templates: requiredTemplates,
+      outputDirectory,
+      stripe: createStripeStub({}),
+      catalog: entitledCatalog({ environment: "sandbox", testPlans }),
+    });
+    expect(
+      (await sandbox.getOrganizationAccess(undefined, memberCtx()))._unsafeUnwrap().source
+    ).toEqual({
+      kind: "none",
+    });
+    expect((await sandbox.requireAll(memberCtx().actor, ["apps.knowledge"])).isErr()).toBe(true);
+    await sandbox.setAdminTestPlan({ organizationId: ORG_ID, testPlanName: null }, adminCtx());
+    expect((await billing.requireAll(memberCtx().actor, ["apps.knowledge"])).isOk()).toBe(true);
+    expect(
+      (
+        await billing.setAdminTestPlan({ organizationId: ORG_ID, testPlanName: null }, adminCtx())
+      )._unsafeUnwrap().hasAccess
+    ).toBe(false);
+  });
+
+  it("refuses Test-plan assignment by Members and Owners and rejects unknown plans", async () => {
+    const billing = await bootBilling({
+      client,
+      templates: requiredTemplates,
+      outputDirectory,
+      stripe: createStripeStub({}),
+      catalog: entitledCatalog({
+        testPlans: [{ name: "Knowledge test", bundles: ["knowledge@1"] }],
+      }),
+    });
+    for (const ctx of [memberCtx(), ownerCtx()]) {
+      const denied = await billing.setAdminTestPlan(
+        { organizationId: ORG_ID, testPlanName: "Knowledge test" },
+        ctx
+      );
+      expect(denied.isErr() && denied.error.code).toBe("FORBIDDEN");
+    }
+    const unknown = await billing.setAdminTestPlan(
+      { organizationId: ORG_ID, testPlanName: "missing" },
+      adminCtx()
+    );
+    expect(unknown.isErr() && unknown.error.code).toBe("BAD_REQUEST");
+    expect(
+      (await billing.getOrganizationAccess(undefined, memberCtx()))._unsafeUnwrap().hasAccess
+    ).toBe(false);
+  });
+
+  it("explains partial and available product access without contacting Stripe or hiding the real Subscription", async () => {
+    await insertOrgSubscription(client, {
+      id: "sub_real",
+      environment: "production",
+      status: "active",
+    });
+    const stripe = createStripeStub({});
+    const billing = await bootBilling({
+      client,
+      templates: requiredTemplates,
+      outputDirectory,
+      stripe,
+      experiences: experienceConfig,
+      catalog: entitledCatalog({
+        testPlans: [{ name: "Basic test", bundles: ["brain@1"] }],
+        productBundles: { radar: ["knowledge@1"], horeka: ["brain@1"] },
+      }),
+    });
+    await billing.setAdminTestPlan(
+      { organizationId: ORG_ID, testPlanName: "Basic test" },
+      adminCtx()
+    );
+    const details = (
+      await billing.getAdminProductAccess({ organizationId: ORG_ID }, adminCtx())
+    )._unsafeUnwrap();
+    expect(details).toMatchObject({
+      environment: "production",
+      access: {
+        state: "ready",
+        value: {
+          source: { kind: "test_plan", planName: "Basic test" },
+          bundles: ["brain@1"],
+          allowedCapabilities: ["resources.analyze"],
+        },
+      },
+      subscription: { id: "sub_real", plan: "pro" },
+    });
+    expect(details.experiences.map(({ id, state }) => ({ id, state }))).toEqual([
+      { id: "radar", state: "partial" },
+      { id: "horeka", state: "available" },
+      { id: "partner", state: "partial" },
+    ]);
+    expect(stripe.customers.retrieve).not.toHaveBeenCalled();
+    expect(stripe.subscriptions.list).not.toHaveBeenCalled();
+    expect(
+      (await billing.getAdminProductAccess({ organizationId: ORG_ID }, ownerCtx())).isErr()
+    ).toBe(true);
+  });
+
+  it("keeps paginated admin sources consistent with individual access across Organizations and environments", async () => {
+    const orm = drizzle(client);
+    await orm
+      .update(authTables.organizations)
+      .set({
+        name: "Page Retired",
+        createdAt: new Date("2026-01-01T00:00:00Z"),
+      })
+      .where(eq(authTables.organizations.id, ORG_ID));
+    await orm.insert(authTables.organizations).values([
+      { id: "org_test", name: "Page Test", createdAt: new Date("2026-01-02T00:00:00Z") },
+      {
+        id: "org_legacy",
+        name: "Page Legacy",
+        billingExempt: true,
+        createdAt: new Date("2026-01-03T00:00:00Z"),
+      },
+      { id: "org_paid", name: "Page Paid", createdAt: new Date("2026-01-04T00:00:00Z") },
+      { id: "org_none", name: "Page None", createdAt: new Date("2026-01-05T00:00:00Z") },
+    ]);
+    await orm.insert(billingTables.subscriptions).values([
+      {
+        id: "sub_paid",
+        referenceId: "org_paid",
+        environment: "production",
+        plan: "pro",
+        status: "active",
+      },
+      {
+        id: "sub_canceled",
+        referenceId: "org_legacy",
+        environment: "production",
+        plan: "pro",
+        status: "canceled",
+      },
+      {
+        id: "sub_other_environment",
+        referenceId: "org_none",
+        environment: "sandbox",
+        plan: "pro",
+        status: "active",
+      },
+    ]);
+    const stripe = createStripeStub({});
+    const options = { client, templates: requiredTemplates, outputDirectory, stripe };
+    const initial = await bootBilling({
+      ...options,
+      catalog: entitledCatalog({
+        testPlans: [
+          { name: "Retired test", bundles: ["typeorb@1"] },
+          { name: "Knowledge test", bundles: ["knowledge@1"] },
+        ],
+      }),
+    });
+    await initial.setAdminTestPlan(
+      { organizationId: ORG_ID, testPlanName: "Retired test" },
+      adminCtx()
+    );
+    await initial.setAdminTestPlan(
+      { organizationId: "org_test", testPlanName: "Knowledge test" },
+      adminCtx()
+    );
+    const billing = await bootBilling({
+      ...options,
+      catalog: entitledCatalog({
+        testPlans: [{ name: "Knowledge test", bundles: ["knowledge@1"] }],
+      }),
+    });
+    const sandbox = await bootBilling({
+      ...options,
+      catalog: entitledCatalog({
+        environment: "sandbox",
+        testPlans: [{ name: "Knowledge test", bundles: ["knowledge@1"] }],
+      }),
+    });
+    await sandbox.setAdminTestPlan(
+      { organizationId: "org_paid", testPlanName: "Knowledge test" },
+      adminCtx()
+    );
+    const first = (
+      await billing.listAdminOrganizationBilling({ q: "Page", page: 1, limit: 3 }, adminCtx())
+    )._unsafeUnwrap();
+    const second = (
+      await billing.listAdminOrganizationBilling({ q: "Page", page: 2, limit: 3 }, adminCtx())
+    )._unsafeUnwrap();
+    expect(first.total).toBe(5);
+    expect(first.rows.map((row) => row.organizationId)).toEqual([
+      "org_none",
+      "org_paid",
+      "org_legacy",
+    ]);
+    expect(second.rows.map((row) => row.organizationId)).toEqual(["org_test", ORG_ID]);
+    expect([...first.rows, ...second.rows]).toMatchObject([
+      {
+        access: { state: "ready", value: { source: { kind: "none" }, hasAccess: false } },
+        subscription: null,
+      },
+      {
+        access: { state: "ready", value: { source: { kind: "subscription", planName: "pro" } } },
+        subscription: { id: "sub_paid" },
+      },
+      {
+        access: { state: "ready", value: { source: { kind: "legacy_exemption" } } },
+        subscription: { id: "sub_canceled" },
+      },
+      {
+        access: {
+          state: "ready",
+          value: {
+            source: { kind: "test_plan", planName: "Knowledge test" },
+            allowedCapabilities: ["apps.knowledge", "resources.analyze"],
+          },
+        },
+      },
+      { access: { state: "error", reason: "unknown_test_plan", testPlanName: "Retired test" } },
+    ]);
+    for (const row of [...first.rows, ...second.rows]) {
+      const details = (
+        await billing.getAdminProductAccess({ organizationId: row.organizationId }, adminCtx())
+      )._unsafeUnwrap();
+      expect(row.access).toEqual(details.access);
+      expect(row.subscription).toEqual(details.subscription);
+    }
+    await billing.setAdminTestPlan({ organizationId: "org_test", testPlanName: null }, adminCtx());
+    const refreshed = (
+      await billing.listAdminOrganizationBilling({ q: "Page Test" }, adminCtx())
+    )._unsafeUnwrap();
+    expect(refreshed.rows).toHaveLength(1);
+    expect(refreshed.rows[0]?.access).toMatchObject({
+      state: "ready",
+      value: { source: { kind: "none" }, hasAccess: false },
+    });
+    expect(stripe.customers.retrieve).not.toHaveBeenCalled();
+    expect(stripe.subscriptions.list).not.toHaveBeenCalled();
+  });
+
+  it("reports persistence failure as an error instead of denying or granting admin Product access", async () => {
+    const billing = await bootBilling({
+      client,
+      templates: requiredTemplates,
+      outputDirectory,
+      stripe: createStripeStub({}),
+      catalog: entitledCatalog({ seatBilling: true, trialPlanName: {} }),
+    });
+    // Remove only this disposable fixture's assignment table to simulate failed persistence.
+    await client.query(`DROP TABLE "${process.env.DATABASE_SCHEMA}".billing_test_plan_assignments`);
+    const listed = await billing.listAdminOrganizationBilling({}, adminCtx());
+    expect(listed._unsafeUnwrapErr().code).toBe("INTERNAL_SERVER_ERROR");
+    const details = await billing.getAdminProductAccess({ organizationId: ORG_ID }, adminCtx());
+    expect(details._unsafeUnwrapErr().code).toBe("INTERNAL_SERVER_ERROR");
+    const seats = await billing.adjustBillableSeats({
+      organizationId: ORG_ID,
+      role: "member",
+      delta: 1,
+    });
+    expect(seats._unsafeUnwrapErr().code).toBe("INTERNAL_SERVER_ERROR");
+  });
+
+  it("fails safely when a stored Test plan has been removed from the catalog", async () => {
+    await drizzle(client)
+      .update(authTables.organizations)
+      .set({ billingExempt: true })
+      .where(eq(authTables.organizations.id, ORG_ID));
+    const billing = await bootBilling({
+      client,
+      templates: requiredTemplates,
+      outputDirectory,
+      stripe: createStripeStub({}),
+      catalog: entitledCatalog({
+        testPlans: [{ name: "Knowledge test", bundles: ["knowledge@1"] }],
+      }),
+    });
+    await billing.setAdminTestPlan(
+      { organizationId: ORG_ID, testPlanName: "Knowledge test" },
+      adminCtx()
+    );
+    const changed = await bootBilling({
+      client,
+      templates: requiredTemplates,
+      outputDirectory,
+      stripe: createStripeStub({}),
+      catalog: entitledCatalog(),
+    });
+    const denied = await changed.requireAll(memberCtx().actor, ["typeorb.publish"]);
+    expect(denied.isErr() && denied.error.code).toBe("BAD_REQUEST");
+    const snapshot = await changed.snapshot(memberCtx());
+    expect(snapshot.isErr()).toBe(true);
+    const listed = await changed.listAdminOrganizationBilling({}, adminCtx());
+    expect(listed.isOk()).toBe(true);
+    expect(listed._unsafeUnwrap().rows[0]?.access).toMatchObject({
+      state: "error",
+      reason: "unknown_test_plan",
+      testPlanName: "Knowledge test",
+    });
+    await changed.setAdminTestPlan({ organizationId: ORG_ID, testPlanName: null }, adminCtx());
+    expect((await changed.requireAll(memberCtx().actor, ["typeorb.publish"])).isOk()).toBe(true);
+  });
+
+  it("waives Test-plan Trial admission caps while reconciling actual conversion quantity from five to one", async () => {
+    const stripe = createStripeStub({ quantity: 5, subscriptionStatus: "active" });
+    stripe.state.created = true;
+    await drizzle(client)
+      .update(authTables.organizations)
+      .set({ stripeCustomerId: CUSTOMER_ID })
+      .where(eq(authTables.organizations.id, ORG_ID));
+    await insertOrgSubscription(client, {
+      id: "sub_trial",
+      environment: "production",
+      stripeCustomerId: CUSTOMER_ID,
+      status: "trialing",
+    });
+    const billing = await bootBilling({
+      client,
+      templates: requiredTemplates,
+      outputDirectory,
+      stripe,
+      catalog: entitledCatalog({
+        plans: [{ ...plan, freeTrial: { days: 7, seats: 1 }, bundles: ["typeorb@1"] }],
+        seatBilling: true,
+        testPlans: [{ name: "Knowledge test", bundles: ["knowledge@1"] }],
+      }),
+    });
+    await billing.setAdminTestPlan(
+      { organizationId: ORG_ID, testPlanName: "Knowledge test" },
+      adminCtx()
+    );
+    expect(
+      (
+        await billing.adjustBillableSeats({ organizationId: ORG_ID, role: "member", delta: 1 })
+      ).isOk()
+    ).toBe(true);
+    expect(stripe.subscriptions.update).not.toHaveBeenCalled();
+    const converted = await billing.processEvent(trialConvertedEvent());
+    expect(converted._unsafeUnwrap()).toBe(true);
+    expect(stripe.subscriptions.update).toHaveBeenCalledTimes(1);
+    expect(stripe.subscriptions.update).toHaveBeenCalledWith(
+      "sub_trial",
+      expect.objectContaining({
+        items: [expect.objectContaining({ quantity: 1 })],
+      })
+    );
+    expect((await billing.getActiveSubscription(memberCtx()))._unsafeUnwrap()?.seats).toBe(1);
   });
 
   it("throws when a Plan names an unknown Bundle", () => {

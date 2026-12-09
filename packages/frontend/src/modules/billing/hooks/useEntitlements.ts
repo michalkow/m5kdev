@@ -5,7 +5,12 @@ import { entitlementProviderContext } from "../entitlement.context";
 export function useEntitlements() {
   const value = useContext(entitlementProviderContext);
   const snapshot =
-    !value.isError && !value.isPending && value.snapshot?.organizationId === value.organizationId
+    !value.isError &&
+    !value.isPending &&
+    value.snapshot?.organizationId === value.organizationId &&
+    (!value.experienceId ||
+      !value.snapshot?.experienceId ||
+      value.snapshot.experienceId === value.experienceId)
       ? value.snapshot
       : undefined;
   return { ...value, snapshot, isPending: value.isPending || (!value.isError && !snapshot) };

@@ -172,9 +172,17 @@ test("the same real operation keeps Actor, Entitlement and Grant authority acros
     for (const org of ["reports", "combined", "exempt"]) {
       await page.getByRole("button", { name: org, exact: true }).click();
       await expect(page.getByTestId("active-org")).toHaveText(`org_${org}`);
-      await expect(page.getByTestId("decision")).toContainText('"allowed":true');
-      await page.getByRole("button", { name: "Publish report", exact: true }).click();
-      await expect(page.getByTestId("action")).toHaveText("Published");
+      if (brand === "beta") {
+        await expect(page.getByTestId("decision")).toContainText('"allowed":false');
+        await expect(page.getByTestId("assistant")).toContainText(`"allowed":${org !== "reports"}`);
+        await expect(
+          page.getByRole("button", { name: "Publish report", exact: true })
+        ).toBeHidden();
+      } else {
+        await expect(page.getByTestId("decision")).toContainText('"allowed":true');
+        await page.getByRole("button", { name: "Publish report", exact: true }).click();
+        await expect(page.getByTestId("action")).toHaveText("Published");
+      }
       await expect(page.getByTestId("brand")).toHaveText(name);
     }
     await page.getByRole("button", { name: "unpaid", exact: true }).click();
@@ -200,9 +208,14 @@ test("the same real operation keeps Actor, Entitlement and Grant authority acros
     expect(denied.status).toBe(403);
     expect(denied.body).not.toContain("published");
     await page.getByRole("button", { name: "denied", exact: true }).click();
-    await expect(page.getByTestId("decision")).toContainText('"allowed":true');
-    await page.getByRole("button", { name: "Publish report", exact: true }).click();
-    await expect(page.getByTestId("action")).toHaveText("Action denied");
+    if (brand === "beta") {
+      await expect(page.getByTestId("decision")).toContainText('"allowed":false');
+      await expect(page.getByTestId("assistant")).toContainText('"allowed":true');
+    } else {
+      await expect(page.getByTestId("decision")).toContainText('"allowed":true');
+      await page.getByRole("button", { name: "Publish report", exact: true }).click();
+      await expect(page.getByTestId("action")).toHaveText("Action denied");
+    }
     await expect(page.getByTestId("brand")).toHaveText(name);
     await page.screenshot({
       path: `${artifactRoot}/${brand}.png`,
@@ -218,7 +231,8 @@ test("Plan changes and failed refetches retain identity without exposing stale p
   await expect(page.getByTestId("assistant")).toContainText('"allowed":false');
   await app.changePlan("reports", "price_combined");
   await page.getByRole("button", { name: "Refresh access", exact: true }).click();
-  await expect(page.getByTestId("assistant")).toContainText('"allowed":true');
+  // Upgrading the Organization does not expose Assistant functionality in the Reports Experience.
+  await expect(page.getByTestId("assistant")).toContainText('"allowed":false');
   await expect(page.getByTestId("subscription")).toHaveText("Combined");
   await page.route("**/trpc/**", async (route) => {
     if (route.request().url().includes("getEntitlements"))
@@ -906,7 +920,17 @@ test("integrated actual Checkout and Portal returns reconcile before the origina
   expect(completed.status).toBe(302);
   expect(completed.headers.location).toBe(`${app.origins.beta}/assistant?checkout=done`);
   await page.goto(String(completed.headers.location));
-  await expect(page.getByTestId("subscription")).toHaveText("Reports");
+  // Checkout reconciles the Reports subscription, but the Assistant experience cannot use it.
+  await expect(page.getByTestId("plans")).toBeVisible();
+  await expect(page.getByTestId("assistant")).toContainText('"allowed":false');
+  const actualSubscription = await trpcRequest(
+    page,
+    "beta",
+    "billing.getActiveSubscription",
+    { organizationId: "org_unpaid" },
+    "GET"
+  );
+  expect(actualSubscription.data[0].result).toMatchObject({ plan: "Reports" });
   const portalStart = await trpcRequest(page, "beta", "billing.startPortal", {
     organizationId: "org_unpaid",
     returnPath: "/assistant?portal=done",
@@ -1330,3 +1354,130 @@ for (const failure of ["http", "network", "json", "application"] as const) {
     }
   });
 }
+
+test("internal Test plans show authoritative Product access, preserve experience boundaries and recover invalid assignments", async ({
+  page,
+  browser,
+}) => {
+  const adminContext = await browser.newContext();
+  const admin = await adminContext.newPage();
+  try {
+    await admin.goto(`${app.origins.alpha}/login`);
+    await admin.getByLabel("Email", { exact: true }).fill("admin@example.test");
+    await admin.getByLabel("Password", { exact: true }).fill("Reference-Password-123");
+    await admin.getByRole("button", { name: "Login", exact: true }).click();
+    await expect(admin).not.toHaveURL(/\/login/);
+    await admin.goto(`${app.origins.alpha}/admin/billing`);
+    const testing = admin.getByRole("row", { name: "testing", exact: true });
+    await expect(testing).toBeVisible();
+    const choose = async (row: import("@playwright/test").Locator, name: string) => {
+      await row.getByRole("button", { name: /Test plan/ }).click();
+      const completed = admin.waitForResponse(
+        (response) =>
+          response.request().method() === "POST" &&
+          response.url().includes("billing.setAdminTestPlan")
+      );
+      await admin.getByRole("option", { name, exact: true }).click();
+      expect((await completed).status()).toBe(200);
+      await expect(row.getByRole("button", { name: /Test plan/ })).toContainText(name);
+    };
+    await choose(testing, "Suite test");
+    await expect(testing.getByText("Suite test", { exact: true }).first()).toBeVisible();
+    await testing.getByRole("button", { name: "Product access", exact: true }).click();
+    const dialog = admin.getByRole("dialog");
+    await expect(dialog.getByText("Suite test", { exact: true })).toBeVisible();
+    await expect(dialog.getByText("Alpha Reports · reports", { exact: true })).toBeVisible();
+    await expect(dialog.getByText("Beta Assistant · assistant", { exact: true })).toBeVisible();
+    await expect(dialog.getByText("No Stripe subscription", { exact: true })).toBeVisible();
+    // Capture the settled panel rather than a frame from its opening transition.
+    await admin.screenshot({
+      path: `${artifactRoot}/product-access.png`,
+      fullPage: true,
+      animations: "disabled",
+    });
+    await admin.keyboard.press("Escape");
+
+    await login(page, "alpha");
+    await page.getByRole("button", { name: "testing", exact: true }).click();
+    await expect(page.getByTestId("decision")).toContainText('"allowed":true');
+    await expect(page.getByTestId("assistant")).toContainText('"allowed":false');
+    await expect(page.getByTestId("paid")).toBeVisible();
+    const neutralActor = {
+      ...app.ownerContext("alpha").actor,
+      organizationId: "org_testing",
+      memberId: "member_testing",
+    };
+    expect(
+      (await app.billing.requireAll(neutralActor, ["reports.publish", "assistant.use"])).isOk()
+    ).toBe(true);
+    if (topology === "shared") {
+      const input = encodeURIComponent(
+        JSON.stringify({ "0": transformer.serialize({ organizationId: "org_testing" }) })
+      );
+      const neutral = await visitWithBrowserCookie(
+        page,
+        `${app.definitions.alpha.apiOrigin}/trpc/billing.getEntitlements?batch=1&input=${input}`
+      );
+      expect(neutral.status).toBe(200);
+      expect(transformer.deserialize(JSON.parse(neutral.body)[0].result.data)).toMatchObject({
+        allowed: ["reports.publish", "assistant.use"],
+      });
+    }
+    await login(page, "beta");
+    await page.getByRole("button", { name: "testing", exact: true }).click();
+    await expect(page.getByTestId("assistant")).toContainText('"allowed":true');
+    await expect(page.getByTestId("decision")).toContainText('"allowed":false');
+    const useAssistant = () =>
+      page.evaluate(
+        async ({ url, body }) => {
+          const response = await fetch(url, {
+            method: "POST",
+            credentials: "include",
+            headers: { "content-type": "application/json" },
+            body,
+          });
+          return { status: response.status, body: await response.text() };
+        },
+        {
+          url: `${app.definitions.beta.apiOrigin}/trpc/reference.useAssistant?batch=1`,
+          body: JSON.stringify({ "0": transformer.serialize({ organizationId: "org_testing" }) }),
+        }
+      );
+    await expect(page.getByTestId("product-allowed")).toBeVisible();
+    expect((await useAssistant()).status).toBe(200);
+    const stripeActionsBeforeSelective = app.creates.length;
+    await choose(testing, "Reports test");
+    await page.getByRole("button", { name: "Refresh access", exact: true }).click();
+    await expect(page.getByTestId("assistant")).toContainText('"allowed":false');
+    await expect(page.getByTestId("paid")).toBeVisible();
+    await expect(page.getByTestId("product-denied")).toBeVisible();
+    await expect(page.getByTestId("product-allowed")).toBeHidden();
+    await expect(page.getByTestId("plans")).toBeHidden();
+    const excludedOperation = await useAssistant();
+    expect(excludedOperation.status).toBe(403);
+    expect(excludedOperation.body).not.toContain('"assisted":true');
+    expect(app.creates).toHaveLength(stripeActionsBeforeSelective);
+    await choose(testing, "No Test plan (normal billing access)");
+    await page.goto(app.origins.alpha);
+    await page.getByRole("button", { name: "testing", exact: true }).click();
+    await expect(page.getByTestId("decision")).toContainText('"allowed":false');
+    await expect(page.getByTestId("plans")).toBeVisible();
+    await page.getByRole("button", { name: "exempt", exact: true }).click();
+    await expect(page.getByTestId("decision")).toContainText('"allowed":true');
+    await expect(page.getByTestId("assistant")).toContainText('"allowed":false');
+
+    const invalid = admin.getByRole("row", { name: "invalid", exact: true });
+    await expect(invalid.getByText("Configuration error", { exact: true })).toBeVisible();
+    await invalid.getByRole("button", { name: "Product access", exact: true }).click();
+    await expect(admin.getByRole("dialog").getByRole("alert")).toContainText("Retired test");
+    await admin.keyboard.press("Escape");
+    await choose(invalid, "Reports test");
+    await expect(
+      admin
+        .getByRole("row", { name: "invalid", exact: true })
+        .getByText("Configuration error", { exact: true })
+    ).toBeHidden();
+  } finally {
+    await adminContext.close();
+  }
+});

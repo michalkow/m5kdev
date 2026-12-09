@@ -1028,6 +1028,7 @@ export function createBetterAuth<
                 defaultValue: null,
                 input: false,
               },
+              // Deprecated migration payload; remove under #167 after all apps migrate. See docs/agents/test-plan-migration.md.
               billingExempt: {
                 type: "boolean",
                 required: false,

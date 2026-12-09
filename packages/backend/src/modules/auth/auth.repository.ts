@@ -698,6 +698,7 @@ export class AuthOrganizationRepository extends BaseTableRepository<
             onboarding: this.schema.organizations.onboarding,
             locale: this.schema.organizations.locale,
             currency: this.schema.organizations.currency,
+            // Deprecated projection; retirement #167, docs/agents/test-plan-migration.md.
             billingExempt: this.schema.organizations.billingExempt,
             createdAt: this.schema.organizations.createdAt,
             closedAt: this.schema.organizations.closedAt,

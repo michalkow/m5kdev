@@ -913,6 +913,7 @@ export class AuthService extends BasePermissionService<
             "onboarding",
             "locale",
             "currency",
+            // Deprecated output until #167: docs/agents/test-plan-migration.md.
             "billingExempt",
             "closedAt",
           ],
@@ -1116,6 +1117,7 @@ export class AuthService extends BasePermissionService<
           "onboarding",
           "locale",
           "currency",
+          // Deprecated output until #167: docs/agents/test-plan-migration.md.
           "billingExempt",
           "closedAt",
         ]

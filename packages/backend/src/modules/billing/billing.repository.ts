@@ -8,6 +8,7 @@ import type {
   ResolvedStripePlans,
   StripeEnvironment,
   StripePlan,
+  TestPlan,
 } from "@m5kdev/commons/modules/billing/billing.types";
 import {
   assertEntitlementCatalog,
@@ -46,7 +47,16 @@ const OPEN_STATUSES: readonly string[] = [
 
 type OrganizationRow = InferSelectModel<Schema["organizations"]>;
 type CustomerIdField = "stripeCustomerId" | "stripeSandboxCustomerId";
-type OrganizationBillingListRow = Omit<AdminOrganizationBillingRow, "coupon" | "defaultTrialDays">;
+export type OrganizationAccessInputs = {
+  organization: Pick<OrganizationRow, "id" | "billingExempt">;
+  testPlanName: InferSelectModel<Schema["billingTestPlanAssignments"]>["testPlanName"] | null;
+  subscription: BillingSchema | null;
+};
+
+type OrganizationBillingListRow = Omit<
+  AdminOrganizationBillingRow,
+  "coupon" | "defaultTrialDays" | "access"
+> & { accessInputs: OrganizationAccessInputs };
 
 function isStripeResourceMissing(error: unknown): boolean {
   return (
@@ -92,6 +102,8 @@ export class BillingRepository extends BaseTableRepository<
   public seatBilling: boolean;
   public nonBillableRoleKeys: readonly string[];
   public entitlements?: EntitlementCatalog;
+  public testPlans: readonly TestPlan[];
+  public productBundles: ResolvedStripePlans["productBundles"];
   private readonly portalReturnUrl?: string;
   private readonly checkoutUrls?: { successUrl: string; cancelUrl: string };
   private readonly checkoutSessionCreate?: Partial<Stripe.Checkout.SessionCreateParams>;
@@ -131,11 +143,15 @@ export class BillingRepository extends BaseTableRepository<
     this.seatBilling = config.seatBilling;
     this.nonBillableRoleKeys = config.nonBillableRoleKeys;
     this.entitlements = config.entitlements;
+    this.testPlans = config.testPlans ?? [];
+    this.productBundles = config.productBundles;
     assertEntitlementCatalog({
       plans: this.plans,
       production: config.productionPlans,
       sandbox: config.sandboxPlans,
       entitlements: this.entitlements,
+      testPlans: this.testPlans,
+      productBundles: this.productBundles,
     });
     if (!this.defaultCurrency) {
       throw new Error("Billing catalog requires defaultCurrency");
@@ -410,6 +426,45 @@ export class BillingRepository extends BaseTableRepository<
     return ok(updated.value.length > 0);
   }
 
+  getTestPlanAssignment(organizationId: string) {
+    return this.throwableQuery(async () => {
+      const [assignment] = await this.orm
+        .select()
+        .from(this.schema.billingTestPlanAssignments)
+        .where(
+          and(
+            eq(this.schema.billingTestPlanAssignments.organizationId, organizationId),
+            eq(this.schema.billingTestPlanAssignments.environment, this.environment)
+          )
+        )
+        .limit(1);
+      return assignment ?? null;
+    });
+  }
+
+  setTestPlanAssignment(organizationId: string, testPlanName: string | null) {
+    return this.throwableQuery(async () => {
+      const table = this.schema.billingTestPlanAssignments;
+      if (testPlanName === null) {
+        await this.orm
+          .delete(table)
+          .where(
+            and(eq(table.organizationId, organizationId), eq(table.environment, this.environment))
+          );
+      } else {
+        await this.orm
+          .insert(table)
+          .values({ organizationId, environment: this.environment, testPlanName })
+          .onConflictDoUpdate({
+            target: [table.organizationId, table.environment],
+            set: { testPlanName, updatedAt: new Date() },
+          });
+      }
+      return true;
+    });
+  }
+
+  /** @deprecated Migration only; remove under #167 after every app migrates. See docs/agents/test-plan-migration.md. */
   setBillingExempt({
     organizationId,
     billingExempt,
@@ -496,35 +551,32 @@ export class BillingRepository extends BaseTableRepository<
     );
   }
 
-  async getLatestSubscription(referenceId: string): ServerResultAsync<BillingSchema | null> {
-    const subscriptionsResult = await this.throwableQuery(() =>
+  private listLatestSubscriptions(referenceIds: readonly string[], statuses?: readonly string[]) {
+    return this.throwableQuery(() =>
       this.orm
-        .select()
-        .from(this.schema.subscriptions)
-        .where(this.currentEnvironmentWhere(referenceId))
-        .orderBy(desc(this.schema.subscriptions.createdAt))
-        .limit(1)
-    );
-    if (subscriptionsResult.isErr()) return err(subscriptionsResult.error);
-    return ok(subscriptionsResult.value[0] ?? null);
-  }
-
-  async getAccessibleSubscription(referenceId: string): ServerResultAsync<BillingSchema | null> {
-    const subscriptionResult = await this.throwableQuery(() =>
-      this.orm
-        .select()
+        .selectDistinctOn([this.schema.subscriptions.referenceId])
         .from(this.schema.subscriptions)
         .where(
           and(
-            this.currentEnvironmentWhere(referenceId),
-            inArray(this.schema.subscriptions.status, [...ACCESS_STATUSES])
+            inArray(this.schema.subscriptions.referenceId, [...referenceIds]),
+            eq(this.schema.subscriptions.environment, this.environment),
+            statuses ? inArray(this.schema.subscriptions.status, [...statuses]) : undefined
           )
         )
-        .orderBy(desc(this.schema.subscriptions.createdAt))
-        .limit(1)
+        .orderBy(this.schema.subscriptions.referenceId, desc(this.schema.subscriptions.createdAt))
     );
-    if (subscriptionResult.isErr()) return err(subscriptionResult.error);
-    return ok(subscriptionResult.value[0] ?? null);
+  }
+
+  async getLatestSubscription(referenceId: string): ServerResultAsync<BillingSchema | null> {
+    const result = await this.listLatestSubscriptions([referenceId]);
+    if (result.isErr()) return err(result.error);
+    return ok(result.value[0] ?? null);
+  }
+
+  async getAccessibleSubscription(referenceId: string): ServerResultAsync<BillingSchema | null> {
+    const result = await this.listLatestSubscriptions([referenceId], ACCESS_STATUSES);
+    if (result.isErr()) return err(result.error);
+    return ok(result.value[0] ?? null);
   }
 
   async getOpenSubscription(referenceId: string): ServerResultAsync<BillingSchema | null> {
@@ -663,8 +715,16 @@ export class BillingRepository extends BaseTableRepository<
           stripeSandboxCustomerId: this.schema.organizations.stripeSandboxCustomerId,
           billingExempt: this.schema.organizations.billingExempt,
           allowCardlessTrial: this.schema.organizations.allowCardlessTrial,
+          testPlanName: this.schema.billingTestPlanAssignments.testPlanName,
         })
         .from(this.schema.organizations)
+        .leftJoin(
+          this.schema.billingTestPlanAssignments,
+          and(
+            eq(this.schema.billingTestPlanAssignments.organizationId, this.schema.organizations.id),
+            eq(this.schema.billingTestPlanAssignments.environment, this.environment)
+          )
+        )
         .where(where)
         .orderBy(desc(this.schema.organizations.createdAt))
         .limit(limit)
@@ -673,11 +733,17 @@ export class BillingRepository extends BaseTableRepository<
     });
     if (listed.isErr()) return err(listed.error);
 
-    const rows: OrganizationBillingListRow[] = [];
-    for (const organization of listed.value.organizations) {
-      const subscription = await this.getLatestSubscription(organization.id);
-      if (subscription.isErr()) return err(subscription.error);
-      rows.push({
+    const referenceIds = listed.value.organizations.map(({ id }) => id);
+    if (referenceIds.length === 0) return ok({ rows: [], total: listed.value.total });
+    const latest = await this.listLatestSubscriptions(referenceIds);
+    if (latest.isErr()) return err(latest.error);
+    const accessible = await this.listLatestSubscriptions(referenceIds, ACCESS_STATUSES);
+    if (accessible.isErr()) return err(accessible.error);
+    const subscriptions = new Map(latest.value.map((row) => [row.referenceId, row]));
+    const accessibleSubscriptions = new Map(accessible.value.map((row) => [row.referenceId, row]));
+    const rows: OrganizationBillingListRow[] = listed.value.organizations.map((organization) => {
+      const subscription = subscriptions.get(organization.id) ?? null;
+      return {
         id: organization.id,
         organizationId: organization.id,
         organizationName: organization.name,
@@ -685,12 +751,15 @@ export class BillingRepository extends BaseTableRepository<
         stripeCustomerId: this.customerIdOf(organization),
         billingExempt: organization.billingExempt,
         allowCardlessTrial: organization.allowCardlessTrial,
-        openSubscription: Boolean(
-          subscription.value && OPEN_STATUSES.includes(subscription.value.status)
-        ),
-        subscription: subscription.value,
-      });
-    }
+        openSubscription: Boolean(subscription && OPEN_STATUSES.includes(subscription.status)),
+        subscription,
+        accessInputs: {
+          organization: { id: organization.id, billingExempt: organization.billingExempt },
+          testPlanName: organization.testPlanName,
+          subscription: accessibleSubscriptions.get(organization.id) ?? null,
+        },
+      };
+    });
     return ok({ rows, total: listed.value.total });
   }
 

@@ -1,11 +1,11 @@
 import type { BackendTRPCRouter } from "@m5kdev/backend/types";
 import type { ActiveSubscription } from "@m5kdev/commons/modules/billing/billing.schema";
-import { useQuery } from "@tanstack/react-query";
+import { hashKey, useQuery } from "@tanstack/react-query";
 import i18n from "i18next";
-import { createContext } from "react";
+import { createContext, useContext } from "react";
+import { AppConfigContext } from "../../app/components/AppConfigProvider";
 import { useAppTRPC } from "../../app/hooks/useAppTrpc";
 import { useSession } from "../../auth/hooks/useSession";
-import { useUserOrganizations } from "../../auth/hooks/useUserOrganizations";
 
 export const billingProviderContext = createContext<{
   isLoading: boolean;
@@ -33,27 +33,32 @@ export function BillingProvider({
 }): React.ReactNode {
   const trpc = useAppTRPC<BackendTRPCRouter>();
   const { data: session } = useSession();
-  const organizations = useUserOrganizations();
   const organizationId = session?.session.activeOrganizationId ?? undefined;
-  const billingExempt = Boolean(
-    organizations.data?.find(
-      (organization) => organization.id === session?.session.activeOrganizationId
-    )?.billingExempt
+  const experienceId = useContext(AppConfigContext)?.experience?.id;
+  const accessOptions = trpc.billing.getOrganizationAccess.queryOptions(
+    organizationId ? { organizationId } : undefined,
+    { enabled: Boolean(organizationId) && !skipPlanCheck, placeholderData: undefined }
   );
-  const skipSubscriptionQuery =
-    skipPlanCheck ||
-    organizations.isPending ||
-    organizations.isError ||
-    billingExempt ||
-    !organizationId;
+  const access = useQuery({
+    ...accessOptions,
+    queryKeyHashFn: (key) => hashKey([key, { experienceId }]),
+  });
+  // Legacy single-Experience clients have no ID; the server still selects their Experience.
+  const effectiveAccess =
+    !access.isError &&
+    access.data?.organizationId === organizationId &&
+    (!experienceId || !access.data?.experienceId || access.data.experienceId === experienceId)
+      ? access.data
+      : undefined;
+  const subscriptionBacked = effectiveAccess?.source.kind === "subscription";
 
   const subscription = useQuery(
     trpc.billing.getActiveSubscription.queryOptions(
       organizationId ? { organizationId } : undefined,
       {
         placeholderData: undefined,
-        staleTime: 1000 * 60 * 60 * 4, // 4 hours
-        enabled: !skipSubscriptionQuery,
+        staleTime: 0,
+        enabled: !skipPlanCheck && subscriptionBacked,
       }
     )
   );
@@ -70,7 +75,7 @@ export function BillingProvider({
     );
   }
 
-  if (organizations.isError || (!billingExempt && subscription.isError)) {
+  if (access.isError || (subscriptionBacked && subscription.isError)) {
     return (
       errorPage ?? (
         <p role="alert">
@@ -82,17 +87,24 @@ export function BillingProvider({
     );
   }
 
-  if (organizations.isPending || !organizationId) {
+  if (access.isPending || !organizationId || !effectiveAccess) {
     return loader ? loader : "Loading...";
   }
 
-  if (billingExempt) {
+  // Legacy exemption is migration-only until #167; see docs/agents/test-plan-migration.md.
+  if (
+    effectiveAccess.source.kind === "test_plan" ||
+    effectiveAccess.source.kind === "legacy_exemption"
+  ) {
     return (
       <billingProviderContext.Provider value={{ isLoading: false, data: null }}>
         {children}
       </billingProviderContext.Provider>
     );
   }
+
+  // Commercial admission is separate from the entered product's Capability intersection.
+  if (!effectiveAccess.hasAccess) return planPage;
 
   if (subscription.isPending) {
     return loader ? loader : "Loading...";

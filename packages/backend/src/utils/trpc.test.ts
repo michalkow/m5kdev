@@ -2,8 +2,10 @@ import { TRPCError } from "@trpc/server";
 import { err, ok } from "neverthrow";
 import { z } from "zod";
 import type { MembershipLookup } from "../base/base.actor";
+import { ExperienceRegistry } from "../experience";
 import type { BetterAuth, Session, User } from "../modules/auth/auth.lib";
 import type { UserActor } from "../modules/base/base.actor";
+import { experienceConfig } from "../test/experience.fixtures";
 import { ServerError } from "./errors";
 import type { RequestContext } from "./trpc";
 import {
@@ -472,6 +474,32 @@ describe("trpc auth helpers", () => {
 });
 
 describe("Organization Capability metadata", () => {
+  it("passes the validated Experience to capability enforcement without inventing one for neutral calls", async () => {
+    const experience = new ExperienceRegistry(experienceConfig).get("radar");
+    const methods = createTRPCMethods({
+      memberships: createMemberships({ "org-1": { id: "member-1", role: "member" } }),
+      requireEntitlements: async (_actor, _capabilities, selected) =>
+        selected
+          ? err(new ServerError({ code: "FORBIDDEN", message: "Unsupported product" }))
+          : ok(true),
+    });
+    const router = methods.router({
+      publish: methods.organizationProcedure
+        .meta({ requiredCapabilities: ["posts.publish"] })
+        .mutation(() => "published"),
+    });
+    const createCaller = methods.createCallerFactory(router);
+    const context = {
+      user: createUser(),
+      session: createSession({ activeOrganizationId: "org-1" }),
+      actor: null,
+    };
+    await expect(createCaller({ ...context, experience }).publish()).rejects.toMatchObject({
+      code: "FORBIDDEN",
+    });
+    await expect(createCaller(context).publish()).resolves.toBe("published");
+  });
+
   it("checks the named Organization before the handler and preserves Entitlement denial", async () => {
     const denied = new ServerError({
       code: "FORBIDDEN",

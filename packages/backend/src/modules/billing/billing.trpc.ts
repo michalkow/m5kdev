@@ -1,5 +1,6 @@
 import {
   activeSubscriptionSchema,
+  adminProductAccessSchema,
   applyAdminCouponInputSchema,
   billingAdminListInputSchema,
   billingAdminListOutputSchema,
@@ -7,10 +8,13 @@ import {
   cancelAdminSubscriptionInputSchema,
   createAdminSubscriptionInputSchema,
   entitlementSnapshotSchema,
+  organizationAccessSchema,
   organizationIdInputSchema,
   setAdminAllowCardlessTrialInputSchema,
   setAdminBillingExemptInputSchema,
+  setAdminTestPlanInputSchema,
   setOrganizationCurrencyInputSchema,
+  testPlanSchema,
 } from "@m5kdev/commons/modules/billing/billing.schema";
 import { z } from "zod";
 import { handleTRPCResult, type TRPCMethods } from "../../utils/trpc";
@@ -42,6 +46,32 @@ export function createBillingTRPC(
       .query(async ({ ctx }) => {
         return handleTRPCResult(await billingService.getActiveSubscription(ctx));
       }),
+
+    getOrganizationAccess: organizationProcedure
+      .output(organizationAccessSchema)
+      .query(async ({ ctx }) =>
+        handleTRPCResult(await billingService.getOrganizationAccess(undefined, ctx))
+      ),
+
+    getAdminProductAccess: adminProcedure
+      .input(organizationIdInputSchema)
+      .output(adminProductAccessSchema)
+      .query(async ({ input, ctx }) =>
+        handleTRPCResult(await billingService.getAdminProductAccess(input, ctx))
+      ),
+
+    listAdminTestPlans: adminProcedure
+      .output(z.array(testPlanSchema))
+      .query(async ({ ctx }) =>
+        handleTRPCResult(await billingService.listAdminTestPlans(undefined, ctx))
+      ),
+
+    setAdminTestPlan: adminProcedure
+      .input(setAdminTestPlanInputSchema)
+      .output(organizationAccessSchema)
+      .mutation(async ({ input, ctx }) =>
+        handleTRPCResult(await billingService.setAdminTestPlan(input, ctx))
+      ),
 
     getEntitlements: organizationProcedure
       .output(entitlementSnapshotSchema)
@@ -82,6 +112,7 @@ export function createBillingTRPC(
         return handleTRPCResult(await billingService.setAdminOrganizationCurrency(input, ctx));
       }),
 
+    /** @deprecated Migration API retained until #167; docs/agents/test-plan-migration.md. */
     setAdminBillingExempt: adminProcedure
       .input(setAdminBillingExemptInputSchema)
       .mutation(async ({ input, ctx }) => {

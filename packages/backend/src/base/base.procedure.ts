@@ -1,3 +1,4 @@
+import type { PublicExperience } from "@m5kdev/commons/modules/app/experience.schema";
 import type { QueryFilter, QueryInput } from "@m5kdev/commons/modules/schemas/query.schema";
 import type { QueryMatch } from "@m5kdev/commons/modules/schemas/queryMatch";
 import type { TRPC_ERROR_CODE_KEY } from "@trpc/server";
@@ -30,6 +31,8 @@ type RepositoryMap = Record<string, Base>;
 type ServiceMap = Record<string, Base>;
 
 export type ServiceProcedureContext = {
+  /** Trusted Experience resolved by app/request infrastructure; absent for neutral callers. */
+  experience?: PublicExperience;
   actor?: AuthenticatedActor | null;
   /** Required when a direct caller names an Organization with `organizationId`. */
   memberships?: MembershipLookup;

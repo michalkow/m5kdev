@@ -1,5 +1,7 @@
 # Organization billingExempt is an AdminActor paywall overlay
 
+> Migration notice: [ADR-0049](0049-test-plans-and-experience-product-boundaries.md) deprecates this blanket exemption in favor of Test plans for internal testing and Stripe access for customers. Existing exemptions remain until explicitly migrated; [the removal plan](../agents/test-plan-migration.md) defines deletion after every app migrates. The framework replacement is implemented; compatibility remains until app migrations and issue #167 are complete.
+
 Products adding paid billing need a window to migrate existing Organizations one-by-one: Members keep using the app, AdminActor sets up Customer / Plan / Coupon / Trial, then turns the paywall on. That overlay is `billingExempt` on the Organization (not Coupon, not Organization `flags`, not the app-wide `skipPlanCheck` prop). True skips the paywall and all Seat billing for that Organization; new Organizations start false so they go through the catalog billing path.
 
 ## Considered Options

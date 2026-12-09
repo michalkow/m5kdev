@@ -3,11 +3,14 @@ import {
   composeCapabilities,
   type EntitlementCatalog,
 } from "./billing.entitlements";
+import { testPlanSchema } from "./billing.schema";
 import type {
+  ProductBundles,
   ResolvedStripePlans,
   StripePlan,
   StripePlanPrice,
   StripePlansConfig,
+  TestPlan,
 } from "./billing.types";
 
 export const getEnvironmentPlans = (
@@ -18,6 +21,8 @@ export const getEnvironmentPlans = (
     production: plansConfig.production,
     sandbox: plansConfig.sandbox,
     entitlements: plansConfig.entitlements,
+    testPlans: plansConfig.testPlans,
+    productBundles: plansConfig.productBundles,
   });
   const isProduction = environment === "production";
   const plans = isProduction ? plansConfig.production : plansConfig.sandbox;
@@ -30,6 +35,8 @@ export const getEnvironmentPlans = (
     seatBilling: plansConfig.seatBilling ?? false,
     nonBillableRoleKeys: plansConfig.nonBillableRoleKeys ?? [],
     entitlements: plansConfig.entitlements,
+    testPlans: plansConfig.testPlans,
+    productBundles: plansConfig.productBundles,
     productionPlans: plansConfig.production,
     sandboxPlans: plansConfig.sandbox,
   };
@@ -40,7 +47,11 @@ export function assertEntitlementCatalog({
   production,
   sandbox,
   entitlements,
+  testPlans,
+  productBundles,
 }: {
+  productBundles?: ProductBundles;
+  testPlans?: readonly TestPlan[];
   plans?: readonly StripePlan[];
   production?: readonly StripePlan[];
   sandbox?: readonly StripePlan[];
@@ -51,6 +62,35 @@ export function assertEntitlementCatalog({
     assertBundlesNameKnownCapabilities(entitlements.capabilities, entitlements.bundles);
   }
   const bundles = entitlements?.bundles ?? {};
+  if (productBundles !== undefined) {
+    if (!productBundles || typeof productBundles !== "object" || Array.isArray(productBundles)) {
+      throw new Error("Invalid product Bundle configuration");
+    }
+    for (const [product, names] of Object.entries(productBundles)) {
+      if (!product.trim() || product !== product.trim() || !Array.isArray(names)) {
+        throw new Error("Invalid product Bundle configuration");
+      }
+      for (const name of names) {
+        if (typeof name !== "string" || !Object.hasOwn(bundles, name)) {
+          throw new Error(`Product ${product} names unknown Bundle ${String(name)}`);
+        }
+      }
+    }
+  }
+  const testNames = new Set<string>();
+  for (const candidate of testPlans ?? []) {
+    const parsed = testPlanSchema.safeParse(candidate);
+    if (!parsed.success || parsed.data.name !== candidate.name) {
+      throw new Error("Invalid Test plan configuration");
+    }
+    if (testNames.has(candidate.name)) throw new Error(`Duplicate Test plan ${candidate.name}`);
+    testNames.add(candidate.name);
+    for (const bundle of candidate.bundles) {
+      if (!Object.hasOwn(bundles, bundle)) {
+        throw new Error(`Test plan ${candidate.name} names unknown Bundle ${bundle}`);
+      }
+    }
+  }
   const planLists = [plans, production, sandbox].filter(
     (list): list is readonly StripePlan[] => list != null
   );
@@ -69,7 +109,7 @@ export function capabilitiesOfPlan({
   plan,
   entitlements,
 }: {
-  plan: StripePlan | undefined;
+  plan: Pick<StripePlan, "bundles"> | undefined;
   entitlements?: EntitlementCatalog;
 }): string[] {
   if (!plan || !entitlements) return [];
@@ -80,6 +120,20 @@ export function capabilitiesOfPlan({
     }
   }
   return [...allowed];
+}
+
+export function capabilitiesOfProduct({
+  product,
+  productBundles,
+  entitlements,
+}: {
+  product: string | undefined;
+  productBundles: ProductBundles | undefined;
+  entitlements: EntitlementCatalog | undefined;
+}): string[] | undefined {
+  if (product === undefined || productBundles === undefined) return undefined;
+  const bundles = Object.hasOwn(productBundles, product) ? productBundles[product] : [];
+  return capabilitiesOfPlan({ plan: { bundles }, entitlements });
 }
 
 export const formatPlanAmount = ({
