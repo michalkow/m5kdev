@@ -45,6 +45,8 @@ Pass the validated Experience descriptor into `AppConfigProvider`, as in the Exp
 3. Open **Product access** in that row. Inspect the source, selected plan, Bundles, Capabilities and each configured Experience. Available means all supported Capabilities are present; partially available means a subset is present; unavailable explains missing access or unsupported product; configuration errors are distinct from denial. The actual Stripe Subscription is shown independently.
 4. Change or remove the selection to test other access levels. No Stripe Customer/Subscription is created or changed by assignment, diagnostics or removal; existing charges continue. Without a Test plan, the existing legacy exemption or qualifying Stripe Subscription determines access, otherwise the paywall applies.
 
+While a Test plan is assigned, Seat billing checks and Stripe quantity synchronization are skipped, including Trial-conversion quantity updates. Removing the assignment does not automatically mutate or reconcile the Stripe quantity. Internal testers with a pre-existing Subscription must manage that actual billing explicitly; assignment and removal do not suspend charges.
+
 A removed/renamed stored Test-plan reference blocks member access and appears as a configuration error. The admin list stays usable so an administrator can reassign or remove it. Database/query failures are reported as errors, never converted into a denied or allowed result. Assignment changes invalidate the relevant admin/member access and Subscription queries. Other sessions refresh on normal query refetch/focus; backend checks always read authoritative state.
 
 ## Migrate and retire the legacy exemption

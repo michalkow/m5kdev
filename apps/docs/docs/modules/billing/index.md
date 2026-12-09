@@ -618,6 +618,8 @@ Test plans are reserved for internal testing, without Stripe provisioning. Real 
 
 At `/admin/billing`, choose a Test plan in the Organization row, then open **Product access**. The panel shows the effective source/plan, environment, included Bundles/Capabilities and each Experience's available, partially available or unavailable state with an explanation. Loading, infrastructure errors and configuration errors remain distinct from denial. A missing stored Test-plan definition blocks member access while leaving admin recovery controls usable.
 
+While a Test plan is assigned, Seat billing checks and Stripe quantity synchronization are skipped, including Trial-conversion quantity updates. Removing the assignment does not automatically mutate or reconcile Stripe quantity. Internal testers with a pre-existing Subscription must manage actual billing explicitly.
+
 The independent Stripe Subscription remains visible; assignment/removal never creates, cancels or discounts it and never stops charges. Removing a Test plan restores the legacy exemption or qualifying Subscription, otherwise normal access restrictions apply. Clear an old exemption explicitly after verifying its replacement so removing the Test plan cannot restore a hidden full-access fallback.
 
 Experience product ceilings apply in frontend snapshots and backend service/tRPC capability checks, including full-suite plans. Partial product access remains usable; a product ceiling is not an all-capabilities entry requirement. Alternate brands of one product share the same ceiling. Omitting `productBundles` preserves existing unrestricted consumers. Neutral API/MCP calls retain Organization Entitlements and resource Grants, without a fabricated browser Experience.

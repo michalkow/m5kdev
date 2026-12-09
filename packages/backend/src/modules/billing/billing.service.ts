@@ -17,6 +17,7 @@ import {
   type EntitlementSnapshot,
   type ExperienceAccess,
   type OrganizationAccess,
+  organizationAccessSchema,
   organizationIdInputSchema,
   setAdminAllowCardlessTrialInputSchema,
   setAdminBillingExemptInputSchema,
@@ -44,7 +45,7 @@ import { resolveOrganizationCurrency } from "../auth/auth.utils";
 import type { AuthenticatedActor } from "../base/base.actor";
 import type { ServerResult, ServerResultAsync } from "../base/base.dto";
 import type { ResourceGrant } from "../base/base.grants";
-import { BasePermissionService } from "../base/base.service";
+import { BasePermissionService, type ServiceProcedureContext } from "../base/base.service";
 import type { EmailService } from "../email/email.service";
 import {
   type BillingBrowserContext,
@@ -66,7 +67,7 @@ import {
   portalStartInputSchema,
   verifyPortalReturn,
 } from "./billing.portal";
-import type { BillingRepository } from "./billing.repository";
+import type { BillingRepository, OrganizationAccessInputs } from "./billing.repository";
 
 const TRIAL_ENDING_TEMPLATE_KEY = "trialEnding";
 const TRIAL_PRICE_ID_METADATA_KEY = "trialPriceId";
@@ -587,21 +588,27 @@ export class BillingService extends BasePermissionService<
     });
   }
 
-  async getOrganizationAccess(ctx: OrganizationContext): ServerResultAsync<OrganizationAccess> {
-    const organizationId = ctx.actor.organizationId;
-    if (!organizationId) return this.error("FORBIDDEN", "Organization is required");
-    const guard = this.accessGuard(ctx.actor, "read", { organizationId });
-    if (guard.isErr()) return err(guard.error);
-    const access = await this.resolveOrganizationAccess(organizationId);
-    if (access.isErr()) return err(access.error);
-    return ok(
-      this.scopeOrganizationAccess(
-        access.value,
-        ctx.experience,
-        this.productCapabilities(ctx.experience)
-      )
-    );
-  }
+  getOrganizationAccess = this.procedure<
+    undefined,
+    Pick<ServiceProcedureContext, "actor" | "experience" | "memberships">
+  >("getOrganizationAccess")
+    .output(organizationAccessSchema)
+    .requireAuth("organization")
+    .access({
+      action: "read",
+      entities: ({ ctx }) => ({ organizationId: ctx.actor.organizationId }),
+    })
+    .handle(async ({ ctx }) => {
+      const access = await this.resolveOrganizationAccess(ctx.actor.organizationId);
+      if (access.isErr()) return err(access.error);
+      return ok(
+        this.scopeOrganizationAccess(
+          access.value,
+          ctx.experience,
+          this.productCapabilities(ctx.experience)
+        )
+      );
+    });
 
   private productCapabilities(experience?: PublicExperience): Set<string> | undefined {
     const supported = capabilitiesOfProduct({
@@ -627,23 +634,46 @@ export class BillingService extends BasePermissionService<
     };
   }
 
-  private async resolveOrganizationAccess(
+  private async loadOrganizationAccessInputs(
     organizationId: string
-  ): ServerResultAsync<OrganizationAccess> {
+  ): ServerResultAsync<OrganizationAccessInputs> {
     const organization = await this.repository.billing.getOrganizationById(organizationId);
     if (organization.isErr()) return err(organization.error);
     if (!organization.value) return this.error("NOT_FOUND", "Organization not found");
     const assignment = await this.repository.billing.getTestPlanAssignment(organizationId);
     if (assignment.isErr()) return err(assignment.error);
+    const subscription = await this.repository.billing.getAccessibleSubscription(organizationId);
+    if (subscription.isErr()) return err(subscription.error);
+    return ok({
+      organization: organization.value,
+      testPlanName: assignment.value?.testPlanName ?? null,
+      subscription: subscription.value,
+    });
+  }
+
+  private async resolveOrganizationAccess(
+    organizationId: string
+  ): ServerResultAsync<OrganizationAccess> {
+    const inputs = await this.loadOrganizationAccessInputs(organizationId);
+    if (inputs.isErr()) return err(inputs.error);
+    return this.resolveLoadedOrganizationAccess(inputs.value);
+  }
+
+  private resolveLoadedOrganizationAccess({
+    organization,
+    testPlanName,
+    subscription,
+  }: OrganizationAccessInputs): ServerResult<OrganizationAccess> {
+    const organizationId = organization.id;
     const environment = this.repository.billing.environment;
     const entitlements = this.repository.billing.entitlements;
-    if (assignment.value) {
+    if (testPlanName !== null) {
       const plan = this.repository.billing.testPlans.find(
-        (candidate) => candidate.name === assignment.value.testPlanName
+        (candidate) => candidate.name === testPlanName
       );
       if (!plan)
         return this.error("BAD_REQUEST", "The assigned Test plan is not configured", {
-          context: { kind: "test_plan", planName: assignment.value.testPlanName },
+          context: { kind: "test_plan", planName: testPlanName },
         });
       return ok({
         organizationId,
@@ -655,7 +685,7 @@ export class BillingService extends BasePermissionService<
       });
     }
     // Deprecated compatibility only. Delete after every app migrates; docs/agents/test-plan-migration.md.
-    if (organization.value.billingExempt) {
+    if (organization.billingExempt) {
       return ok({
         organizationId,
         environment,
@@ -665,9 +695,7 @@ export class BillingService extends BasePermissionService<
         allowedCapabilities: Object.keys(entitlements?.capabilities ?? {}),
       });
     }
-    const subscription = await this.repository.billing.getAccessibleSubscription(organizationId);
-    if (subscription.isErr()) return err(subscription.error);
-    if (!subscription.value)
+    if (!subscription)
       return ok({
         organizationId,
         environment,
@@ -676,12 +704,12 @@ export class BillingService extends BasePermissionService<
         bundles: [],
         allowedCapabilities: [],
       });
-    const planName = subscription.value.plan;
+    const planName = subscription.plan;
     const plan = this.repository.billing.plans.find((candidate) => candidate.name === planName);
     return ok({
       organizationId,
       environment,
-      source: { kind: "subscription", planName: subscription.value.plan },
+      source: { kind: "subscription", planName: subscription.plan },
       hasAccess: true,
       bundles: [...(plan?.bundles ?? [])],
       allowedCapabilities: capabilitiesOfPlan({ plan, entitlements }),
@@ -1137,22 +1165,22 @@ export class BillingService extends BasePermissionService<
     return ok(true);
   }
 
-  private async evaluateAdminAccess(
-    organizationId: string
-  ): ServerResultAsync<AdminAccessEvaluation> {
-    const result = await this.resolveOrganizationAccess(organizationId);
+  private evaluateAdminAccess(
+    inputs: OrganizationAccessInputs
+  ): ServerResult<AdminAccessEvaluation> {
+    const result = this.resolveLoadedOrganizationAccess(inputs);
     if (result.isOk()) return ok({ state: "ready", value: result.value });
     // Only the expected catalog-reference failure becomes a recoverable admin diagnostic.
-    if (result.error.code === "BAD_REQUEST" && result.error.context?.kind === "test_plan") {
-      const assignment = await this.repository.billing.getTestPlanAssignment(organizationId);
-      if (assignment.isErr()) return err(assignment.error);
-      if (assignment.value)
-        return ok({
-          state: "error",
-          reason: "unknown_test_plan",
-          testPlanName: assignment.value.testPlanName,
-        });
-    }
+    if (
+      result.error.code === "BAD_REQUEST" &&
+      result.error.context?.kind === "test_plan" &&
+      inputs.testPlanName !== null
+    )
+      return ok({
+        state: "error",
+        reason: "unknown_test_plan",
+        testPlanName: inputs.testPlanName,
+      });
     return err(result.error);
   }
 
@@ -1203,7 +1231,9 @@ export class BillingService extends BasePermissionService<
     .requireAuth("admin")
     .access({ action: "read" })
     .handle(async ({ input }) => {
-      const access = await this.evaluateAdminAccess(input.organizationId);
+      const inputs = await this.loadOrganizationAccessInputs(input.organizationId);
+      if (inputs.isErr()) return err(inputs.error);
+      const access = this.evaluateAdminAccess(inputs.value);
       if (access.isErr()) return err(access.error);
       const subscription = await this.repository.billing.getLatestSubscription(
         input.organizationId
@@ -1242,8 +1272,8 @@ export class BillingService extends BasePermissionService<
         coupons = listedCoupons.value;
       }
       const rows = [];
-      for (const row of listed.value.rows) {
-        const access = await this.evaluateAdminAccess(row.organizationId);
+      for (const { accessInputs, ...row } of listed.value.rows) {
+        const access = this.evaluateAdminAccess(accessInputs);
         if (access.isErr()) return err(access.error);
         rows.push({
           ...row,

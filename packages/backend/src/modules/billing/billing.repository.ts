@@ -47,10 +47,16 @@ const OPEN_STATUSES: readonly string[] = [
 
 type OrganizationRow = InferSelectModel<Schema["organizations"]>;
 type CustomerIdField = "stripeCustomerId" | "stripeSandboxCustomerId";
+export type OrganizationAccessInputs = {
+  organization: Pick<OrganizationRow, "id" | "billingExempt">;
+  testPlanName: InferSelectModel<Schema["billingTestPlanAssignments"]>["testPlanName"] | null;
+  subscription: BillingSchema | null;
+};
+
 type OrganizationBillingListRow = Omit<
   AdminOrganizationBillingRow,
   "coupon" | "defaultTrialDays" | "access"
->;
+> & { accessInputs: OrganizationAccessInputs };
 
 function isStripeResourceMissing(error: unknown): boolean {
   return (
@@ -545,35 +551,32 @@ export class BillingRepository extends BaseTableRepository<
     );
   }
 
-  async getLatestSubscription(referenceId: string): ServerResultAsync<BillingSchema | null> {
-    const subscriptionsResult = await this.throwableQuery(() =>
+  private listLatestSubscriptions(referenceIds: readonly string[], statuses?: readonly string[]) {
+    return this.throwableQuery(() =>
       this.orm
-        .select()
-        .from(this.schema.subscriptions)
-        .where(this.currentEnvironmentWhere(referenceId))
-        .orderBy(desc(this.schema.subscriptions.createdAt))
-        .limit(1)
-    );
-    if (subscriptionsResult.isErr()) return err(subscriptionsResult.error);
-    return ok(subscriptionsResult.value[0] ?? null);
-  }
-
-  async getAccessibleSubscription(referenceId: string): ServerResultAsync<BillingSchema | null> {
-    const subscriptionResult = await this.throwableQuery(() =>
-      this.orm
-        .select()
+        .selectDistinctOn([this.schema.subscriptions.referenceId])
         .from(this.schema.subscriptions)
         .where(
           and(
-            this.currentEnvironmentWhere(referenceId),
-            inArray(this.schema.subscriptions.status, [...ACCESS_STATUSES])
+            inArray(this.schema.subscriptions.referenceId, [...referenceIds]),
+            eq(this.schema.subscriptions.environment, this.environment),
+            statuses ? inArray(this.schema.subscriptions.status, [...statuses]) : undefined
           )
         )
-        .orderBy(desc(this.schema.subscriptions.createdAt))
-        .limit(1)
+        .orderBy(this.schema.subscriptions.referenceId, desc(this.schema.subscriptions.createdAt))
     );
-    if (subscriptionResult.isErr()) return err(subscriptionResult.error);
-    return ok(subscriptionResult.value[0] ?? null);
+  }
+
+  async getLatestSubscription(referenceId: string): ServerResultAsync<BillingSchema | null> {
+    const result = await this.listLatestSubscriptions([referenceId]);
+    if (result.isErr()) return err(result.error);
+    return ok(result.value[0] ?? null);
+  }
+
+  async getAccessibleSubscription(referenceId: string): ServerResultAsync<BillingSchema | null> {
+    const result = await this.listLatestSubscriptions([referenceId], ACCESS_STATUSES);
+    if (result.isErr()) return err(result.error);
+    return ok(result.value[0] ?? null);
   }
 
   async getOpenSubscription(referenceId: string): ServerResultAsync<BillingSchema | null> {
@@ -712,8 +715,16 @@ export class BillingRepository extends BaseTableRepository<
           stripeSandboxCustomerId: this.schema.organizations.stripeSandboxCustomerId,
           billingExempt: this.schema.organizations.billingExempt,
           allowCardlessTrial: this.schema.organizations.allowCardlessTrial,
+          testPlanName: this.schema.billingTestPlanAssignments.testPlanName,
         })
         .from(this.schema.organizations)
+        .leftJoin(
+          this.schema.billingTestPlanAssignments,
+          and(
+            eq(this.schema.billingTestPlanAssignments.organizationId, this.schema.organizations.id),
+            eq(this.schema.billingTestPlanAssignments.environment, this.environment)
+          )
+        )
         .where(where)
         .orderBy(desc(this.schema.organizations.createdAt))
         .limit(limit)
@@ -722,11 +733,17 @@ export class BillingRepository extends BaseTableRepository<
     });
     if (listed.isErr()) return err(listed.error);
 
-    const rows: OrganizationBillingListRow[] = [];
-    for (const organization of listed.value.organizations) {
-      const subscription = await this.getLatestSubscription(organization.id);
-      if (subscription.isErr()) return err(subscription.error);
-      rows.push({
+    const referenceIds = listed.value.organizations.map(({ id }) => id);
+    if (referenceIds.length === 0) return ok({ rows: [], total: listed.value.total });
+    const latest = await this.listLatestSubscriptions(referenceIds);
+    if (latest.isErr()) return err(latest.error);
+    const accessible = await this.listLatestSubscriptions(referenceIds, ACCESS_STATUSES);
+    if (accessible.isErr()) return err(accessible.error);
+    const subscriptions = new Map(latest.value.map((row) => [row.referenceId, row]));
+    const accessibleSubscriptions = new Map(accessible.value.map((row) => [row.referenceId, row]));
+    const rows: OrganizationBillingListRow[] = listed.value.organizations.map((organization) => {
+      const subscription = subscriptions.get(organization.id) ?? null;
+      return {
         id: organization.id,
         organizationId: organization.id,
         organizationName: organization.name,
@@ -734,12 +751,15 @@ export class BillingRepository extends BaseTableRepository<
         stripeCustomerId: this.customerIdOf(organization),
         billingExempt: organization.billingExempt,
         allowCardlessTrial: organization.allowCardlessTrial,
-        openSubscription: Boolean(
-          subscription.value && OPEN_STATUSES.includes(subscription.value.status)
-        ),
-        subscription: subscription.value,
-      });
-    }
+        openSubscription: Boolean(subscription && OPEN_STATUSES.includes(subscription.status)),
+        subscription,
+        accessInputs: {
+          organization: { id: organization.id, billingExempt: organization.billingExempt },
+          testPlanName: organization.testPlanName,
+          subscription: accessibleSubscriptions.get(organization.id) ?? null,
+        },
+      };
+    });
     return ok({ rows, total: listed.value.total });
   }
 

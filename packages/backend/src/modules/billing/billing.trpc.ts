@@ -49,7 +49,9 @@ export function createBillingTRPC(
 
     getOrganizationAccess: organizationProcedure
       .output(organizationAccessSchema)
-      .query(async ({ ctx }) => handleTRPCResult(await billingService.getOrganizationAccess(ctx))),
+      .query(async ({ ctx }) =>
+        handleTRPCResult(await billingService.getOrganizationAccess(undefined, ctx))
+      ),
 
     getAdminProductAccess: adminProcedure
       .input(organizationIdInputSchema)
