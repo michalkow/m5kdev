@@ -16,3 +16,10 @@ migration SQL, snapshots or journals; stop if generation asks about a rename.
 
 See [Test-plan adoption](docs/test-plan-adoption.md) for schema examples, app-specific
 commands, catalog setup, verification and the gated legacy retirement in issue #167.
+
+Starter's generated `0010` Support guest catch-up also requires a populated-target
+rollout gate: inspect affected table sizes and validate acquired-lock hold time and
+read-blocking against that target's request budget on an owned representative copy
+before deployment. `lock_timeout` limits acquisition, not hold time. Empty fixtures
+do not prove populated safety; see the adoption guide for the affected tables and
+required evidence. Consumers generate their own migration; do not copy Starter SQL.

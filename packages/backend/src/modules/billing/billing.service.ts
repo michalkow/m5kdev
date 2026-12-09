@@ -1070,38 +1070,34 @@ export class BillingService extends BasePermissionService<
     if (!this.repository.billing.seatBilling) return ok(false);
     if (!this.repository.billing.isBillableRole(role)) return ok(false);
 
-    const access = await this.resolveOrganizationAccess(organizationId);
-    if (access.isErr()) return err(access.error);
-    // Legacy exemption branch is migration-only; see docs/agents/test-plan-migration.md.
-    if (access.value.source.kind === "test_plan" || access.value.source.kind === "legacy_exemption")
-      return ok(false);
-
-    const subscription = await this.repository.billing.getAccessibleSubscription(organizationId);
-    if (subscription.isErr()) return err(subscription.error);
-    if (!subscription.value?.stripeSubscriptionId) {
-      return ok(false);
-    }
-
-    if (delta > 0 && subscription.value.status === "past_due") {
-      return this.error("FORBIDDEN", "Cannot add billed Memberships while past_due");
-    }
+    const inputs = await this.loadOrganizationAccessInputs(organizationId);
+    if (inputs.isErr()) return err(inputs.error);
+    // Legacy Seat exemption is independent of the effective access source; see docs/agents/test-plan-migration.md.
+    if (inputs.value.organization.billingExempt) return ok(false);
+    const subscription = inputs.value.subscription;
+    if (!subscription?.stripeSubscriptionId) return ok(false);
 
     const current = await this.repository.billing.countBillableMembers(organizationId);
     if (current.isErr()) return err(current.error);
     const target = current.value + delta;
 
-    if (subscription.value.status === "trialing") {
-      if (delta > 0) {
-        const cap = this.repository.billing.trialSeatCap(subscription.value.plan);
-        if (cap != null && target > cap) {
-          return this.error("FORBIDDEN", "Trial seat cap reached");
+    // Test plans can waive admission restrictions without freezing real Subscription maintenance.
+    if (delta > 0) {
+      const access = this.resolveLoadedOrganizationAccess(inputs.value);
+      if (access.isErr()) return err(access.error);
+      if (access.value.source.kind !== "test_plan") {
+        if (subscription.status === "past_due")
+          return this.error("FORBIDDEN", "Cannot add billed Memberships while past_due");
+        if (subscription.status === "trialing") {
+          const cap = this.repository.billing.trialSeatCap(subscription.plan);
+          if (cap != null && target > cap) return this.error("FORBIDDEN", "Trial seat cap reached");
         }
       }
-      return ok(true);
     }
+    if (subscription.status === "trialing") return ok(true);
 
     const stripeSubscriptions = await this.repository.billing.listStripeSubscriptions(
-      subscription.value.stripeCustomerId ?? ""
+      subscription.stripeCustomerId ?? ""
     );
     if (stripeSubscriptions.isErr()) return err(stripeSubscriptions.error);
     const [stripeSubscription] = stripeSubscriptions.value;
@@ -1118,7 +1114,7 @@ export class BillingService extends BasePermissionService<
     if (updated.isErr()) return err(updated.error);
 
     const synced = await this.syncStripeData({
-      customerId: subscription.value.stripeCustomerId ?? "",
+      customerId: subscription.stripeCustomerId ?? "",
     });
     if (synced.isErr()) return err(synced.error);
     return ok(true);
@@ -1881,11 +1877,9 @@ export class BillingService extends BasePermissionService<
     const organization = await this.repository.billing.getOrganizationByCustomerId(customerId);
     if (organization.isErr()) return err(organization.error);
     if (!organization.value) return ok();
-    const access = await this.resolveOrganizationAccess(organization.value.id);
-    if (access.isErr()) return err(access.error);
-    // Legacy exemption branch is migration-only; see docs/agents/test-plan-migration.md.
-    if (access.value.source.kind === "test_plan" || access.value.source.kind === "legacy_exemption")
-      return ok();
+    // Only the legacy billing exemption skips real quantity maintenance; Test plans change access.
+    // Remove this compatibility branch under #167; see docs/agents/test-plan-migration.md.
+    if (organization.value.billingExempt) return ok();
 
     const count = await this.repository.billing.countBillableMembers(organization.value.id);
     if (count.isErr()) return err(count.error);
