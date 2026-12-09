@@ -32,7 +32,7 @@ export function EntitlementProvider({ children }: { children: ReactNode }): Reac
         snapshot:
           !query.isError &&
           query.data?.organizationId === organizationId &&
-          (!query.data?.experienceId || query.data.experienceId === experienceId)
+          (!experienceId || !query.data?.experienceId || query.data.experienceId === experienceId)
             ? query.data
             : undefined,
         isPending: query.isPending || query.isLoading,

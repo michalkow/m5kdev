@@ -8,7 +8,9 @@ export function useEntitlements() {
     !value.isError &&
     !value.isPending &&
     value.snapshot?.organizationId === value.organizationId &&
-    (!value.snapshot?.experienceId || value.snapshot.experienceId === value.experienceId)
+    (!value.experienceId ||
+      !value.snapshot?.experienceId ||
+      value.snapshot.experienceId === value.experienceId)
       ? value.snapshot
       : undefined;
   return { ...value, snapshot, isPending: value.isPending || (!value.isError && !snapshot) };

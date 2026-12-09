@@ -34,6 +34,40 @@ function renderProvider(): void {
 }
 
 describe("EntitlementProvider", () => {
+  it("uses the server-selected snapshot with legacy single-Experience configuration", () => {
+    mockedUseSession.mockReturnValue({ data: { session: { activeOrganizationId: "org-1" } } });
+    mockedUseQuery.mockReturnValue({
+      data: {
+        organizationId: "org-1",
+        experienceId: "default",
+        allowed: ["reports.publish"],
+        capabilities: {
+          "reports.publish": { capability: "reports.publish", allowed: true, reason: "allowed" },
+        },
+      },
+      isPending: false,
+      isLoading: false,
+      isError: false,
+    });
+    function Decision() {
+      return <output>{String(useEntitlement("reports.publish").allowed)}</output>;
+    }
+    const markup = renderToStaticMarkup(
+      <AppConfigProvider
+        config={{
+          appName: "Reports",
+          appUrl: "https://reports.example.test",
+          serverUrl: "https://reports.example.test",
+        }}
+      >
+        <EntitlementProvider>
+          <Decision />
+        </EntitlementProvider>
+      </AppConfigProvider>
+    );
+    expect(markup).toContain("true");
+  });
+
   it("partitions actual query cache entries by Experience while preserving targeted invalidation", async () => {
     const { QueryClient } =
       jest.requireActual<typeof import("@tanstack/react-query")>("@tanstack/react-query");

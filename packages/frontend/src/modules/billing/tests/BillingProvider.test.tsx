@@ -1,6 +1,8 @@
+import { publicExperienceSchema } from "@m5kdev/commons/modules/app/experience.schema";
 import { useQuery } from "@tanstack/react-query";
 import { useContext } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { type AppConfigInput, AppConfigProvider } from "../../app/components/AppConfigProvider";
 import { useSession } from "../../auth/hooks/useSession";
 import { BillingProvider, billingProviderContext } from "../components/BillingProvider";
 
@@ -34,8 +36,8 @@ function Child() {
   const { data } = useContext(billingProviderContext);
   return <div>{data ? `Stripe: ${data.plan}` : "Test application"}</div>;
 }
-function render() {
-  return renderToStaticMarkup(
+function render(config?: AppConfigInput) {
+  const content = (
     <BillingProvider
       loader={<div>Loading</div>}
       errorPage={<div>Access error</div>}
@@ -43,6 +45,9 @@ function render() {
     >
       <Child />
     </BillingProvider>
+  );
+  return renderToStaticMarkup(
+    config ? <AppConfigProvider config={config}>{content}</AppConfigProvider> : content
   );
 }
 
@@ -69,6 +74,43 @@ beforeEach(() => {
 it("opens Test-plan access without fabricating a Stripe subscription", () => {
   expect(render()).toContain("Test application");
   expect(render()).not.toContain("Choose a plan");
+});
+
+it("accepts the server-selected Experience for a legacy frontend without an Experience ID", () => {
+  query.mockImplementation(
+    (options) =>
+      ({
+        data:
+          options.queryKey?.[0] === "access"
+            ? {
+                organizationId: "org-1",
+                experienceId: "default",
+                hasAccess: true,
+                source: { kind: "test_plan", planName: "Reports test" },
+              }
+            : null,
+        isPending: false,
+        isError: false,
+      }) as never
+  );
+  const html = render({
+    appName: "Reports",
+    appUrl: "https://reports.example.test",
+    serverUrl: "https://reports.example.test",
+  });
+  expect(html).toContain("Test application");
+  expect(html).not.toContain("Loading");
+  const mismatched = render({
+    experience: publicExperienceSchema.parse({
+      id: "other",
+      product: "reports",
+      brand: { name: "Other Reports" },
+      webOrigin: "https://other.example.test",
+      apiOrigin: "https://other.example.test",
+    }),
+  });
+  expect(mismatched).toContain("Loading");
+  expect(mismatched).not.toContain("Test application");
 });
 
 it.each([{ kind: "test_plan", planName: "Reports test" }, { kind: "legacy_exemption" }])(

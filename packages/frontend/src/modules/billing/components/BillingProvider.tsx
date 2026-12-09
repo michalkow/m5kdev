@@ -43,10 +43,11 @@ export function BillingProvider({
     ...accessOptions,
     queryKeyHashFn: (key) => hashKey([key, { experienceId }]),
   });
+  // Legacy single-Experience clients have no ID; the server still selects their Experience.
   const effectiveAccess =
     !access.isError &&
     access.data?.organizationId === organizationId &&
-    (!access.data?.experienceId || access.data.experienceId === experienceId)
+    (!experienceId || !access.data?.experienceId || access.data.experienceId === experienceId)
       ? access.data
       : undefined;
   const subscriptionBacked = effectiveAccess?.source.kind === "subscription";

@@ -44,6 +44,8 @@ These Bundle names must already exist in your catalog. Product keys must match t
 
 Pass the validated Experience descriptor into `AppConfigProvider`, as in the Experience adoption guide. The server chooses request Experience from configured hosts/origins, not from a capability-query parameter. `BillingPermissionService.requireEntitlements` and tRPC metadata checks receive that trusted context. Direct experience-bound jobs/services pass it as the optional third argument to `BillingService.requireAll(actor, capabilities, experience)`; intentionally neutral API/MCP calls omit it and retain organization-scoped Entitlements and Grants.
 
+Existing single-Experience `AppConfigProvider` shorthand (`appName`, `appUrl`, `serverUrl`) remains supported. These clients have no explicit Experience ID and accept the server-selected access response; clients with explicit IDs continue withholding responses for a different Experience.
+
 ## Admin workflow
 
 1. Open `/admin/billing` as a platform administrator. The environment label identifies the current Billing environment; organization Owners cannot self-assign access.
