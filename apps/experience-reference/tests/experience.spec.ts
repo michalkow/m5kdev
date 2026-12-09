@@ -1389,7 +1389,12 @@ test("internal Test plans show authoritative Product access, preserve experience
     await expect(dialog.getByText("Alpha Reports · reports", { exact: true })).toBeVisible();
     await expect(dialog.getByText("Beta Assistant · assistant", { exact: true })).toBeVisible();
     await expect(dialog.getByText("No Stripe subscription", { exact: true })).toBeVisible();
-    await admin.screenshot({ path: `${artifactRoot}/product-access.png`, fullPage: true });
+    // Capture the settled panel rather than a frame from its opening transition.
+    await admin.screenshot({
+      path: `${artifactRoot}/product-access.png`,
+      fullPage: true,
+      animations: "disabled",
+    });
     await admin.keyboard.press("Escape");
 
     await login(page, "alpha");
