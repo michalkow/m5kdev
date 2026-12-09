@@ -3691,6 +3691,109 @@ describe("BillingService Organization Entitlements", () => {
     }
   );
 
+  async function staleSeatBilling(status: "active" | "past_due" | "trialing") {
+    const stripe = createStripeStub({ subscriptionStatus: status, quantity: 1 });
+    stripe.state.created = true;
+    await drizzle(client)
+      .update(authTables.organizations)
+      .set({ stripeCustomerId: CUSTOMER_ID })
+      .where(eq(authTables.organizations.id, ORG_ID));
+    await drizzle(client).insert(authTables.members).values({
+      id: "viewer",
+      organizationId: ORG_ID,
+      name: "Viewer",
+      role: "viewer",
+    });
+    await insertOrgSubscription(client, {
+      id: "sub_real",
+      environment: "production",
+      stripeCustomerId: CUSTOMER_ID,
+      status,
+    });
+    const options = { client, templates: requiredTemplates, outputDirectory, stripe };
+    const config = entitledCatalog({
+      seatBilling: true,
+      trialPlanName: {},
+      nonBillableRoleKeys: ["viewer"],
+      plans: [{ ...plan, freeTrial: { days: 7, seats: 1 }, bundles: ["typeorb@1"] }],
+    });
+    const initial = await bootBilling({
+      ...options,
+      catalog: {
+        ...config,
+        testPlans: [{ name: "Retired test", bundles: ["knowledge@1"] }],
+      },
+    });
+    await initial.setAdminTestPlan(
+      { organizationId: ORG_ID, testPlanName: "Retired test" },
+      adminCtx()
+    );
+    return { stripe, billing: await bootBilling({ ...options, catalog: config }) };
+  }
+
+  it.each(["Membership increase", "billable Role increase"])(
+    "maintains real paid quantity with a retired Test plan during %s",
+    async (operation) => {
+      const { stripe, billing } = await staleSeatBilling("active");
+      const adjusted =
+        operation === "Membership increase"
+          ? await billing.adjustBillableSeats({ organizationId: ORG_ID, role: "member", delta: 1 })
+          : await billing.adjustBillableSeatsForRoleChange({
+              organizationId: ORG_ID,
+              fromRole: "viewer",
+              toRole: "member",
+            });
+      expect(adjusted._unsafeUnwrap()).toBe(true);
+      expect(stripe.subscriptions.update).toHaveBeenCalledTimes(1);
+      expect(stripe.subscriptions.update).toHaveBeenCalledWith(
+        "sub_trial",
+        expect.objectContaining({
+          items: [expect.objectContaining({ quantity: 2 })],
+        })
+      );
+      expect((await billing.getActiveSubscription(memberCtx()))._unsafeUnwrap()?.seats).toBe(2);
+      expect((await billing.snapshot(memberCtx()))._unsafeUnwrapErr().code).toBe("BAD_REQUEST");
+      expect(
+        (await billing.requireAll(memberCtx().actor, ["apps.knowledge"]))._unsafeUnwrapErr().context
+      ).toMatchObject({ kind: "test_plan" });
+      expect(
+        (
+          await billing.getAdminProductAccess({ organizationId: ORG_ID }, adminCtx())
+        )._unsafeUnwrap().access
+      ).toMatchObject({
+        state: "error",
+        reason: "unknown_test_plan",
+        testPlanName: "Retired test",
+      });
+      expect(
+        (
+          await billing.setAdminTestPlan({ organizationId: ORG_ID, testPlanName: null }, adminCtx())
+        )._unsafeUnwrap().source
+      ).toEqual({ kind: "subscription", planName: "pro" });
+      expect(stripe.subscriptions.update).toHaveBeenCalledTimes(1);
+    }
+  );
+
+  it.each(["past_due", "trialing"] as const)(
+    "does not waive ordinary %s admission restrictions for a retired Test plan",
+    async (status) => {
+      const { stripe, billing } = await staleSeatBilling(status);
+      const adjusted = await billing.adjustBillableSeats({
+        organizationId: ORG_ID,
+        role: "member",
+        delta: 1,
+      });
+      expect(adjusted._unsafeUnwrapErr()).toMatchObject({
+        code: "FORBIDDEN",
+        message:
+          status === "past_due"
+            ? "Cannot add billed Memberships while past_due"
+            : "Trial seat cap reached",
+      });
+      expect(stripe.subscriptions.update).not.toHaveBeenCalled();
+    }
+  );
+
   it("admits internal Test-plan Memberships without a real Subscription or Stripe writes", async () => {
     const stripe = createStripeStub({});
     const billing = await bootBilling({
@@ -4108,7 +4211,7 @@ describe("BillingService Organization Entitlements", () => {
       templates: requiredTemplates,
       outputDirectory,
       stripe: createStripeStub({}),
-      catalog: entitledCatalog(),
+      catalog: entitledCatalog({ seatBilling: true, trialPlanName: {} }),
     });
     // Remove only this disposable fixture's assignment table to simulate failed persistence.
     await client.query(`DROP TABLE "${process.env.DATABASE_SCHEMA}".billing_test_plan_assignments`);
@@ -4116,6 +4219,12 @@ describe("BillingService Organization Entitlements", () => {
     expect(listed._unsafeUnwrapErr().code).toBe("INTERNAL_SERVER_ERROR");
     const details = await billing.getAdminProductAccess({ organizationId: ORG_ID }, adminCtx());
     expect(details._unsafeUnwrapErr().code).toBe("INTERNAL_SERVER_ERROR");
+    const seats = await billing.adjustBillableSeats({
+      organizationId: ORG_ID,
+      role: "member",
+      delta: 1,
+    });
+    expect(seats._unsafeUnwrapErr().code).toBe("INTERNAL_SERVER_ERROR");
   });
 
   it("fails safely when a stored Test plan has been removed from the catalog", async () => {

@@ -5,6 +5,9 @@ export function createReferenceTRPC(
   service: ReferenceService
 ) {
   return router({
+    useAssistant: organizationProcedure.mutation(async ({ ctx }) =>
+      handleTRPCResult(await service.useAssistant(undefined, ctx))
+    ),
     publish: organizationProcedure.mutation(async ({ ctx }) =>
       handleTRPCResult(await service.publish(undefined, ctx))
     ),

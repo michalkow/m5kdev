@@ -13,6 +13,7 @@ import { AuthUserInviteFriends } from "@m5kdev/web-ui/modules/auth/components/Au
 import { BillingAdminRouter } from "@m5kdev/web-ui/modules/billing/components/BillingAdminRouter";
 import { BillingInvoicePage } from "@m5kdev/web-ui/modules/billing/components/BillingInvoicePage";
 import { BillingSinglePlanSelect } from "@m5kdev/web-ui/modules/billing/components/BillingSinglePlanSelect";
+import { EntitlementGate } from "@m5kdev/web-ui/modules/billing/components/EntitlementGate";
 import { useTranslation } from "react-i18next";
 import { Link, Navigate, Outlet, Route, Routes } from "react-router";
 import { z } from "zod";
@@ -46,11 +47,19 @@ function SharedWorkflow() {
   );
 }
 function PaidContent() {
+  const { experience } = useAppConfig();
   const { data } = useSubscription();
   const { t } = useTranslation("reference");
   return (
     <div data-testid="paid">
-      {t("paid")}
+      <EntitlementGate
+        capabilities={[experience?.product === "assistant" ? "assistant.use" : "reports.publish"]}
+        pending={<p>{t("pending")}</p>}
+        error={<p role="alert">{t("error")}</p>}
+        denied={<p data-testid="product-denied">{t("denied")}</p>}
+      >
+        <p data-testid="product-allowed">{t("paid")}</p>
+      </EntitlementGate>
       <output className="block font-mono text-sm" data-testid="subscription">
         {data?.plan ?? t("accessOverride")}
       </output>
@@ -98,23 +107,23 @@ function Product({ navigation }: { navigation: React.ReactNode }) {
       </Button>
       <EntitlementProvider>
         <SharedWorkflow />
+        <BillingProvider
+          loader={<p>{t("pending")}</p>}
+          planPage={
+            <div data-testid="plans">
+              {t("plans")}
+              <BillingSinglePlanSelect plan={catalog.plans[0]} currency="usd" features={[]} />
+            </div>
+          }
+          errorPage={
+            <p data-testid="billing-error" role="alert">
+              {t("error")}
+            </p>
+          }
+        >
+          <PaidContent />
+        </BillingProvider>
       </EntitlementProvider>
-      <BillingProvider
-        loader={<p>{t("pending")}</p>}
-        planPage={
-          <div data-testid="plans">
-            {t("plans")}
-            <BillingSinglePlanSelect plan={catalog.plans[0]} currency="usd" features={[]} />
-          </div>
-        }
-        errorPage={
-          <p data-testid="billing-error" role="alert">
-            {t("error")}
-          </p>
-        }
-      >
-        <PaidContent />
-      </BillingProvider>
     </main>
   );
 }

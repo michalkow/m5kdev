@@ -1427,10 +1427,36 @@ test("internal Test plans show authoritative Product access, preserve experience
     await page.getByRole("button", { name: "testing", exact: true }).click();
     await expect(page.getByTestId("assistant")).toContainText('"allowed":true');
     await expect(page.getByTestId("decision")).toContainText('"allowed":false');
+    const useAssistant = () =>
+      page.evaluate(
+        async ({ url, body }) => {
+          const response = await fetch(url, {
+            method: "POST",
+            credentials: "include",
+            headers: { "content-type": "application/json" },
+            body,
+          });
+          return { status: response.status, body: await response.text() };
+        },
+        {
+          url: `${app.definitions.beta.apiOrigin}/trpc/reference.useAssistant?batch=1`,
+          body: JSON.stringify({ "0": transformer.serialize({ organizationId: "org_testing" }) }),
+        }
+      );
+    await expect(page.getByTestId("product-allowed")).toBeVisible();
+    expect((await useAssistant()).status).toBe(200);
+    const stripeActionsBeforeSelective = app.creates.length;
     await choose(testing, "Reports test");
     await page.getByRole("button", { name: "Refresh access", exact: true }).click();
     await expect(page.getByTestId("assistant")).toContainText('"allowed":false');
-    await expect(page.getByTestId("plans")).toBeVisible();
+    await expect(page.getByTestId("paid")).toBeVisible();
+    await expect(page.getByTestId("product-denied")).toBeVisible();
+    await expect(page.getByTestId("product-allowed")).toBeHidden();
+    await expect(page.getByTestId("plans")).toBeHidden();
+    const excludedOperation = await useAssistant();
+    expect(excludedOperation.status).toBe(403);
+    expect(excludedOperation.body).not.toContain('"assisted":true');
+    expect(app.creates).toHaveLength(stripeActionsBeforeSelective);
     await choose(testing, "No Test plan (normal billing access)");
     await page.goto(app.origins.alpha);
     await page.getByRole("button", { name: "testing", exact: true }).click();

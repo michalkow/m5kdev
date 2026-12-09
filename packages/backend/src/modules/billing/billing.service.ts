@@ -1083,9 +1083,11 @@ export class BillingService extends BasePermissionService<
 
     // Test plans can waive admission restrictions without freezing real Subscription maintenance.
     if (delta > 0) {
-      const access = this.resolveLoadedOrganizationAccess(inputs.value);
-      if (access.isErr()) return err(access.error);
-      if (access.value.source.kind !== "test_plan") {
+      const testPlanWaivesAdmission = this.repository.billing.testPlans.some(
+        (plan) => plan.name === inputs.value.testPlanName
+      );
+      // A stale catalog reference grants no waiver; product access still fails closed separately.
+      if (!testPlanWaivesAdmission) {
         if (subscription.status === "past_due")
           return this.error("FORBIDDEN", "Cannot add billed Memberships while past_due");
         if (subscription.status === "trialing") {

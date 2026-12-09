@@ -71,6 +71,54 @@ it("opens Test-plan access without fabricating a Stripe subscription", () => {
   expect(render()).not.toContain("Choose a plan");
 });
 
+it.each([{ kind: "test_plan", planName: "Reports test" }, { kind: "legacy_exemption" }])(
+  "admits the normal shell for $kind with no capabilities in the entered product",
+  (source) => {
+    query.mockImplementation(
+      (options) =>
+        ({
+          data:
+            options.queryKey?.[0] === "access"
+              ? {
+                  organizationId: "org-1",
+                  hasAccess: false,
+                  allowedCapabilities: [],
+                  source,
+                }
+              : null,
+          isPending: false,
+          isError: false,
+        }) as never
+    );
+    const html = render();
+    expect(html).toContain("Test application");
+    expect(html).not.toContain("Choose a plan");
+    expect(html).not.toContain("Stripe:");
+  }
+);
+
+it("retains customer plan selection when a paid plan excludes the entered product", () => {
+  query.mockImplementation(
+    (options) =>
+      ({
+        data:
+          options.queryKey?.[0] === "access"
+            ? {
+                organizationId: "org-1",
+                hasAccess: false,
+                allowedCapabilities: [],
+                source: { kind: "subscription", planName: "Reports" },
+              }
+            : { referenceId: "org-1", plan: "Reports", ownerMustAddPaymentMethod: false },
+        isPending: false,
+        isError: false,
+      }) as never
+  );
+  const html = render();
+  expect(html).toContain("Choose a plan");
+  expect(html).not.toContain("Test application");
+});
+
 it("retains the actual paid subscription context for normal access", () => {
   query.mockImplementation(
     (options) =>

@@ -618,7 +618,11 @@ Test plans are reserved for internal testing, without Stripe provisioning. Real 
 
 At `/admin/billing`, choose a Test plan in the Organization row, then open **Product access**. The panel shows the effective source/plan, environment, included Bundles/Capabilities and each Experience's available, partially available or unavailable state with an explanation. Loading, infrastructure errors and configuration errors remain distinct from denial. A missing stored Test-plan definition blocks member access while leaving admin recovery controls usable.
 
+Billing admission is separate from product Capabilities. A valid Test plan admits the normal app shell even when the entered Experience's scoped `hasAccess` is false and its allowed Capabilities are empty. Keep EntitlementGates and backend checks active so excluded products remain denied; do not redirect those internal testers to customer checkout. Legacy exemptions also bypass billing admission without overriding the product ceiling. Customers with normal paid plans retain the usual plan-selection/upgrade behavior.
+
 Test plans can waive access and Trial admission caps without exempting an independent real Subscription from Seat billing. With no real Subscription, Membership changes make no Stripe writes. A non-exempt real Subscription continues ordinary Membership/Role quantity maintenance and reconciles the real billable Member count on Trial-to-paid conversion. The legacy `billingExempt` Seat exemption remains unchanged. Assignment/removal and diagnostics themselves do not mutate Stripe or reconcile quantity; explicitly manage the real Subscription to change charges.
+
+An unknown/retired assignment supplies no admission waiver: ordinary paid quantity maintenance, past-due restrictions and Trial caps apply. Product snapshots and protected operations still fail closed, and persistence failures propagate. Administrators retain the recovery controls below.
 
 Keep an old Test-plan catalog name until assignments using it have moved or been cleared in each affected Billing environment and deployment. If a name was removed prematurely, the admin row still permits replacement/removal. An authenticated administrator can also clear it with the `billing.setAdminTestPlan` tRPC mutation using `{ organizationId, testPlanName: null }` against that environment.
 

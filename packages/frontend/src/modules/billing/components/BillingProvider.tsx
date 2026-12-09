@@ -90,8 +90,6 @@ export function BillingProvider({
     return loader ? loader : "Loading...";
   }
 
-  if (!effectiveAccess.hasAccess) return planPage;
-
   // Legacy exemption is migration-only until #167; see docs/agents/test-plan-migration.md.
   if (
     effectiveAccess.source.kind === "test_plan" ||
@@ -103,6 +101,9 @@ export function BillingProvider({
       </billingProviderContext.Provider>
     );
   }
+
+  // Commercial admission is separate from the entered product's Capability intersection.
+  if (!effectiveAccess.hasAccess) return planPage;
 
   if (subscription.isPending) {
     return loader ? loader : "Loading...";
