@@ -198,6 +198,13 @@ compatible source baseline while doctor correctly reports missing dependencies.
 are configured, marking those checks untested rather than claiming they passed. Unsupported non-SemVer dependency
 revisions require manual verification.
 
+For server-backed apps, `doctor` and the `update` preflight and verification
+checks inspect `apps/shared/.env`, or `apps/shared/.env.development` when
+`.env` is absent. If both exist, `.env` takes precedence. Database URL
+diagnostics identify the selected file without printing its values. These
+checks inspect configuration only; they do not select an env file for commands
+run by `doctor --full`.
+
 Doctor never runs migrations, deploys, or CI jobs. Migration configuration,
 workflow files, and deployment file references remain untested until the agent
 or maintainer records actual execution evidence. Production operations still

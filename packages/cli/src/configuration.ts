@@ -17,6 +17,7 @@ export async function inspectConfiguration(options: {
   const diagnostics: Diagnostic[] = [];
   const verification: VerificationCheck[] = [];
   const root = manifests.get("package.json");
+  let runtimeEnvPath = "apps/shared/.env";
   const configurations: Array<{
     id: string;
     paths: string[];
@@ -24,13 +25,27 @@ export async function inspectConfiguration(options: {
     suggestion: string;
   }> = [];
   if (hasProductStack(state.template.features)) {
+    if (options.checkRuntimeConfiguration) {
+      for (const candidate of ["apps/shared/.env", "apps/shared/.env.development"]) {
+        // lstat keeps even dangling symlinks visible to the configuration safety check.
+        if (
+          await fs.lstat(path.join(repoRoot, candidate)).then(
+            () => true,
+            () => false
+          )
+        ) {
+          runtimeEnvPath = candidate;
+          break;
+        }
+      }
+    }
     configurations.push({
       id: "migrations",
       paths: [
         "apps/server/db.ts",
         "apps/server/drizzle.config.ts",
         "apps/server/src/schema.ts",
-        ...(options.checkRuntimeConfiguration ? ["apps/shared/.env"] : []),
+        ...(options.checkRuntimeConfiguration ? [runtimeEnvPath] : []),
       ],
       message:
         "Migration configuration inspected; schema generation, database connectivity, and application were not executed.",
@@ -174,9 +189,10 @@ export async function inspectConfiguration(options: {
     }
     if (configuration.id === "migrations") {
       if (options.checkRuntimeConfiguration) {
-        const env = await fs
-          .readFile(path.join(repoRoot, "apps/shared/.env"), "utf8")
-          .catch(() => "");
+        const symlink = await findRepositorySymlink(repoRoot, runtimeEnvPath);
+        const env = symlink
+          ? ""
+          : await fs.readFile(path.join(repoRoot, runtimeEnvPath), "utf8").catch(() => "");
         for (const key of ["DATABASE_URL", "DATABASE_DIRECT_URL"]) {
           const value = env
             .match(new RegExp(`^${key}=(.*)$`, "m"))?.[1]
@@ -186,7 +202,7 @@ export async function inspectConfiguration(options: {
             diagnostics.push({
               code: "CONFIGURATION_VALUE_MISSING",
               severity: "error",
-              path: "apps/shared/.env",
+              path: runtimeEnvPath,
               message: `${key} is required; its value was not printed.`,
               suggestion: "Configure local/Development database URLs before testing migrations.",
             });

@@ -167,6 +167,52 @@ describe("managed repository commands", () => {
     });
   });
 
+  it.each([".env", ".env.development"])(
+    "reports missing database URLs against the selected %s file",
+    async (envFile) => {
+      await fs.rm(path.join(repoRoot, "apps/shared/.env"));
+      await fs.writeFile(path.join(repoRoot, "apps/shared", envFile), "APP_ENV=development\n");
+      const environment = jest.replaceProperty(process, "env", {
+        ...process.env,
+        DATABASE_URL: "",
+        DATABASE_DIRECT_URL: "",
+      });
+      try {
+        const report = await diagnoseManagedRepo({ repoRoot, checkInstallation: false });
+        expect(
+          report.diagnostics.filter(({ code }) => code === "CONFIGURATION_VALUE_MISSING")
+        ).toEqual([
+          expect.objectContaining({
+            path: `apps/shared/${envFile}`,
+            message: "DATABASE_URL is required; its value was not printed.",
+          }),
+          expect.objectContaining({
+            path: `apps/shared/${envFile}`,
+            message: "DATABASE_DIRECT_URL is required; its value was not printed.",
+          }),
+        ]);
+      } finally {
+        environment.restore();
+      }
+    }
+  );
+
+  it("keeps local runtime configuration authoritative when both env files exist", async () => {
+    await fs.writeFile(
+      path.join(repoRoot, "apps/shared/.env.development"),
+      "APP_ENV=development\n"
+    );
+    const report = await diagnoseManagedRepo({ repoRoot, checkInstallation: false });
+    expect(report.ok).toBe(true);
+    expect(report.verification).toContainEqual(
+      expect.objectContaining({
+        id: "migrations",
+        status: "configured-but-untested",
+        evidence: expect.arrayContaining(["Found apps/shared/.env."]),
+      })
+    );
+  });
+
   it("separates missing migration configuration from configured but untested CI and deployment", async () => {
     await fs.rm(path.join(repoRoot, "apps/server/drizzle.config.ts"));
     const report = await diagnoseManagedRepo({ repoRoot });
