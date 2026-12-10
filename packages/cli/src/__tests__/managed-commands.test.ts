@@ -4,8 +4,10 @@ import path from "node:path";
 import { scaffoldProject } from "../create";
 import { diagnoseManagedRepo } from "../doctor";
 import { initializeManagedRepo } from "../init";
+import { getTemplateRoot } from "../paths";
 import { runCli } from "../runCli";
 import { readManagedState } from "../state";
+import { updateManagedRepo } from "../update";
 
 describe("managed repository commands", () => {
   let tempRoot: string;
@@ -134,6 +136,35 @@ describe("managed repository commands", () => {
     expect(runtime.diagnostics).toContainEqual(
       expect.objectContaining({ code: "CONFIGURATION_MISSING", path: "apps/shared/.env" })
     );
+  });
+
+  it("accepts Development-only runtime configuration during update preflight and verification", async () => {
+    await fs.rename(
+      path.join(repoRoot, "apps/shared/.env"),
+      path.join(repoRoot, "apps/shared/.env.development")
+    );
+    const result = await updateManagedRepo({
+      repoRoot,
+      dryRun: false,
+      skipInstall: true,
+      assertClean: async () => undefined,
+      baseProvider: {
+        getTemplateRoot: async () => ({ root: getTemplateRoot(), cleanup: async () => undefined }),
+      },
+    });
+    expect(result.applied).toBe(true);
+    for (const checks of [result.preflight.verification, result.verification]) {
+      expect(checks).toContainEqual(
+        expect.objectContaining({
+          id: "migrations",
+          status: "configured-but-untested",
+          evidence: expect.arrayContaining(["Found apps/shared/.env.development."]),
+        })
+      );
+    }
+    await expect(fs.stat(path.join(repoRoot, "apps/shared/.env"))).rejects.toMatchObject({
+      code: "ENOENT",
+    });
   });
 
   it("separates missing migration configuration from configured but untested CI and deployment", async () => {
