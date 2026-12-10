@@ -4,8 +4,10 @@ import path from "node:path";
 import { scaffoldProject } from "../create";
 import { diagnoseManagedRepo } from "../doctor";
 import { initializeManagedRepo } from "../init";
+import { getTemplateRoot } from "../paths";
 import { runCli } from "../runCli";
 import { readManagedState } from "../state";
+import { updateManagedRepo } from "../update";
 
 describe("managed repository commands", () => {
   let tempRoot: string;
@@ -133,6 +135,81 @@ describe("managed repository commands", () => {
     const runtime = await diagnoseManagedRepo({ repoRoot });
     expect(runtime.diagnostics).toContainEqual(
       expect.objectContaining({ code: "CONFIGURATION_MISSING", path: "apps/shared/.env" })
+    );
+  });
+
+  it("accepts Development-only runtime configuration during update preflight and verification", async () => {
+    await fs.rename(
+      path.join(repoRoot, "apps/shared/.env"),
+      path.join(repoRoot, "apps/shared/.env.development")
+    );
+    const result = await updateManagedRepo({
+      repoRoot,
+      dryRun: false,
+      skipInstall: true,
+      assertClean: async () => undefined,
+      baseProvider: {
+        getTemplateRoot: async () => ({ root: getTemplateRoot(), cleanup: async () => undefined }),
+      },
+    });
+    expect(result.applied).toBe(true);
+    for (const checks of [result.preflight.verification, result.verification]) {
+      expect(checks).toContainEqual(
+        expect.objectContaining({
+          id: "migrations",
+          status: "configured-but-untested",
+          evidence: expect.arrayContaining(["Found apps/shared/.env.development."]),
+        })
+      );
+    }
+    await expect(fs.stat(path.join(repoRoot, "apps/shared/.env"))).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+  });
+
+  it.each([".env", ".env.development"])(
+    "reports missing database URLs against the selected %s file",
+    async (envFile) => {
+      await fs.rm(path.join(repoRoot, "apps/shared/.env"));
+      await fs.writeFile(path.join(repoRoot, "apps/shared", envFile), "APP_ENV=development\n");
+      const environment = jest.replaceProperty(process, "env", {
+        ...process.env,
+        DATABASE_URL: "",
+        DATABASE_DIRECT_URL: "",
+      });
+      try {
+        const report = await diagnoseManagedRepo({ repoRoot, checkInstallation: false });
+        expect(
+          report.diagnostics.filter(({ code }) => code === "CONFIGURATION_VALUE_MISSING")
+        ).toEqual([
+          expect.objectContaining({
+            path: `apps/shared/${envFile}`,
+            message: "DATABASE_URL is required; its value was not printed.",
+          }),
+          expect.objectContaining({
+            path: `apps/shared/${envFile}`,
+            message: "DATABASE_DIRECT_URL is required; its value was not printed.",
+          }),
+        ]);
+      } finally {
+        environment.restore();
+      }
+    }
+  );
+
+  it("keeps local runtime configuration authoritative when both env files exist", async () => {
+    await fs.writeFile(
+      path.join(repoRoot, "apps/shared/.env.development"),
+      "APP_ENV=development\n"
+    );
+    const report = await diagnoseManagedRepo({ repoRoot, checkInstallation: false });
+    expect(report.ok).toBe(true);
+    expect(report.verification).toContainEqual(
+      expect.objectContaining({
+        id: "migrations",
+        status: "configured-but-untested",
+        evidence: expect.arrayContaining(["Found apps/shared/.env."]),
+      })
     );
   });
 
