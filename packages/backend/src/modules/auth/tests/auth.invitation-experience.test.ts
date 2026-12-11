@@ -18,7 +18,7 @@ import * as schema from "../auth.db";
 import { defaultAuthGrants } from "../auth.grants";
 import { createBetterAuth } from "../auth.lib";
 import { AuthModule } from "../auth.module";
-import { AuthService } from "../auth.service";
+import { AuthService, type AuthServiceHooks } from "../auth.service";
 
 jest.mock("@m5kdev/commons/utils/trpc", () => ({
   transformer: { serialize: (v: unknown) => v, deserialize: (v: unknown) => v },
@@ -38,6 +38,7 @@ async function fixture(
     legacy?: boolean;
     legacyPolicy?: LegacyExperienceFlowPolicy;
     waitlist?: boolean;
+    hooks?: AuthServiceHooks;
   } = {}
 ) {
   const client = createTestPool();
@@ -124,7 +125,7 @@ async function fixture(
         waitlistUserInvite: template,
         systemWaitlistNotification: template,
       }),
-      new AuthModule(),
+      new AuthModule(defaultAuthGrants, options.hooks),
     ] as const
   );
   const auth = built.modules.auth.services.auth as AuthService;
@@ -213,6 +214,59 @@ async function fixture(
 }
 
 describe("Experience-bound invitations", () => {
+  it("rolls back failed Organization initialization before a retry can activate it", async () => {
+    let attempts = 0;
+    const f = await fixture({
+      waitlist: false,
+      hooks: {
+        afterCreateOrganization: async ({ orm, organization }) => {
+          attempts += 1;
+          await orm
+            .update(schema.organizations)
+            .set({ preferences: { initialized: true } })
+            .where(eq(schema.organizations.id, organization.id));
+          if (attempts === 1) throw new Error("Setup failed once");
+        },
+      },
+    });
+    try {
+      const invitation = await f.auth.inviteOrganizationMember(
+        { email: "retry@example.test", role: "member" },
+        f.ownerContext("radar")
+      );
+      if (invitation.isErr()) throw invitation.error;
+      const signup = await f.betterAuth.api.signUpEmail({
+        headers: new Headers({ host: "radar.example.test", origin: "https://radar.example.test" }),
+        body: { name: "Retry", email: "retry@example.test", password: "Valid-Password-123" },
+      });
+      await f.orm
+        .update(schema.users)
+        .set({ emailVerified: true })
+        .where(eq(schema.users.id, signup.user.id));
+      const context = {
+        experience: f.registry.get("radar"),
+        actor: createServiceActor({ userId: signup.user.id, userRole: "user" }),
+      };
+      expect(
+        (await f.auth.createSignupOrganization({ name: "Retry workplace" }, context)).isErr()
+      ).toBe(true);
+      expect(await f.orm.select().from(schema.organizations)).toHaveLength(1);
+      expect(
+        await f.orm.select().from(schema.members).where(eq(schema.members.userId, signup.user.id))
+      ).toHaveLength(0);
+      const retry = await f.auth.createSignupOrganization({ name: "Retry workplace" }, context);
+      if (retry.isErr()) throw retry.error;
+      expect(attempts).toBe(2);
+      const [organization] = await f.orm
+        .select()
+        .from(schema.organizations)
+        .where(eq(schema.organizations.id, retry.value.id));
+      expect(organization.preferences).toEqual({ initialized: true });
+      expect(await f.orm.select().from(schema.organizations)).toHaveLength(2);
+    } finally {
+      await f.close();
+    }
+  });
   it("defers the owner Organization when ordinary signup has a pending invited seat", async () => {
     const f = await fixture({ waitlist: false });
     try {
@@ -302,14 +356,12 @@ describe("Experience-bound invitations", () => {
         }),
         body: { name: "Separate", email: "separate@example.test", password: "Valid-Password-123" },
       });
-      await f.orm
-        .insert(schema.sessions)
-        .values({
-          id: "signup-session",
-          token: "local-signup-token",
-          userId: signup.user.id,
-          expiresAt: new Date(Date.now() + 60_000),
-        });
+      await f.orm.insert(schema.sessions).values({
+        id: "signup-session",
+        token: "local-signup-token",
+        userId: signup.user.id,
+        expiresAt: new Date(Date.now() + 60_000),
+      });
       await f.orm
         .update(schema.users)
         .set({ emailVerified: true })
