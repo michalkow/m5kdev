@@ -16,6 +16,22 @@ Use Auth for sign-in, invitations, organization selection and account recovery. 
    `memberId` on organization-owned records so attribution survives a role
    change or departure. [Ownership and roles](../../guides/organizations-and-members.md)
 
+In an organization settings screen, use the signed-in tRPC client. The
+organization id comes from the current workspace. Pass the configured role
+key and the intended recipient's email.
+
+```ts
+const { member, invitation } = await client.auth.inviteOrganizationMember.mutate({
+  organizationId, email: "reader@example.com", role: "member",
+});
+const pendingMemberId = member.id;
+const invitationId = invitation.id;
+```
+
+Use `pendingMemberId` to update the member's role. Use `invitationId` to
+cancel an outstanding invitation. On acceptance, refresh the member list
+to show the linked user. [Invitation and member procedures](./api.md#members)
+
 ## Register Auth {#registration}
 
 ```ts
@@ -29,7 +45,6 @@ Include these instances in `createBackendApp(config, accountModules)` or the
 app's existing array. Supply the Better Auth factory in `config.auth` and
 the app's template registry as `templates`. Set `grants`, `hooks` or
 `closeAfterDays` on Auth when customizing the default behavior.
-
 
 ## Connect Better Auth {#better-auth-integration}
 
@@ -60,42 +75,13 @@ because Kernel Grant level `team` / `TeamActor` remain; Auth does not create
 Teams. See the [custom app roles migration](/guides/custom-app-roles-migration)
 and [Team drop in 0.36.0](/guides/v0.36.0-team-drop-migration).
 
-## Account and membership procedures {#trpc-surface}
+## Choose an account operation {#trpc-surface}
 
-The `auth` router covers, by area:
-
-- **Settings** — get/set `onboarding`, `preferences`, `locale`, `metadata`, and
-  `flags` at user, organization, and member scope.
-- **Organizations** — `createOrganization`, `listUserOrganizations`,
-  `listChildOrganizations`, `updateChildOrganization`, org preferences/flags.
-- **Members and invitations** — `inviteOrganizationMember`,
-  `listOrganizationMembers`, `updateMemberRole`,
-  `acceptOrganizationInvitation` (authenticated User),
-  `cancelOrganizationInvitation`, `removeOrganizationMember`,
-  `leaveOrganization`. `readInvitation` stays public. There is no
-  `updateInvitationRole`.
-- **Admin Owner** — `transferOrganizationOwner`; add-member may assign Owner
-  only when none exists.
-- **Waitlist** — `joinWaitlist` (public), `validateWaitlistCode` (public),
-  `inviteToWaitlist`, `createWaitlistCode` (not `createInvitationCode`),
-  `listWaitlist` (own rows include `code`), `listAdminWaitlist` (no codes),
-  plus admin add/invite/remove. Minted-code cap is 3 per User, separate from
-  the emailed-invite cap of 3.
-- **Account claims** — stored on `account_claims`, not Waitlist.
-  `createAccountClaimCode`, `listAccountClaims`,
-  `generateAccountClaimMagicLink`, `getMyAccountClaimStatus`,
-  `setMyAccountClaimEmail`, `acceptMyAccountClaim`.
-- **Admin** — organization CRUD, `searchAdminUsers`, member add/update/remove.
-- **Close / Restore / Purge** — `closeUser` (self, typed email), `closeOrganization`
-  (Owner, typed name), Admin-only `adminCloseUser`, `adminCloseOrganization`,
-  `restoreUser`, `restoreOrganization`, `purgeUser`, `purgeOrganization`.
-
-Better Auth's own HTTP endpoints stay under `/api/auth/*`. Better Auth
-`deleteUser` is disabled; there is no `/api/auth/delete-user` product path and
-Close does not send an account-deletion email. Browser sign-in keeps the
-session cookie. The bearer plugin is enabled with `requireSignature: true`, so
-a native client can send a signed session token in `Authorization: Bearer`.
-Unsigned bearer tokens are rejected.
+Use [the Auth API reference](./api.md) to find procedures for personal
+settings, memberships, invitations, waitlists and account claims. For a
+sign-in or a session refresh, use Better Auth at `/api/auth/*`. Browser
+clients keep the session cookie. Native clients can present a signed session
+token using the bearer header.
 
 ## Close, restore or purge {#close-restore-and-purge}
 
@@ -326,16 +312,6 @@ app-owned sections before the danger zone, and `showPreferences={false}` to hide
 and disable loading of their preference form. Profile and close behavior remain
 unchanged. Apps keep their schema, controls and ownership-specific composition.
 
-## Storage reference {#database-tables}
+<span id="database-tables" />
 
-`AuthModule` ships these Drizzle tables: `users`, `sessions`, `accounts`,
-`verifications`, `organizations`, `members`, `invitations`, `apikeys`,
-`waitlist`, `account_claims`, and `account_claim_magic_links`. There are no
-`teams` / `teammembers` tables. OAuth/JWKS tables live in `auth.oauth.db` and
-are composed into App schema only when [McpModule](/modules/mcp) is registered.
-
-`createBetterAuth` always registers Better Auth's `apiKey` plugin, so `apikeys`
-must match that plugin schema even if the app never mints keys:
-`configId` (required, default `"default"`), `referenceId` (required owner id;
-User by default), and nullable `userId` (Better Auth never writes it). Existing
-rows keep `user_id` and copy it onto `reference_id` when migrating.
+[Auth schema and storage](./api.md#database-tables)

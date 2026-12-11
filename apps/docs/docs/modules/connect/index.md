@@ -165,11 +165,16 @@ Direct service callers pass authenticated `ConnectFlowContext` to
 result supplies the canonical navigation destination. Server-side consumers can
 refresh a stored connection using `refreshToken(connectionId)`.
 
-## List and remove connections {#trpc-procedures}
+## Show a linked account {#trpc-procedures}
 
-| Procedure        | Auth                    | Description                                            |
-| ---------------- | ----------------------- | ------------------------------------------------------ |
-| `connect.list`   | Required                | Pass `{}` or filter by `providers: string[]` or `inactive: true` (revoked only). Returns an array of connections with both tokens omitted. |
-| `connect.delete` | Required + delete grant | Pass `{ id }` to remove a connection. Returns `{ id }`.                              |
+After the browser returns from consent, load the user's connections. Use the
+local row id for the unlink action.
 
-OAuth start/callback routes are Express-only (`/connect/:provider/start`, `/connect/:provider/callback`).
+```ts
+const accounts = await client.connect.list.query({ providers: ["google"] });
+const active = accounts.filter((account) => !account.revokedAt);
+```
+
+Show the account's display name or handle. If the user confirms removal,
+call `client.connect.delete.mutate({ id: account.id })` for the selected row,
+then refresh the list. [Connection API reference](./api.md)

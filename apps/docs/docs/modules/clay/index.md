@@ -34,20 +34,23 @@ if (response.isErr()) return response;
 const enrichmentData = response.value;
 ```
 
-Configure the Clay automation to POST its result to the supplied callback URL.
-The table's timeout takes precedence over the call's optional timeout.
-`waitForResponse<T>(webhookUrl, row, timeoutInSeconds?)` accepts a destination
-directly. Validate the returned payload in the consuming service before using
-its fields. An unconfigured table returns `NOT_FOUND`.
+## Accept the enriched row
 
-## Service reference
+In Clay, use the incoming `callback` field as the final HTTP POST destination.
+For example, configure that step to send `{ "company": "Example" }` as JSON.
+Check the returned shape before updating your company record.
 
-| Call | Destination | What comes back |
-| --- | --- | --- |
-| `sendToTable(table, row, timeoutInSeconds?)` | Named table from the module configuration. The configured table timeout takes precedence. | Result containing the callback body. An unknown table returns `NOT_FOUND`. |
-| `waitForResponse<T>(webhookUrl, row, timeoutInSeconds?)` | Explicit Clay webhook URL. Defaults to a 60-second wait when no timeout is supplied. | Result containing the callback body typed as `T`. Validate it at the consuming boundary. |
+```ts
+import { z } from "zod";
 
-Clay receives the row as JSON with the issued URL in the **`callback`** field.
-Configure the final step in your Clay table to POST JSON to that field.
-Set `CLAY_WEBHOOK_AUTH_TOKEN` to send the optional `x-clay-webhook-auth`
-header on the outbound request. [Delivery responses and timeouts](../webhook/api.md#delivery-responses)
+const company = z.object({ company: z.string().min(1) }).safeParse(enrichmentData);
+if (!company.success) return this.error("BAD_GATEWAY", "Clay omitted the company name");
+const displayName = company.data.company;
+```
+
+If the wait times out, check that Clay received the complete callback URL
+and sent its response within the table's timeout.
+
+<span id="service-reference" />
+
+[Clay API reference](./api.md)

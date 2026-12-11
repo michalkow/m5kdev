@@ -48,10 +48,15 @@ return shape, and errors the caller can act on. Include defaults and units
 when a wrong assumption would change behavior. For an operation available
 over two transports, show how the procedure and HTTP route correspond.
 
-For a small service, a reference section below the example is enough. Give a
-larger surface its own page, group calls by the task they serve, and link it
-from the module overview, sidebar and module reference index. Link back to a
-worked example so a reader can see the calls in order.
+Give every module its own `modules/<id>/api.md` page, even when it exposes
+one method. Set `sidebar_label: API reference` and name the module in the
+page title. Keep walkthroughs in the overview and task guides. Group the
+reference by task and link back to a worked example.
+
+Use `moduleSection(id, label, ...guides)` in the sidebar. It puts the API
+reference last. Link directly to `api.md` from both the module overview and
+the [module index](../modules/index.md). For a guide that combines several
+modules, identify the owner of each call and link to its full signature.
 
 ## Check the published result
 

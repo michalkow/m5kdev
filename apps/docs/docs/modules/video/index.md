@@ -21,13 +21,21 @@ const outputPath = clip.value;
 Each operation returns the local output path as a Result. Keep the working
 directory writable. Save the bytes to [File](../file/index.md) for a durable download.
 
-## Service reference
+## Export the audio track
 
-| Method | Output |
-| --- | --- |
-| `cut(file, start, end)` | MP4 between the two times in seconds. A negative start or an end at or before the start returns `BAD_REQUEST`. |
-| `webmToWav(input, hz?)` | Stereo PCM WAV. The default sample rate is 48,000 Hz. |
-| `extractAudioMp3(input, kbps?, streamIndex?)` | MP3. Defaults to 192 kbps and audio stream 0. |
+Use the output path from the previous step when you need audio only from the
+trimmed clip. This example requests the first audio stream at 128 kbps.
 
-If conversion cannot start, check the ffmpeg executable. The module checks
-`FFMPEG_PATH`, then its bundled binary, then `ffmpeg` on PATH.
+```ts
+const audio = await this.service.video.extractAudioMp3(outputPath, 128, 0);
+if (audio.isErr()) return audio;
+const mp3Path = audio.value;
+```
+
+The clip and MP3 are separate local files. When the user needs a download,
+[save the output with File](../uploads/index.md) before cleaning up the
+working files. For a silent clip, omit the audio export.
+
+<span id="service-reference" />
+
+[Video API reference](./api.md)

@@ -54,3 +54,5 @@ instances. `getJobCounts(queueName)` returns counts by state.
 (`active`, `waiting`, `delayed`, `completed` or `failed`). BullMQ's
 retention controls availability here. The Kernel closes workers and connections
 on shutdown.
+
+[Back to the guide](./index.md)

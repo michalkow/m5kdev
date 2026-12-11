@@ -29,13 +29,19 @@ The service owns the query scope. The repository applies it to the database.
 
 ## Compose the module {#basemodule}
 
-| Hook | Return or register |
-| --- | --- |
-| `repositories` | Repositories constructed with the app database and schema |
-| `services` | Services with explicit maps of repositories and other services |
-| `trpc` | Namespaced routers assembled with `createBackendRouterMap` |
-| `express` | HTTP endpoints that need Express |
-| `workflows` | Jobs and schedules when the Workflow runtime is present |
+In `posts.module.ts`, return the router under the same name the React
+client will use. This method belongs to the concrete `PostsModule`. Its
+`services` hook has already provided the Posts service.
+
+```ts
+override trpc({ trpc, services }: ModuleTRPCContext<PostsModuleDeps, PostsModuleServices>) {
+  return createBackendRouterMap("posts", createPostsTRPC(trpc, services.posts));
+}
+```
+
+The result exposes `posts.list` when the app registers `new PostsModule()`.
+Follow the app's `posts.trpc.ts` to see how its query delegates to the
+service above. [Module composition API reference](./api.md)
 
 Declare required module ids in `dependsOn` and optional integrations in
 `optionalDependsOn`. The Kernel resolves them and passes instances through

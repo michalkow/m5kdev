@@ -10,48 +10,63 @@ For exact request and response schemas, request `GET /api/v1/support/openapi.jso
 with the same session. Guest intake has a separate [product-scoped session
 and routes](./standalone-clients.md#guest-device-local-support).
 
+For tRPC, include the Case `id` in the input wherever the route shows
+`:id`. HTTP clients put it in the path. Use a new `clientId` for each
+create or send command and reuse it when retrying that same command.
+[Handle conflicts and upload failures](./standalone-clients.md#other-operations-and-errors)
+
 ## Cases, messages and attachments
 
 Open a Case, keep the returned id and use it to fetch history or send the
 next message. Keep the change cursor for reconnects. A read receipt identifies
 the latest message actually displayed. [Walk through a client session](./standalone-clients.md#create-and-send)
 
-| tRPC procedure | HTTP equivalent |
-| --- | --- |
-| `support.createCase` | `POST /cases` |
-| `support.listCases` | `GET /cases` |
-| `support.getCase` | `GET /cases/:id` |
-| `support.sendMessage` | `POST /cases/:id/messages` |
-| `support.sync` | `GET /cases/:id/changes` |
-| `support.markRead` | `POST /cases/:id/read` |
-| `support.initiateAttachment` | `POST /cases/:id/uploads` |
-| `support.downloadAttachment` | `POST /cases/:id/download` |
-| `support.requestHuman` | `POST /cases/:id/human` |
-| `support.rate` | `POST /cases/:id/feedback` |
-| `support.getAvailability` | `GET /availability` |
-| `support.getUnreadCount` | `GET /unread` |
+| tRPC procedure | HTTP equivalent | Input and result |
+| --- | --- | --- |
+| `support.createCase` | `POST /cases` | `{ clientId, body, subject?, source?, uiLocale?, experienceId? }`. Returns the new Case, including its `id`. |
+| `support.listCases` | `GET /cases` | Optional `cursor`, `limit` (default 30), `search` and filters. Returns `{ items, cursor }`. A null cursor ends the list. |
+| `support.getCase` | `GET /cases/:id` | `{ id, beforeSequence?, limit? }`. Returns `{ case, messages, feedback, hasOlder, cursor }`. |
+| `support.sendMessage` | `POST /cases/:id/messages` | `{ id, clientId, body, attachmentIds?, source?, locale? }`. Returns the message. An empty body requires an attachment. |
+| `support.sync` | `GET /cases/:id/changes` | `{ id, cursor?, limit? }`. Returns `{ case, messages, changes, cursor, hasMore }`. Keep the new cursor. |
+| `support.markRead` | `POST /cases/:id/read` | `{ id, throughSequence, messageIds }` for up to 100 displayed messages. Returns `{ sequence }`. |
+| `support.initiateAttachment` | `POST /cases/:id/uploads` | `{ id, originalName, contentType, sizeBytes }`. PUT the bytes to the returned `url` and keep `fileId` for the message. |
+| `support.downloadAttachment` | `POST /cases/:id/download` | `{ id, fileId }`. Returns `{ url, expiresAt }` for this attachment. |
+| `support.requestHuman` | `POST /cases/:id/human` | `{ id }`. Returns the updated Case. |
+| `support.rate` | `POST /cases/:id/feedback` | `{ id, cycle, score }` using the current feedback cycle and −1, 0 or 1. Returns `{ cycle, score }`. |
+| `support.getAvailability` | `GET /availability` | `{}`. Returns opening hours, `openNow`, reply expectations, languages and feedback availability. |
+| `support.getUnreadCount` | `GET /unread` | `{}`. Returns `{ count }`. |
+
+Page sizes range from 1 to 100. History and sync default to 50.
+Use `beforeSequence` for older messages and the change cursor for
+[updates after reconnecting](./standalone-clients.md#receive-reconnect-and-render).
+List filters include `experienceId`, `product`, `status`, `waitingOn`,
+`priority`, `assignedUserId`, `tagId` and `active`.
 
 ## Staff and administration
 
 These calls check the role and Case access required by the operation. For a
 staff state change, send the current `expectedVersion` and reload the Case on
 a conflict. Desk metrics and publication settings have their own permissions.
+Staff can set `visibility: "internal"` on `sendMessage` for a private note.
+Visibility defaults to `"public"` and `preview` defaults to `false`.
 
-| tRPC procedure | HTTP equivalent |
-| --- | --- |
-| `support.updateCase` | `POST /cases/:id/state` |
-| `support.getCatalog` | `GET /catalog` |
-| `support.saveCatalog` | `POST /catalog` |
-| `support.setTags` | `POST /cases/:id/tags` |
-| `support.redactMessage` | `POST /cases/:id/redact` |
-| `support.getSettings` | `GET /settings` |
-| `support.saveSettings` | `POST /settings` |
-| `support.setWorkingLocale` | `POST /working-locale` |
-| `support.setLanguage` | `POST /cases/:id/language` |
-| `support.requestTranslation` | `POST /cases/:id/translate` |
-| `support.controlMessage` | `POST /cases/:id/publication` |
-| `support.getDocumentation` | `GET /documentation` |
-| `support.stageDocumentation` | `POST /documentation` |
-| `support.withdrawDocumentation` | `POST /documentation/withdraw` |
-| `support.getCaseMetrics` | `GET /cases/:id/metrics` |
-| `support.overview` | `GET /overview` |
+| tRPC procedure | HTTP equivalent | Input and result |
+| --- | --- | --- |
+| `support.updateCase` | `POST /cases/:id/state` | `{ id, expectedVersion }` plus changed `status`, `waitingOn`, `priority`, `assignedUserId`, `snoozedUntil` or `handling`. Returns the updated Case. |
+| `support.getCatalog` | `GET /catalog` | `{}`. Returns `{ tags, replies }`. |
+| `support.saveCatalog` | `POST /catalog` | `{ kind, name, id?, body?, remove? }` for a `tag` or `reply`. Returns the refreshed catalog. |
+| `support.setTags` | `POST /cases/:id/tags` | `{ id, expectedVersion, tagIds }` with up to 30 tag ids. Returns the updated Case. |
+| `support.redactMessage` | `POST /cases/:id/redact` | `{ id, messageId, reason }`. Returns `{ id, cleanupPending }`. |
+| `support.getSettings` | `GET /settings` | `{}`. Returns desk settings, `version`, `locales` and `workingLocale`. |
+| `support.saveSettings` | `POST /settings` | Supply `expectedVersion` and settings including `nativeLocales`, `fallbackLocale`, `translation` and `ai`. Returns the saved settings. |
+| `support.setWorkingLocale` | `POST /working-locale` | `{ locale }`. Returns the selected staff locale. |
+| `support.setLanguage` | `POST /cases/:id/language` | `{ id, locale }`. Pass `null` to clear the override. Returns the updated Case. |
+| `support.requestTranslation` | `POST /cases/:id/translate` | `{ id, messageId, locale }`. Returns the work item’s `{ id, state }`. |
+| `support.controlMessage` | `POST /cases/:id/publication` | `{ id, messageId, action }` with `retry`, `send-original` or `publish-preview`. Returns the message. |
+| `support.getDocumentation` | `GET /documentation` | `{}`. Returns documentation versions with their publication states. |
+| `support.stageDocumentation` | `POST /documentation` | `{ manifest }`. Returns the updated version list. |
+| `support.withdrawDocumentation` | `POST /documentation/withdraw` | `{ version }`. Returns the updated version list. |
+| `support.getCaseMetrics` | `GET /cases/:id/metrics` | `{ id }`. Returns response and handoff times in milliseconds, plus Case activity. |
+| `support.overview` | `GET /overview` | `{ since? }`. Returns desk metrics with the time range, sample size and a `partial` flag. |
+
+[Back to the guide](./index.md)

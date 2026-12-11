@@ -27,11 +27,24 @@ if (result.isErr()) return result;
 const text = result.value;
 ```
 
-For private uploads, obtain an authorized,
-short-lived URL through [File](../file/backend.md) just before parsing.
+## Read a private File
 
-## Service reference
+Enable PDFs in the [File allowlist](../file/shared.md#allow-another-type).
+From the owning service, use its authenticated procedure context to request
+a fresh URL immediately before parsing.
 
-| Method | Input | Success value |
-| --- | --- | --- |
-| `pdf.convertToText(url)` | URL the server can fetch. | Extracted text as a string inside a service Result. |
+```ts
+const download = await this.service.file.getDownloadUrl({ fileId }, ctx);
+if (download.isErr()) return download;
+const parsed = await this.service.pdf.convertToText(download.value.url);
+if (parsed.isErr()) return parsed;
+const preview = parsed.value.trim().slice(0, 500);
+```
+
+Show the preview before importing. If a scanned document has no usable text
+layer, the app may need an OCR step. To index the extracted text, pass the
+full string to [Embed a document](../ai/embeddings.md).
+
+<span id="service-reference" />
+
+[PDF API reference](./api.md)

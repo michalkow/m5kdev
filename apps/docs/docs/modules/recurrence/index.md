@@ -16,21 +16,34 @@ constructor to customize the name or permissions.
 
 ## Create and edit a schedule
 
-Send `name`, `kind`, `enabled`, `metadata` and `recurrenceRules` to
-`recurrence.create`. The result contains `{ recurrence, rules }`. Keep the
-schedule id when editing its name or enabled state, and a rule id when changing
-one occurrence pattern.
+This example uses a signed-in tRPC client. The app supplies `weeklyFrequency`,
+the numeric frequency used by its schedule evaluator, and `firstRun`, a Date.
+Create the schedule and its rules in one request.
 
-## Procedure reference
+```ts
+const { recurrence, rules } = await client.recurrence.create.mutate({
+  name: "Weekly report",
+  kind: "report",
+  enabled: true,
+  recurrenceRules: [{ freq: weeklyFrequency, interval: 1, dtstart: firstRun }],
+});
+```
 
-| Procedure | Input | Success value |
-| --- | --- | --- |
-| `recurrence.create` | `{ name, kind, enabled, recurrenceRules, metadata? }`. Each new rule requires numeric `freq` and `interval`. | `{ recurrence, rules }`. |
-| `recurrence.list` | Organization-scoped [list query](../../guides/list-query-and-match-query.md). | `{ rows, total }`. |
-| `recurrence.findById` | `{ id }` for a schedule. | Schedule or `null`. |
-| `recurrence.update` | Schedule `id` and any changed `name`, `kind`, `enabled` or `metadata`. | Updated schedule. |
-| `recurrence.updateRule` | Rule `id`, `freq`, `interval` and the applicable rule fields such as `dtstart`, `until`, `count` or `tzid`. | Updated rule. |
-| `recurrence.delete` / `recurrence.deleteRule` | `{ id }` for the schedule or rule respectively. | `{ id }`. |
+The schedule and rules are written together in a transaction. Keep both
+ids. To switch to every other week, update the returned rule. To pause
+all occurrences, update the schedule itself.
 
-The module stores schedules and rules. Your [Workflow](../workflow/index.md)
-owns execution, such as sending a reminder when the schedule is due.
+```ts
+const [rule] = rules;
+if (rule) {
+  await client.recurrence.updateRule.mutate({ id: rule.id, freq: rule.freq, interval: 2 });
+}
+await client.recurrence.update.mutate({ id: recurrence.id, enabled: false });
+```
+
+## Run the scheduled action {#procedure-reference}
+
+Recurrence stores the definition. Your [Workflow job](../workflow/jobs.md)
+evaluates due rules, checks that the schedule is enabled and performs the
+action. Use the schedule id and occurrence time to identify a delivery when
+a worker retries. [Recurrence API reference](./api.md)

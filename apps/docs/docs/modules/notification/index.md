@@ -77,12 +77,17 @@ provider.
 
 ## Display the web inbox {#web-ui}
 
-| Component | Use |
-| --- | --- |
-| `NotificationSidebarInbox` | Sidebar chip/bar (bell only when collapsed). Optional `enablePush` slot and `renderRow`. |
-| `NotificationInbox` | Icon-button popover (header). Same `enablePush` / `renderRow`. |
-| `NotificationInboxPanel` | Shared list body. |
-| `NotificationPreferences` | Per-kind Channel switches. Pass `kinds` and `offerEmail`. |
+In the app layout, render the inbox inside the sidebar. Starter supplies
+`StarterWebPush`, its own control for registering the current device.
+
+```tsx
+import { NotificationSidebarInbox } from "@m5kdev/web-ui/modules/notification/components/NotificationSidebarInbox";
+
+<NotificationSidebarInbox enablePush={<StarterWebPush />} />
+```
+
+Omit `enablePush` for an inbox without a subscribe prompt. For a header
+instead of a sidebar, use the [web inbox components](./api.md#web-components).
 
 Web push subscribe: `useWebPush` from `@m5kdev/web-ui/hooks/useWebPush`. Pass
 `vapidPublicKey.queryOptions()` and `registerDevice.mutationOptions()`. Starter
@@ -99,24 +104,19 @@ import { NotificationInbox } from "@m5kdev/expo/modules/notification/components/
 the same frontend hook as web. Expo has no Server event provider in this
 release — navigate away and back, or refetch, to pick up new rows.
 
-## Procedures and access {#trpc-procedures}
+## Mark a message as read {#trpc-procedures}
 
-| Procedure | Auth | Description |
-| --- | --- | --- |
-| `notification.vapidPublicKey` | Public | VAPID public key for browser subscribe |
-| `notification.registerDevice` | Required (User) | Upsert this User's Device |
-| `notification.unregisterDevice` | Required (User) | Remove a Device this User owns |
-| `notification.listMyDevices` | Required (User) | This User's Devices (web endpoints masked) |
-| `notification.listMyInbox` | Organization | Visible inbox for the active Membership |
-| `notification.markRead` | Organization | Mark one instance read |
-| `notification.getMyPreferences` | Organization | Offered Channels per kind (missing mute = on) |
-| `notification.setMyPreference` | Organization | Mute (`enabled: false`) or clear mute |
-| `notification.listMySendLogs` | Required (User) | This User's outbound attempts |
-| `notification.sendTest` | Admin | `send` as admin (`memberId` + kind + title + body) |
+After the reader opens a notification, pass its inbox row id. With a signed-in
+client and the current organization selected, the updated row tells the
+screen when it was read.
 
-Grants: Device procedures use user-scope `"own"` on UserId. Inbox and
-preferences use organization-scope `"own"` on MemberId
-(`defaultNotificationGrants`).
+```ts
+const updated = await client.notification.markRead.mutate({ organizationId, id: row.id });
+const readAt = updated.readAt;
+```
+
+Use the membership's inbox id here. The device id belongs to push registration.
+[Notification API reference](./api.md)
 
 ## Delivery credentials {#providers-and-environment}
 
@@ -130,17 +130,6 @@ preferences use organization-scope `"own"` on MemberId
 Delivery jobs need Redis (same as Workflow). A single in-process server without
 Redis will not run delayed push/email.
 
-## Storage reference {#tables}
+<span id="tables" />
 
-Export these from App schema when the feature is on:
-
-| Table | Key | Role |
-| --- | --- | --- |
-| `notification_devices` | UserId | Push endpoint (web subscription or native token). |
-| `notifications` | MemberId (+ UserId for delivery) | Inbox instance. Always inserted on `send`. |
-| `notification_preferences` | MemberId + kind + channel | Mute rows only (presence = off). |
-| `notification_send_logs` | UserId; optional Device | One outbound attempt per Device or email send. |
-
-Inbox list is that Membership (active Organization), not a merge across
-Organizations. Devices stay on UserId so one browser/phone serves every
-Membership.
+[Notification storage](./api.md#tables)

@@ -40,6 +40,8 @@ const result = await this.service.social.postToProvider(
   { text: "Our release is live.", visibility: "PUBLIC" },
   { actor },
 );
+if (result.isErr()) return result;
+const publishedId = result.value.shareUrn;
 ```
 
 The service finds the user's latest matching connection and refreshes the
@@ -47,13 +49,24 @@ token if needed. An unknown adapter returns `BAD_REQUEST`. A user with no
 linked account gets `NOT_FOUND` and needs to finish linking before retrying.
 To support another network, implement `SocialProvider` and register its adapter.
 
-## Service reference
+## Attach a document
 
-| Method | Input | Success value |
-| --- | --- | --- |
-| `getProvider(id)` | Registered provider id. | Adapter or `null`. |
-| `postToProvider(id, input, { actor })` | User actor, post `text`, and `visibility` of `PUBLIC` or `CONNECTIONS`. Optional `media` entries carry `s3Path` and can specify `mediaType`, `title` and `description`. | Result with provider fields `shareUrn?` and `rawResponse?`. |
+Use a storage path your service has authorized the actor to publish. The
+LinkedIn adapter accepts one asset per post. To share a PDF, replace the
+text-only input above with this object.
 
-The publishing operation is a server service. An app exposing it through
-tRPC can use the package's `socialPostInputSchema`, which defaults visibility
-to `PUBLIC` and accepts up to four media entries.
+```ts
+import { socialPostInputSchema } from "@m5kdev/module-social/social.dto";
+
+const input = socialPostInputSchema.parse({
+  text: "Read the release notes.",
+  media: [{ s3Path: releaseNotesPath, mediaType: "document", title: "Release notes" }],
+});
+```
+
+The schema supplies public visibility. Save the returned share id when
+available so the app can associate the provider post with the release.
+
+<span id="service-reference" />
+
+[Social publishing API reference](./api.md)

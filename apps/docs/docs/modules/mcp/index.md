@@ -146,26 +146,17 @@ composition passes `requireEntitlements: (actor, keys) => billing.requireAll(act
 The HTTP adapters retain their static `tools` option for direct compositions
 that do not filter discovery.
 
-## HTTP endpoint {#http}
+## Test a tool with a connected client {#http}
 
-McpModule mounts `POST /mcp` only (streamable HTTP). The MCP TypeScript SDK
-serves `2025-11-25` in **stateless** legacy mode so Cursor can initialize, and
-still accepts `2026-07-28`. `GET /mcp` is the baked SPA when configured, not an
-MCP transport — do not add SSE. Origin
-`/.well-known/oauth-protected-resource` /
-`/.well-known/oauth-authorization-server` let MCP clients discover Auth
-mounted at `/api/auth/*`. Authorization-server metadata is at the issuer-suffixed
-path `/.well-known/oauth-authorization-server/api/auth`. That document advertises
-CIMD (`client_id_metadata_document_supported`) and, for clients such as Cursor
-that still require RFC 7591, DCR (`registration_endpoint` →
-`/api/auth/oauth2/register`).
+After consent, open the tool list and call `list-organizations` with an empty
+object. Pick an id from the response and call `list-posts` with that id,
+`page: 1` and `limit: 10`. Expect the same `rows` and `total` as the app's
+Posts list for that organization.
 
-## Compose the HTTP adapter directly {#direct-http-adapter-composition}
+An empty organization list means the client has no eligible memberships.
+Check consent for this client and the current user's membership. If a
+particular tool is missing, check its required capabilities.
 
-`createMcpExpressHandler` and `mountMcpHttp` accept an explicit canonical `issuer`.
-Supply it when Auth uses dynamic domain-local base URLs; its origin can differ
-from the MCP protected `resource` origin. Dynamic composition fails early without
-it. Kernel wiring supplies the canonical Auth issuer automatically. A resolved
-static Better Auth baseURL, including a supported custom path, retains precedence.
-The adapter never infers issuer from resource origin and still verifies signatures,
-issuer, audience and expiry using the canonical JWKS endpoint.
+<span id="direct-http-adapter-composition" />
+
+[MCP API reference](./api.md) covers consent, discovery and the HTTP adapter.
