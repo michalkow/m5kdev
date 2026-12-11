@@ -1,167 +1,61 @@
 ---
-sidebar_position: 8
+sidebar_label: Deploy to Fly.io
 ---
 
-# Deploy with Docker and Fly.io
+# Deploy a generated app to Fly.io
 
-The **Dockerfile** is the portable artifact: any host that can build from the
-repo root can run it. **Fly.io** is the adapter this starter ships (one Fly
-config per Deployment environment, `app:deploy:<environment>` /
-`landing:deploy` / `docs:deploy`). Other hosts are not documented as shipped. The branch and
-environment model is in [Deployment environments](/guides/deployment-environments).
+Deploy the product server and its web client together. Landing and public product help can ship together or independently, depending on the host selected when you created the app.
 
-Generated apps need **Node.js >= 24**. Images use `node:24-slim` and pnpm from
-`packageManager` (`pnpm@10.13.1`).
+## Choose the deployment target {#what-ships}
 
-Root scripts call Kernel bins (`m5kdev-fly-deploy` / `m5kdev-fly-secrets` from
-`@m5kdev/backend`). The app only passes `--config`, `--dockerfile`, and `--env`
-paths. The `fly` CLI must be on PATH.
-
-Product help is bundled with Landing at `/documentation` by default. The
-installer's `--docs-host` choice also supports `server` (bundled with the product
-image in each Deployment environment) and `standalone` (the separate docs image
-and credentials described below). Skip docs app creation, docs secrets, and the
-independent docs deployment unless standalone hosting was selected. Landing
-bundling works without a product server. A separately managed static host can
-serve the output of `pnpm docs:build`; configure its public URL before building.
-
-## What ships
-
-| App | Image | Fly name |
+| Target | Build file | What is served |
 | --- | --- | --- |
-| Product (server + baked webapp) | `apps/shared/Dockerfile` | `<app-slug>-development`, `<app-slug>-production` |
-| Landing (public site) | `apps/landing/Dockerfile` | `<app-slug>-landing` |
-| Product help (optional standalone Docusaurus) | `apps/docs/Dockerfile` | `<app-slug>-docs` |
+| Product | `apps/shared/Dockerfile` | Express, API and built web client. Optional server-hosted help under `/documentation`. |
+| Landing | `apps/landing/Dockerfile` | Static landing pages and, by default, product help. |
+| Standalone help | `apps/docs/Dockerfile` | Static Docusaurus pages on their own Fly app. Only for `--docs-host standalone`. |
 
-None of these apps mounts a Fly volume. PostgreSQL is hosted outside the machine, so
-the Fly configs have no `[[mounts]]` and first deploy does not run `fly volumes create`.
-The help site is Caddy serving static files on a shared CPU with 256 MB RAM; it
-needs no database, Redis, or runtime secrets.
+Build from the repository root using the generated Dockerfiles and
+`.dockerignore`. Images use Node 24 during build. Fly's CLI must be on PATH
+for the deploy and secrets wrappers. PostgreSQL lives outside the Fly machine.
 
-The starter uses **one** root `.dockerignore` for every image. Its recursive
-patterns exclude environment files, dependencies, local databases, build
-outputs, and test reports at every workspace depth. A plain `.dockerignore`
-beside a Dockerfile does not apply to a repository-root build context.
+## Deploy for the first time {#first-deploy}
 
-The Kernel serves the baked SPA when `createBackendApp` is given
-`spa: { root: "./client" }` and that directory exists. Local Vite on port 5173
-is unchanged: there is no `./client` directory, so the Kernel skips the SPA.
+1. Create a Fly app for each selected target. Match its name to the relevant
+   `fly.*.toml` or `fly.toml`. A landing-hosted help site deploys with Landing.
+2. Copy the env examples beside those configs, fill in public origins and
+   provider settings, and configure GitHub secrets for the chosen targets.
+   [Set up deployment environments](./deployment-environments.md#one-time-setup)
+3. For the product, provision PostgreSQL and pgvector and run the **Deploy
+   app** workflow on the Development branch. The workflow applies pending
+   migrations before deployment. AI-enabled apps also need Mastra initialization.
+4. Open `/healthz` on the deployed product and check the web client. For
+   bundled help, open the configured `/documentation` URL and a guide directly.
 
-## Build secrets vs runtime secrets
+## Supply build and runtime values {#build-secrets-vs-runtime-secrets}
 
-`.env*` stays out of the image (root `.dockerignore`).
+`VITE_*` values are public once compiled into the browser bundle. The deploy
+wrapper passes these as build secrets and invalidates the frontend build when
+they change. A direct Docker/Fly build also needs the public `VITE_CONFIG_HASH`
+build argument. Keep database and provider credentials in runtime secrets.
 
-- **Build secrets** — forwarded by `app:deploy:<environment>` / `landing:deploy` /
-  `docs:deploy` as `fly deploy --build-secret` for **every** key in that app’s
-  `.env.production`. The frontend build mounts them with `required=false` so a dry
-  run without secrets still builds. Vite `VITE_*` values are baked into the SPA
-  at image build. Docs production env is only public URL configuration
-  (`VITE_DOCS_URL`).
-- The deploy wrapper also supplies `VITE_CONFIG_HASH`, a stable SHA-256 hash of
-  sorted `VITE_*` keys and values. Docker does not invalidate secret mounts when
-  their contents change; this argument ensures the baked frontend updates when
-  public configuration changes. Runtime-only secret changes do not rebuild it.
-  When invoking Docker or Fly directly, supply
-  `--build-arg VITE_CONFIG_HASH=<hash-of-public-VITE-values>` alongside the build
-  secrets, and change the hash whenever a public value is added, removed, or
-  changed. Keep private runtime values out of build arguments.
-- **Runtime secrets** — `pnpm app:secrets:<environment>` / `pnpm landing:secrets` import the
-  same file (`fly secrets import`). Use this for `REDIS_URL`, `DATABASE_URL`,
-  `BETTER_AUTH_SECRET`, and anything the Node process reads after boot.
+Use a pooled `DATABASE_URL` for the server and a direct `DATABASE_DIRECT_URL`
+for migrations. Import runtime values with `app:secrets:<environment>` or
+`landing:secrets` using the selected target's env file.
 
-Copy the examples first. A missing `.env.production` errors with a
-copy-the-example message.
+## Set up GitHub Actions {#github-actions-deployment}
 
-```sh
-cp apps/shared/.env.development.example apps/shared/.env.development
-cp apps/shared/.env.production.example apps/shared/.env.production
-cp apps/landing/.env.production.example apps/landing/.env.production
-cp apps/docs/.env.production.example apps/docs/.env.production
-```
-
-Product examples require a PostgreSQL `DATABASE_URL` routed through PgBouncer
-for runtime and a separate `DATABASE_DIRECT_URL` for migration/provisioning jobs.
-They also document `REDIS_URL`. Use one database per app/environment with
-separately owned `app`, `mastra`, and `vectors` schemas. Keep the direct
-connection secret out of frontend values. Do not store the database on a Fly
-volume; that was the libSQL file replica.
-
-## First deploy
-
-```sh
-fly apps create <app-slug>-development
-fly apps create <app-slug>-production
-fly apps create <app-slug>-landing
-fly apps create <app-slug>-docs
-pnpm app:secrets:production
-pnpm landing:secrets
-pnpm app:deploy:production
-pnpm landing:deploy
-pnpm docs:deploy
-```
-
-Default Fly region in the starter is `iad`, 1gb shared CPU, `PORT=8080`,
-`force_https`, `min_machines_running = 0`. Do not create a volume or add
-`[[mounts]]`.
-
-## GitHub Actions deployment
-
-Generated repositories include independent deploy workflows. Landing and product
-help deploy on pushes to `main`. The product app deploys Development on pushes
-to `main` and Production on pushes to `production`, migrating first; see
-[Deployment environments](/guides/deployment-environments).
-
-| Workflow | App changes that trigger deployment |
+| Deployment | Credentials |
 | --- | --- |
-| `.github/workflows/deploy-docs.yml` | `apps/docs/**` |
-| `.github/workflows/deploy-landing.yml` | `apps/landing/**` |
-| `.github/workflows/deploy-app.yml` | `apps/server/**`, `apps/webapp/**`, `apps/shared/**`, `apps/email/**` |
+| Product | Each GitHub environment holds `FLY_API_TOKEN`, `APP_ENV_FILE` and `DATABASE_DIRECT_URL`. |
+| Landing | `FLY_API_TOKEN_LANDING` and `LANDING_ENV_PRODUCTION` repository secrets |
+| Standalone docs | `FLY_API_TOKEN_DOCS` and `DOCS_ENV_PRODUCTION` repository secrets |
 
-Landing-only projects omit the product workflow. Expo-only projects keep the
-product workflow for their backend and omit the webapp path. Native Expo builds
-are not deployed by these workflows.
+Generate a deploy token scoped to each Fly app. Commit the lockfile. The
+workflow builds from the chosen branch and the paths that affect that target.
+Use **Run workflow** to apply a secret change without a source change.
+Optional Slack release messages use `SLACK_BOT_TOKEN` and `SLACK_CHANNEL_ID`.
 
-Changes to root `package.json`, `pnpm-lock.yaml`, `pnpm-workspace.yaml`, `.npmrc`,
-or `.dockerignore` trigger both available targets. Changes to a workflow trigger
-its own target. Unrelated source changes do not deploy. This uses GitHub's
-[push branch and path filters](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#onpushpull_requestpull_request_targetpathspaths-ignore).
-
-Complete the first-deploy prerequisites above and commit `pnpm-lock.yaml` before
-pushing. CI installs with `--frozen-lockfile`. In the generated repository's
-**Settings → Secrets and variables → Actions**, create:
-
-| Repository secret | Value |
-| --- | --- |
-| `FLY_API_TOKEN_DOCS` | Deploy token scoped to the docs Fly app. |
-| `DOCS_ENV_PRODUCTION` | Complete filled-in `apps/docs/.env.production` contents (`VITE_DOCS_URL`). |
-| `FLY_API_TOKEN_LANDING` | Deploy token scoped to the landing Fly app. |
-| `LANDING_ENV_PRODUCTION` | Complete filled-in `apps/landing/.env.production` contents. |
-| `SLACK_BOT_TOKEN` | Optional. Bot User OAuth Token (`xoxb-...`) for release pings. Unset skips the ping. |
-| `SLACK_CHANNEL_ID` | Optional. Channel ID (`C...`) for `[app-slug]: Published app\|landing v…` messages. |
-
-The product app uses GitHub **environments** (`development`, `production`)
-instead of repository secrets. Each environment holds `FLY_API_TOKEN`,
-`APP_ENV_FILE`, and `DATABASE_DIRECT_URL`.
-
-Generate each token locally with `fly tokens create deploy --app <fly-app-name>`
-and store its full output in the corresponding secret. Names must match the
-committed Fly configs. See [Fly's GitHub Actions guide](https://fly.io/docs/launch/continuous-deployment-with-github-actions/).
-
-The workflows write temporary production env files, call the existing
-`docs:deploy` / `landing:secrets` / `app:secrets` and deploy scripts from the
-repository root, then remove the files even after failure. Runtime secrets and
-public frontend configuration use the same path as local deployment. Docs
-deployment does not import runtime secrets. The product workflow's migrate job
-applies migrations before each deploy; optional Mastra initialization remains an
-operator step.
-
-Each target serializes deployments without cancelling an active rollout. Both
-workflows support **Run workflow** from `main`; use it after updating GitHub
-secrets, which do not themselves trigger a push event. Other branches cannot
-deploy through these workflows. Existing managed apps can receive the workflows
-through `create-m5kdev update`; configure their secrets before the first run.
-
-## Build caching and runtime images
+## Understand the image cache {#build-caching-and-runtime-images}
 
 Dependency stages copy the lockfile, workspace configuration, and required app
 manifests before installing. Only the selected app and its local dependencies
@@ -211,7 +105,7 @@ Apps still mounting `libsql_data` from before 0.42.0 should remove that volume
 only after a verified data transfer. See
 [PostgreSQL and pgvector in 0.42.0](/guides/v0.42.0-postgresql-pgvector-migration).
 
-## `create-m5kdev update` and fly.toml
+## Keep your Fly configuration during updates {#create-m5kdev-update-and-flytoml}
 
 `create-m5kdev update` **ignores** `**/fly.toml`, `**/fly.*.toml`, `**/.env.production`, and `**/.env.development`.
 Existing apps keep their Fly app name, region, and secrets file. Dockerfiles
@@ -224,12 +118,12 @@ Update will not invent a `fly.toml` into a customized tree as a merge.
 Existing apps on 0.33: [Docker, Fly.io, and Node 24 in 0.34.0](/guides/v0.34.0-fly-deploy-migration).
 Apps still shipping Starter `fly-*.mjs` copies: [Kernel Fly deploy commands in 0.35.0](/guides/v0.35.0-kernel-fly-commands-migration).
 
-## Same-origin URLs
+## Use one origin for API and web {#same-origin-urls}
 
 Production `VITE_APP_URL` and `VITE_SERVER_URL` are operator env (often the
 same public origin). The Kernel does not rewrite them.
 
-## Server-hosted product help
+## Bundle help with the product {#server-hosted-product-help}
 
 Choose `--docs-host server` during creation. The product Dockerfile builds all
 documentation locales and copies the output alongside the Webapp; Expo-only

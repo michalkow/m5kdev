@@ -2,10 +2,9 @@
 sidebar_position: 5
 ---
 
-# User and organization locale migration
+# Keep user and organization locales in sync
 
-This guide covers upgrading existing apps to user/organization locale detection,
-persistence, localized transactional email, and i18next sync.
+Use a shared locale configuration for signup, account settings and email. Migrate the persisted locales before relying on them to select a language for a later request or background message.
 
 ## What changed in the stack
 

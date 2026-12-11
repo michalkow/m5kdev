@@ -1,30 +1,56 @@
 ---
-sidebar_position: 2
+sidebar_label: Write framework docs
 ---
 
-# Writing module docs
+# Document a module
 
-Module pages should describe a complete capability across the packages that
-participate in it. Group Backend Module docs as Kernel infrastructure, Core
-Module, or Optional Backend Module. Table, App shell, and Schemas stay
-Shared-contract / UI surfaces. Do not use Core / Services / Utilities.
+Start with the call you want an application developer to write. A developer who
+already knows File should recognize how to register Tag, call a procedure and
+handle its result. Read the closest module page alongside its implementation
+before choosing names, inputs, defaults or return values.
 
-Register Backend Modules with `createBackendApp(config, [modules])`. Do not
-document `backendApp.use`. Optional packages import from `@m5kdev/module-<name>`.
+## Before the spec
 
-## Page shape
+Draft the reader's task, the smallest example that accomplishes it and what
+success looks like. Use the example to decide which concepts the caller needs
+to know. For implementation-first work, sketch the call in the change and
+compare it with a documented sibling before committing to the interface.
 
-Use this structure for detailed module docs:
+For example, File and Tag both expose a list procedure. An app developer can
+supply the familiar pagination fields and read `rows` and `total` from either
+result. If a new list needs different ownership rules, explain who can see its
+rows. Keep the pagination contract familiar. [List queries](./list-query-and-match-query.md)
 
-1. Start with what the module does and when to use it.
-2. Describe shared contracts from `@m5kdev/commons`.
-3. Describe backend composition, repositories, services, routers, and jobs.
-4. Describe frontend hooks from `@m5kdev/frontend`.
-5. Describe UI components from `@m5kdev/web-ui` when they exist.
-6. End with a complete app-level flow and operational requirements.
+## Write the page a caller needs
 
-## Ownership rule
+1. **Name the task.** “Upload a file” tells the reader where to start. Open
+   with the outcome and any prerequisite that would prevent the example working.
+2. **Show one path through the API.** Give the public import, where the snippet
+   belongs and the smallest useful call. Show the returned value or visible
+   change. Identify app-owned variables when a snippet extends an existing app.
+3. **Explain the choices.** Introduce an option when the reader has a reason to
+   use it. Document input, default, output, access and recoverable errors near
+   the operation they affect. Use a table for values someone will look up.
+4. **Give the next step.** Link the related task or deeper reference. Put upgrade
+   instructions in the release guide so a new user can follow today's example
+   without knowing an earlier API.
 
-Package pages explain where code lives. Module pages explain how the pieces work
-together. If the same feature crosses backend, frontend, and UI packages, document
-the feature once under `modules/`.
+Keep a capability in one place under `modules/`, even when it spans several
+packages. A package page answers “what do I import?” A guide walks through a
+task. Use the same domain terms, import paths and example order across related
+pages. Give a genuinely different behavior its own explanation.
+
+## Check the published result
+
+Check examples against the public exports, signatures and an actual call site
+or focused test. Follow the links from the sidebar and read the example in its
+rendered order. From the framework checkout, run `pnpm docs:build`. Use
+`pnpm docs:dev` for local editing. For release guides, follow the repository's migration authoring instructions in
+`apps/docs/docs/AGENTS.md`.
+
+For examples of the reading experience to aim for, see how Express takes a
+small program through to its first response, how Mantine starts a component
+page with usage, and how Expo walks a new developer through project creation.
+[Express example](https://expressjs.com/en/starter/hello-world/),
+[Mantine Button](https://mantine.dev/core/button/),
+[Create an Expo project](https://docs.expo.dev/get-started/create-a-project/).

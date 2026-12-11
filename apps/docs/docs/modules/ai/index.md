@@ -1,14 +1,16 @@
 ---
-sidebar_position: 6
+sidebar_label: AI
 ---
 
-# AI module
+# Generate text and structured data
 
-Use `AIService.generateText` and `generateObject` for direct OpenRouter calls. For tools, Thread history or Memory, compose a native Mastra Agent with `createManagedAgent`, then use `agentGenerate`, `agentObject` or `agentStream`. The app passes a Mastra factory in `AIModule.libs.mastra`; it receives the runtime after the usage repository exists.
+Use AIService for direct OpenRouter requests. Choose a native Mastra Agent when you need tools, conversation history or Memory.
 
-## Write a prompt
+## Generate a structured result {#write-a-prompt}
 
-Keep one synchronous factory per use case. Review its instructions, model selection, generation parameters and schemas together.
+In an app with Auth and `AIModule` configured, define one prompt factory per task in a
+`.prompt.ts` file. This one asks for a source URL. The provider can return an
+ordinary string. Local validation requires it to be a URL.
 
 ```ts
 import { createGeneratePromptParams } from "@m5kdev/backend/modules/ai/ai.prompt";
@@ -24,23 +26,49 @@ export const createSourcePrompt = createGeneratePromptParams((topic: string) => 
 }));
 ```
 
-Pass the options and trusted attribution separately, for example `ai.generateObject(createSourcePrompt(topic), { kind: "user", userId, organizationId })`. Each execution returns a framework Result. A safe schema describes the structure the model can generate. Use strict validation sparingly when downstream code needs an invariant. If a valid structure fails strict validation, the optional repair prompt receives the original task, the safe output and the Zod issues. Each repair dispatch consumes one unit of budget. The default budget is zero.
+Call it from the owning service with attribution taken from the authenticated actor:
 
-## Model selection and retries
+```ts
+const result = await ai.generateObject(createSourcePrompt(topic), {
+  kind: "user", userId: actor.userId, organizationId: actor.organizationId,
+});
+if (result.isErr()) return result;
+const sourceUrl = result.value.source;
+```
 
-`options.taskModels` replaces any of the three ordered lists (`chat`, `structured`, `research`). Use prompt-level `models` for an exception. Configure the embedding model separately. The primary gets one retry on transient failures, then each fallback gets one attempt. Set `primaryRetries` in the prompt to change the primary budget. After repeated failures, the runtime tries healthy models first and periodically probes the failed model. Text and structure health histories are independent. Set `adjustForHealth: false` for deliberately pinned order.
+Use a permissive `safeSchema` for the provider. Add `strictSchema` only when
+the consumer requires a stronger invariant. A repair receives the original
+task, safe output and validation issues. Each repair consumes one attempt.
+The default repair budget is zero.
 
-## Native Agents, Memory and workflows
+## Choose a model and retry policy {#model-selection-and-retries}
 
-Use `defineAgentPrompt` to collect instructions and model settings. Register the native Agent with `createManagedAgent(models, config, prompt)`. Keep app-authored observer and reflector additions in prompt files. Pass the respective policies, embedding model and native storage/vector configuration to `managedMemoryOptions`, then construct native `Memory` with that result. The framework meters actual model dispatches, including cached-dimension misses, embedding batches and asynchronous observation or reflection. Native Memory templates and Thread history belong to Mastra.
+Set `options.taskModels` for the app's ordered `chat`, `structured` and
+`research` lists. Override `models` on an individual prompt when necessary.
+The primary gets one retry on transient errors by default. Each fallback gets
+one attempt. Set `primaryRetries` to adjust the budget or
+`adjustForHealth: false` to preserve a pinned order. Embeddings use a separate
+model. Text and structure failures have separate health histories.
 
-For request-specific tools, construct the managed Agent for that request and pass the instance as the first argument to `ai.agentObject`. The Support assistant uses this form so its documentation tools see only the Case's authorized sources. Its `beforeStep` callback reserves the Support budget before each additional model step. The AI service owns attribution, retries, provider metering and structured validation.
+## Use native Agents and Memory {#native-agents-memory-and-workflows}
 
-For long-running work, queue a minimal BullMQ Workflow payload containing task, creator and Organization IDs. At execution, authorize the task in its owning service and use `ai.scheduledAttribution(creatorUserId, organizationId)` to resolve its provenance. Pass the resulting scope to the AI method. A deleted creator falls back to the Organization, then to platform attribution. Make tool side effects idempotent on job retries. Native buffered Memory work can be lost when a server restarts.
+Pass a Mastra factory in `AIModule.libs.mastra`. It receives the managed model
+runtime. Define instructions with `defineAgentPrompt`, register the Agent with
+`createManagedAgent`, and call `agentGenerate`, `agentObject` or `agentStream`.
+A request-specific Agent instance can carry tools scoped to the current user or Case.
 
-Provision PostgreSQL through `initializeMemoryPersistence` using the administrative direct URL. Runtime `createMemoryPersistence` provides storage, vectors, `ready()` and `close()`. Keep app, Mastra and vector schemas separate and install pgvector in public. The native index for 1536-dimensional semantic recall is `memory_messages`; Starter also verifies its existing `mastra_embeddings` index. Keep the embedding model, dimensions and distance metric consistent with existing stored vectors. A model change that produces a different vector space requires a new index and re-embedding.
+Supply native Memory with `managedMemoryOptions`. Run `mastra:init` with the
+direct database connection before startup. Use separate schemas for app data,
+Memory and vectors, and keep pgvector in `public`. Keep embedding dimensions,
+distance metric and model compatible with the existing index. Moving to a
+different vector space requires re-embedding.
 
-## Usage and monthly allowances
+For a queued operation, reload and authorize its resources in the worker.
+Resolve the creator with `scheduledAttribution(creatorUserId, organizationId)`.
+A deleted creator falls back to the organization, then the platform. Metering
+also covers embeddings and background observation and reflection.
+
+## Read usage and set monthly allowances {#usage-and-monthly-allowances}
 
 A usage row represents one dispatched provider request. A User's total spans all Organizations. A call for a User in an Organization contributes once to each applicable summary. Platform tasks have their own scope. Reports include known USD spending, reported tokens, attempts and a missing-cost count. Historical rows retain the measurements recorded by the old module.
 
@@ -51,7 +79,7 @@ Configure `options.allowances`, for example `{ user: 5, organization: 50, platfo
 - `ai.usage` lets a platform admin select a User, Organization or platform subject.
 - `ai.setAllowance` lets a platform admin set an entity override, pass `null` for unlimited or `"inherit"` to restore the default.
 
-## Streams and Conversation
+## Stream a conversation {#streams-and-conversation}
 
 Server consumers can read the native result from `agentStream`. Conversation uses the v7 Mastra UI stream adapter. Its authenticated GET route hydrates an owned Thread; its POST route derives the resource from the session. A disconnect cancels the foreground stream. Tool effects and persisted Thread history follow native semantics.
 

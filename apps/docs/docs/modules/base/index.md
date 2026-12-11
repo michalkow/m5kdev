@@ -1,108 +1,68 @@
 ---
-sidebar_position: 11
+sidebar_label: Module composition
 ---
 
-# Kernel infrastructure (Base)
+# Build a backend module
 
-Base is Kernel infrastructure, not a Backend Module. Do not pass it to
-`createBackendApp`. Every Backend Module builds on this contract: repositories,
-services, actors, Grants, procedures, and the result/error pattern.
+Extend BaseModule to compose repositories, services and a router. Import the supporting types from `@m5kdev/backend/base/*`. Register the concrete module with the Kernel.
 
-Prefer `@m5kdev/backend/base/*`. The Kernel still re-exports the same types from
-`@m5kdev/backend/modules/base/*`.
+## Define the public operation
 
-## Package map
-
-| Package | What it owns |
-| --- | --- |
-| `@m5kdev/commons` | Base constants and schemas shared across modules. |
-| `@m5kdev/backend` | `BaseModule`, base repositories, `BaseService` / `BasePermissionService`, actors, grants, service procedures, list/match query helpers. |
-
-## BaseModule
-
-Backend modules extend `BaseModule<Deps, Tables, Repositories, Services, Routers>`
-and override lifecycle methods the kernel calls in order:
-
-- `repositories({ db, deps })` — construct repositories from Drizzle tables.
-- `services({ repositories, deps, appConfig, infra, i18n })` — construct services.
-- `trpc({ services, deps })` — return namespaced tRPC router fragments
-  (via `createBackendRouterMap`).
-- `express({ services, infra })` — mount Express routes.
-- `workflows({ services })` — register queue jobs and cron schedules.
-
-Modules declare `dependsOn` / `optionalDependsOn` by module id; the kernel
-resolves order and passes resolved dependencies through `deps`.
-
-## Actors
-
-Service calls are made on behalf of an actor: `UserActor`, `OrganizationActor`,
-`TeamActor`, or `AdminActor` (`base.actor.ts`). `AuthenticatedActor` is the
-union used by permission checks; scopes are `user`, `organization`, `team`, and
-`admin`.
-
-Organization and team scopes require `memberId` in addition to org
-id/role (and team id/role for team scope). That member id is the principal for
-org-scoped `"own"` ownership — see
-[Organizations and members](/guides/organizations-and-members).
-
-## Services and permissions
-
-- `BaseService<Repositories, Services>` — dependency-injected business logic
-  with no permission enforcement.
-- `BasePermissionService` — adds grant-based checks via `accessGuard` /
-  `accessGuardAsync`.
-
-Grants are declared per module in `<module>.grants.ts` with
-`flattenNestedGrants({ module: { scope: { role: { action: "own" | "all" } } } })`.
-Canonical actions are `read`, `write`, `delete`, and `publish`; guard action
-names must match grant action names exactly.
-
-In organization context, user-level `"own"` compares `Entity.memberId` to the
-actor’s `memberId` when present (with legacy `userId` dual-read for
-rows that still lack `memberId`). Stamp and authorize org assets with
-`memberId`; keep `userId` for personal resources. `addContextFilter` accepts
-`"member"` for member-owned lists; `["user", "organization"]` filters by
-`userId` and `organizationId` without remapping to `memberId`.
-
-### Service procedures
-
-Request-bound methods are declared with the procedure builder instead of plain
-async functions:
+For example, the Posts list requires an active organization, filters by its id
+and returns a page of rows. Inside a `PostsService` with its repository injected:
 
 ```ts
-getPreferences = this.procedure("getPreferences")
-  .access({ scope: "user", action: "read" })
-  .handler(async ({ ctx }) => { /* ... */ });
+readonly list = this.procedure("list")
+  .input(postSchemas.input.list)
+  .output(postSchemas.output.list)
+  .requireAuth("organization")
+  .addContextFilter(["organization"])
+  .handle(({ input }) =>
+    this.repository.posts.queryList(input, {
+      globalSearchColumns: ["title", "excerpt", "content"],
+    })
+  );
 ```
 
-Procedures bundle input mapping, access checks, and entity loading so tRPC
-handlers stay thin. See `MIGRATING_TO_SERVICE_PROCEDURES.md` in the backend
-package for the migration path.
+Use `handleTRPCResult(await postsService.list(input, ctx))` in the router.
+The service owns the query scope. The repository applies it to the database.
+
+## Compose the module {#basemodule}
+
+| Hook | Return or register |
+| --- | --- |
+| `repositories` | Repositories constructed with the app database and schema |
+| `services` | Services with explicit maps of repositories and other services |
+| `trpc` | Namespaced routers assembled with `createBackendRouterMap` |
+| `express` | HTTP endpoints that need Express |
+| `workflows` | Jobs and schedules when the Workflow runtime is present |
+
+Declare required module ids in `dependsOn` and optional integrations in
+`optionalDependsOn`. The Kernel resolves them and passes instances through
+`deps`. Use `dbDependsOn` for table dependencies such as the Posts foreign key
+to Auth. Registering Base itself is unnecessary.
+
+## Actors and grants {#actors}
+
+A User actor identifies a signed-in user. An Organization actor also carries
+the active organization id, role and membership id. Use the membership id for
+ownership of organization records. An Admin actor requires the platform admin
+role. The Kernel also provides a Team actor for compatible integrations.
+[Model ownership](../../guides/organizations-and-members.md)
+
+Use `BaseService` for business logic and `BasePermissionService` when the
+service enforces Grants. Define the actions in the module's grants file.
+For a write procedure, call `.access({ action: "write", ... })` with the
+resource needed for that grant. User-level ownership in organization context
+uses `memberId` when present.
 
 ## Results and errors
 
-All fallible service and repository methods return `ServerResult<T>` /
-`ServerResultAsync<T>` (`neverthrow`). Use `ok`/`err`, `throwable` /
-`throwableAsync` in base classes, `this.error(...)` for expected failures, and
-`handleTRPCResult(...)` to unwrap in tRPC handlers.
+A fallible operation returns a `ServerResult<T>` or `ServerResultAsync<T>`.
+Use `ok(value)` for success and handle `result.isErr()` before reading the
+value. Return `this.error(...)` for an expected failure. The tRPC adapter
+unwraps the Result at the transport boundary.
 
-## Query helpers
-
-`BaseTableRepository` serves two parallel list stacks from
-`@m5kdev/commons`:
-
-- **List query** — `queryList` / `queryFind` / `.addFilters`, input
-  `createZodSchemas(table).input.list` (`querySchema`).
-- **Match query** — `matchList` / `matchFind` / `.addMatch`, input
-  `createZodSchemas(table).input.matchList` (`matchQuerySchema`).
-
-`.addContextFilter` writes QueryFilters and belongs on List query only. Scope
-Match query with `.addMatch` (a map: return the next QueryMatch; no auto-merge).
-
-Pagination, sorting, `q`, and soft-delete are shared. Operator semantics and
-opt-in steps:
-[List query and Match query](/guides/list-query-and-match-query),
-[Match query migration](/guides/v0.33.0-match-query-migration).
-
-SSE subscribe and Auth emit are a separate Kernel surface:
-[Server events](/modules/server-events).
+For programmatic predicates and nested groups, use
+[Match query](../../guides/list-query-and-match-query.md) in place of the List
+query used by Posts.

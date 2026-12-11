@@ -1,21 +1,25 @@
 ---
-sidebar_position: 23
+sidebar_label: Query helpers
 ---
 
-# Query helpers
+# Build a database query
 
-These Drizzle helpers are Kernel infrastructure, not a Utils Backend Module.
-They turn the shared query contracts ([schemas](/modules/schemas)) into
-`where` / `orderBy` fragments. Prefer `queryList` / `matchList` on
-`BaseTableRepository` over assembling them by hand.
+Use the Kernel helpers when a repository needs to build its own Drizzle query. Standard lists can use the built-in repository methods directly.
 
-## Package map
+## Query a table
 
-| Package | What it owns |
-| --- | --- |
-| `@m5kdev/backend` | Query helpers on Kernel infrastructure: `applyPagination`, `applySorting`, `getConditionsFromFilters`, `getConditionsFromMatch`, `getGlobalSearchCondition`, `escapeLikeUserInput`. |
+Inside a repository, pass validated list input to `queryList` and name the
+columns searched by `q`. For example, a Posts repository can return:
 
-## Helpers
+```ts
+return this.queryList(input, { globalSearchColumns: ["title", "content"] });
+```
+
+The result contains `rows` for the requested page and the total matching count.
+Use `matchList` for a column-keyed Match query. Keep ownership restrictions in the
+service procedure and pass the scoped input to the repository.
+
+## Helpers for custom queries
 
 | Helper | Description |
 | --- | --- |
@@ -26,8 +30,5 @@ They turn the shared query contracts ([schemas](/modules/schemas)) into
 | `getGlobalSearchCondition(...)` | Build the `q` substring-search condition across searchable columns |
 | `escapeLikeUserInput(value)` | Escape `%`/`_` in user input before `LIKE` queries |
 
-List query vs Match query operator rules:
-[List query and Match query](/guides/list-query-and-match-query).
-
-Keep these calls in repositories. Services pass `QueryInput` or
-`MatchQueryInput` through and narrow with `.addFilters` or `.addMatch`.
+See [query contracts and operators](../../guides/list-query-and-match-query.md)
+for grouping, null handling and array comparisons.

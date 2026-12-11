@@ -1,56 +1,41 @@
 ---
-sidebar_position: 13
+sidebar_label: Clay
 ---
 
-# Clay module
+# Send a row to Clay
 
-The clay module integrates with [Clay](https://clay.com) tables: it sends rows to
-Clay webhook endpoints and waits for enrichment results to come back via
-[Inbound callback](/modules/webhook) (`id` remains `webhook`).
+Send a row to a configured Clay table and receive its enrichment result through a one-time callback.
 
-## Package map
+## Configure the table
 
-| Package | What it owns |
-| --- | --- |
-| `@m5kdev/module-clay` | `ClayModule`: typed table config, repository, `ClayService`. |
-
-## Registration
-
-Declare your Clay tables once, keyed by name:
+Pin `@m5kdev/module-clay` to the framework release. Register the table and
+[Inbound callback](../webhook/index.md) in the app's module array. Set
+`WEBHOOK_SECRET` and use a callback origin reachable by Clay.
 
 ```ts
-import { createBackendApp } from "@m5kdev/backend/app";
-import { WebhookModule } from "@m5kdev/backend/modules/webhook/webhook.module";
 import { ClayModule } from "@m5kdev/module-clay";
+import { WebhookModule } from "@m5kdev/backend/modules/webhook/webhook.module";
 
-createBackendApp(config, [
-  new ClayModule({
-    tables: {
-      enrichment: {
-        webhookUrl: "https://api.clay.com/v3/sources/webhook/...",
-        schema: resultSchema,       // optional zod validation of the response
-        timeoutInSeconds: 120,      // optional
-      },
-    },
-  }),
-  new WebhookModule(),
-]);
+const enrichment = new ClayModule({
+  tables: {
+    companies: { webhookUrl: clayWebhookUrl, timeoutInSeconds: 120 },
+  },
+});
+const callbacks = new WebhookModule();
 ```
 
-Table keys are typed (`ClayModule<"enrichment">`), so `sendToTable` only accepts
-configured tables. `ClayModule` `dependsOn` Inbound callback in the Kernel
-(`id` remains `webhook`). Clay waits are untyped: they use `WEBHOOK_SECRET`
-(embedded as `?token=` on the callback URL). Pass a Named Inbound Callback
-secret map on `WebhookModule` only when you call `waitForRequest` with `name`.
+## Wait for the result
 
-## Service API
+```ts
+const response = await this.service.clay.sendToTable("companies", {
+  domain: "example.com",
+});
+if (response.isErr()) return response;
+const enrichmentData = response.value;
+```
 
-| Method | Description |
-| --- | --- |
-| `sendToTable(table, row)` | POST a row to the table's Clay webhook |
-| `waitForResponse<T>(...)` | Send and await Clay's callback via `WebhookService.waitForRequest`, validated against the table schema |
-
-## Related
-
-- [Inbound callback](/modules/webhook)
-- [Inbound callback secrets in 0.37.0](/guides/v0.37.0-inbound-callback-secrets-migration)
+Configure the Clay automation to POST its result to the supplied callback URL.
+The table's timeout takes precedence over the call's optional timeout.
+`waitForResponse<T>(webhookUrl, row, timeoutInSeconds?)` accepts a destination
+directly. Validate the returned payload in the consuming service before using
+its fields. An unconfigured table returns `NOT_FOUND`.

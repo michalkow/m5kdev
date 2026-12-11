@@ -1,22 +1,16 @@
 ---
-sidebar_position: 18
+sidebar_label: Operation status
 ---
 
-# Operations
+# Track long-running work
 
-Operations is a reserved Shared-contract / UI area in `@m5kdev/frontend`, not a
-Backend Module. It is for hooks around long-running operations (progress,
-polling, optimistic updates). There is no Kernel operations export.
+Use Workflow to show the status of a queued task.
 
-## Package map
+Read a run by id with `workflow.read`, or list runs with `workflow.list`.
+Display the persisted status as the run moves from queued to running and then
+to completed or failed. A web client can refresh the relevant query when it
+receives a server event from the job.
 
-| Package | What it owns |
-| --- | --- |
-| `@m5kdev/frontend` | `modules/operations/hooks` and `modules/operations/utils` (currently empty placeholders). |
-
-## Status
-
-The module directories exist but contain no exports yet. For tracking
-long-running backend work today, poll workflow runs through the
-[workflow module](/modules/workflow) tRPC procedures (`workflow.read`,
-`workflow.list`).
+The frontend `modules/operations` directory reserves space for future hooks.
+The current public APIs are [Workflow](../workflow/index.md) and
+[Server events](../server-events/index.md).

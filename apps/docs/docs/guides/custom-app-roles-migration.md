@@ -2,10 +2,9 @@
 sidebar_position: 6
 ---
 
-# Custom app roles migration
+# Adopt a shared role registry
 
-This guide covers upgrading existing apps to the shared role registry that drives
-backend validation, admin/org UI pickers, and app-owned role labels.
+Define role keys once in shared code, pass them to the server and client and register grants for each key. Work through the layers below so validation, role pickers and localized labels offer the same set of roles.
 
 ## What changed in the stack
 

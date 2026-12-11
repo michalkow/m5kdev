@@ -181,6 +181,17 @@ invalidation. Use uncontrolled HeroUI forms, native validation, and `FormData`.
 Put all user-facing copy through i18next; reuse framework UI and translations.
 // m5k:webapp:end
 
+## Documentation-first development
+
+Start a feature spec with the reader's task, a usage example and the expected
+outcome. For every code change, including direct implementation without a spec
+or skill, read the affected guides and the closest documented feature first.
+Match the framework version used by this app when comparing public module APIs.
+Use familiar names, inputs, defaults, results and errors. Explain differences
+that callers need to understand. Update the affected guides, reference and
+navigation in the same change and check examples against the finished behavior.
+For an internal-only change, verify that existing examples still hold.
+
 ## Product documentation
 
 Organize frontend help around screens and user journeys, explaining how to

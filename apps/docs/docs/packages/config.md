@@ -1,17 +1,19 @@
----
-sidebar_position: 8
----
+# @m5kdev/config
 
-# Config package
+Extend the preset that matches your package. For example, a Vite app can start its `tsconfig.json` with:
 
-`@m5kdev/config` contains shared workspace configuration.
+```json
+{
+  "extends": "@m5kdev/config/tsconfig.vite.json",
+  "include": ["src"]
+}
+```
 
-## Use it for
+| Preset | Consumer |
+| --- | --- |
+| `tsconfig.base.json` | Shared TypeScript defaults |
+| `tsconfig.node.json` | Node.js packages |
+| `tsconfig.react.json` | React components |
+| `tsconfig.vite.json` | Vite browser apps |
 
-- Centralized TypeScript and tooling configuration.
-- Cross-package defaults that should not be copied into every package.
-
-## Documentation status
-
-This page is scaffolded. Fill it as shared config exports become part of the
-documented public surface.
+Keep project-specific include paths and build output settings in the consuming workspace.

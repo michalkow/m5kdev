@@ -2,16 +2,9 @@
 sidebar_position: 7
 ---
 
-# Telemetry migration
+# Add OpenTelemetry to an existing server
 
-This guide covers enabling OpenTelemetry tracing, metrics, and correlated Pino logging in
-existing m5kdev apps. The stack exports traces, metrics, and logs via OTLP (for example to
-[self-hosted SigNoz](https://signoz.io/)) and falls back to console trace output
-in local development when no exporter endpoint is configured. Metrics export only when
-an OTLP endpoint is set.
-
-New apps scaffolded from the starter template already include the wiring described
-below. Existing apps follow the migration steps in this guide.
+Initialize instrumentation before loading the server so traces, metrics and Pino logs can be correlated. Existing Starter wiring is the reference. Configure an OTLP destination when you want to export telemetry.
 
 ## What changed in the stack
 

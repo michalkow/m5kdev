@@ -2,15 +2,9 @@
 sidebar_position: 3
 ---
 
-# Frontend and Web UI split migration
+# Move browser UI imports to Web UI
 
-`@m5kdev/frontend` is now the platform-neutral React package. Everything
-exported from it must be importable from both a Vite React web app and an Expo
-React Native app.
-
-`@m5kdev/web-ui` owns web-only UI behavior and browser URL state, including the
-HeroUI/Tailwind components, React Router route components, and `nuqs` table
-adapters.
+Keep hooks shared by web and Expo in `@m5kdev/frontend`. Move browser components, routes and URL-driven table state to `@m5kdev/web-ui`. Use the import map below to migrate one screen at a time.
 
 ## Ownership after the split
 

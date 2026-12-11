@@ -1,52 +1,58 @@
 ---
-sidebar_position: 1
+sidebar_label: Create an app
 ---
 
-# Getting started
+# Create your first app
 
-Scaffold an app with the CLI, then read by [module](/modules) or
-[package](/packages).
+Run a web app on your machine, sign in and open its Posts list. You'll need
+Node.js 24 or newer, pnpm and Docker with Compose. The default web starter
+includes Auth, Email, Posts, a landing page and public product help.
 
-```sh
-pnpm dlx create-m5kdev@0.45.6
-```
-
-`--yes` scaffolds web with always-on modules only. Interactive create prompts
-for Backend Modules (`files`, `workflows`, `ai`, …). Full command list:
-[CLI package](/packages/cli). Existing apps: start from the upgrade section for
-your current version on the [documentation home](/).
-
-## Docs site
-
-The framework documentation you are reading is this repository's private
-workspace app at `apps/docs` (port 3000). Generated apps also include a public
-product help site at `apps/docs` (port 3001); see
-[Public product help](/packages/cli#public-product-help).
-
-The framework site uses Docusaurus with the docs plugin mounted at `/`, so
-documentation is the first screen.
-
-## Run locally
-
-From the monorepo root:
+## 1. Create the project
 
 ```sh
-pnpm docs:dev
+pnpm dlx create-m5kdev@0.50.0 my-app --yes
+cd my-app
 ```
 
-Docusaurus serves the site on `http://localhost:3000` by default.
+The CLI installs dependencies and creates the workspace. Omit `--yes` to
+choose Expo, optional features or a different documentation host.
+[CLI options](../packages/cli.md#create)
 
-## Build
+## 2. Start local PostgreSQL
+
+Use the local values from `apps/shared/.env.example` in `apps/shared/.env`.
+If the file is missing, copy the example. Then start the database and connection
+pool and enable pgvector in the local database.
 
 ```sh
-pnpm docs:build
+docker compose -f apps/shared/compose.yaml up -d --build --wait
+docker compose -f apps/shared/compose.yaml exec -T postgres psql -U m5kdev -d m5kdev -c 'CREATE EXTENSION IF NOT EXISTS vector WITH SCHEMA public'
 ```
 
-The static output is written to `apps/docs/build`.
+The app connects through PgBouncer on port 6432 (`DATABASE_URL`). Migrations
+connect directly to PostgreSQL on port 5432 (`DATABASE_DIRECT_URL`).
 
-## Add docs
+## 3. Prepare the database and start the app
 
-- Add feature-specific guides under `docs/modules/<module>/`.
-- Add package ownership notes under `docs/packages/`.
-- Prefer linking package pages to module pages instead of duplicating module usage
-  instructions.
+```sh
+pnpm --filter ./apps/server drizzle:migrate
+pnpm --filter ./apps/server drizzle:seed
+pnpm dev
+```
+
+For the interactive scaffold with AI enabled, run
+`pnpm --filter ./apps/server mastra:init` between migration and seed.
+Features that run Workflow jobs also require Redis at the configured `REDIS_URL`.
+
+## 4. Sign in
+
+Open `http://localhost:5173` and use the local demo credentials in the
+generated README. After sign-in, the home route shows the Posts list.
+If the server cannot reach PostgreSQL, check the two local connection strings
+and run `docker compose -f apps/shared/compose.yaml ps`.
+
+To trace a post from the screen to the database, open
+`apps/server/src/modules/posts/` and find `PostsModule` in
+`apps/server/src/app.ts`. Use the same registration pattern when you
+[add another module](../packages/backend.md).

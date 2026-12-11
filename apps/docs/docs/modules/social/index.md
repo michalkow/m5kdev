@@ -1,20 +1,16 @@
 ---
-sidebar_position: 21
+sidebar_label: Social publishing
 ---
 
-# Social module
+# Publish to a connected account
 
-The social module posts content to social networks on behalf of connected
-accounts, using provider adapters and OAuth tokens from
-[Connection](/modules/connect) (`id` `connect`).
+Publish a LinkedIn post on behalf of a signed-in user who has linked their account through Connection.
 
-## Package map
+## Register the providers
 
-| Package | What it owns |
-| --- | --- |
-| `@m5kdev/module-social` | `SocialModule`: provider adapters (LinkedIn), DTOs, types, `SocialService`. |
-
-## Registration
+Add `@m5kdev/module-social` at the framework release. In the existing app
+module array, register File and both LinkedIn adapters. File requires Auth,
+which in turn requires Email.
 
 ```ts
 import { createBackendApp } from "@m5kdev/backend/app";
@@ -25,29 +21,28 @@ import { SocialModule } from "@m5kdev/module-social";
 import { createLinkedInSocialProvider } from "@m5kdev/module-social/social.linkedin";
 
 createBackendApp(config, [
+  ...existingModules,
   new SocialModule([createLinkedInSocialProvider()]),
   new ConnectModule([createLinkedInProvider()]),
   new FileModule(),
 ]);
 ```
 
-`SocialModule` `dependsOn` Connection (`id` `connect`) and File in the Kernel.
+Here `existingModules` includes the configured Auth and Email modules.
+Use the same LinkedIn credentials for linking and publishing.
+[Connect LinkedIn](../connect/index.md#linkedin)
 
-## How it works
+## Publish a post
 
-1. The user links their account through [Connection](/modules/connect)
-   (e.g. LinkedIn OAuth). This is not Better Auth login OAuth.
-2. App code calls `SocialService.postToProvider(...)` with the provider id and
-   post content; the service resolves the connection, refreshes tokens when
-   needed, and publishes through the provider adapter.
-3. `getProvider(id)` returns a registered `SocialProvider` for provider-specific
-   operations.
+```ts
+const result = await this.service.social.postToProvider(
+  "linkedin",
+  { text: "Our release is live.", visibility: "PUBLIC" },
+  { actor },
+);
+```
 
-## Providers
-
-- **LinkedIn** (`social.linkedin.ts`) — publish posts for the linked member.
-  Uses the same `LINKEDIN_CLIENT_ID` / `LINKEDIN_CLIENT_SECRET` app as the
-  connect provider.
-
-Add a network by implementing the `SocialProvider` interface and passing it to
-the module constructor.
+The service finds the user's latest matching connection and refreshes the
+token if needed. An unknown adapter returns `BAD_REQUEST`. A user with no
+linked account gets `NOT_FOUND` and needs to finish linking before retrying.
+To support another network, implement `SocialProvider` and register its adapter.

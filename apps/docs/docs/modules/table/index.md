@@ -1,84 +1,31 @@
 ---
-sidebar_position: 4
+sidebar_label: Tables
 ---
 
-# Table
+# Tables
 
-Table is a Shared-contract / UI surface, not a Backend Module. It standardizes
-list querying end to end: shared pagination and search, frontend query-state
-hooks, and web table UI driven by URL state.
-URL and widgets stay **QueryFilters** (List query). Hooks also emit a
-**QueryMatch** so a Procedure can opt into Match query. See
-[List query and Match query](/guides/list-query-and-match-query).
+Show a paginated collection on web or native. Web table controls can keep the current page, search and filters in the URL.
 
-## Package map
+## Choose the state hook
 
-| Package | What it owns |
-| --- | --- |
-| `@m5kdev/commons` | List query (`querySchema` / QueryFilter) and Match query (`matchQuerySchema` / QueryMatch, `queryFiltersToMatch`). |
-| `@m5kdev/frontend` | Platform-neutral query state: `useQueryWithParams`, `useTableQueryParams`, query param serializers. |
-| `@m5kdev/web-ui` | `NuqsTable` and table controls: filtering, pagination, group-by, column order/visibility, date-range filters. |
+| Client | Hook | State |
+| --- | --- | --- |
+| Browser with shareable filters | `useNuqsTable` from `@m5kdev/web-ui/modules/table/hooks/useNuqsTable` | URL parameters read through the app’s NuqsAdapter |
+| Expo or a platform-neutral screen | `useTableQueryParams` from `@m5kdev/frontend/modules/table/hooks/useTableQueryParams` | React state |
+| A screen that already supplies query parameters | `useQueryWithParams` from `@m5kdev/frontend/modules/table/hooks/useQueryWithParams` | The caller's query state and additional filters |
 
-## Shared query contract
+## Connect the endpoint
 
-List Procedures accept `QueryInput` from
-`@m5kdev/commons/modules/schemas/query.schema`:
+Return `{ rows, total }` from the backend list procedure. `rows` supplies
+the current page. `total` lets the table compute pagination after filtering.
+The hooks supply page, limit, sort, order and search text and merge any additional
+filters before deriving a Match query. The procedure's Zod input selects the
+predicate format it accepts. Keep browser filter state in the List query format.
+[Wire a list procedure](../../guides/list-query-and-match-query.md)
 
-```ts
-{
-  page?: number;
-  limit?: number;
-  sort?: string;
-  order?: "asc" | "desc";
-  q?: string; // global substring search
-  filters?: Array<{
-    columnId: string;
-    type: "string" | "number" | "date" | "boolean" | "enum" | "jsonArray";
-    method: "contains" | "equals" | "between" | "oneOf" | /* ... */;
-    value: string | number | boolean | string[];
-  }>;
-}
-```
+## Render web controls
 
-They return `{ rows, total }` (`queryListOutput`). Match query Procedures
-accept `MatchQueryInput` (`page`, `limit`, `sort`, `order`, `match`, `q`)
-instead of `filters`.
-
-On the backend, [query helpers](/modules/utils) and `queryList` / `matchList` translate
-the chosen stack into Drizzle. `useQueryWithParams` sends both `filters` and
-`match` (converted from the merged QueryFilters, including `additionalFilters`).
-List Zod strips `match`; Match Zod strips `filters`. Do not put QueryMatch in
-the URL.
-
-`filter.types.ts` maps each column data type to its available filter methods and
-the UI control that edits them (text, number, date, range, select, multiselect).
-
-## Query state
-
-Use `@m5kdev/frontend` for query state that must work in both web and native
-apps:
-
-```ts
-import { useQueryWithParams } from "@m5kdev/frontend/modules/table/hooks/useQueryWithParams";
-import { useTableQueryParams } from "@m5kdev/frontend/modules/table/hooks/useTableQueryParams";
-```
-
-Use `@m5kdev/web-ui` when a web table should synchronize state through `nuqs`
-and URL search params:
-
-```ts
-import useNuqsTable from "@m5kdev/web-ui/modules/table/hooks/useNuqsTable";
-```
-
-`useNuqsTable` builds on `useNuqsQueryParams` and feeds `NuqsTable`, which
-composes the control components: `TableFiltering`, `TablePagination`,
-`TableGroupBy`, `ColumnOrderAndVisibility`, `FilterHeroDateControls`, and
-`RangeNuqsDatePicker` (with `useDateRangeFilter`). Filter values are converted
-between URL state and the shared contract by `filterTransformers`.
-
-## Migration
-
-- [Frontend and Web UI split](/guides/frontend-web-ui-split) — import map after
-  the `nuqs` split.
-- [Match query](/guides/v0.33.0-match-query-migration) — opt a list Procedure
-  from `queryList` to `matchList`.
+`NuqsTable` combines filtering, pagination, grouping and column visibility.
+Use the web package’s date-range controls and `useDateRangeFilter` for dates.
+Apps moving these controls out of the platform-neutral frontend package can
+follow the [import migration](../../guides/frontend-web-ui-split.md).

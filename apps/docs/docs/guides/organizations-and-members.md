@@ -1,56 +1,22 @@
 ---
-sidebar_position: 2
-title: Organizations and members
-description: How m5kdev treats organizations as the default tenancy model, and when to key ownership on memberId vs userId.
+sidebar_label: Record ownership
 ---
 
-# Organizations and members
+# Choose who owns a record
 
-## Summary
+Use organization membership when a record belongs to someone’s work in a particular organization. Use the global user account when the record follows that person across organizations.
 
-Every authenticated user in an m5kdev app belongs to at least one **organization**.
-That is the default tenancy model — not an optional multi-tenant add-on.
+| Record | Identifier | Why |
+| --- | --- | --- |
+| Post in a workspace | `organizationId` and `memberId` | The same user can write for two organizations with different roles. |
+| Notification device or OAuth account | `userId` | The device or provider login follows the user. |
+| Notification inbox item | `memberId` | Each organization has its own inbox and preferences. |
+| Stripe customer | Organization id | Billing applies to the organization. The membership can still identify who acted. |
 
-A membership is a durable `members` row (`userId` + `organizationId` + `role`).
-Org-scoped product data should attribute and authorize against **`memberId`**
-(the membership), not the global user account. Personal resources that are not
-tied to an org stay on **`userId`**.
+## Create and authorize a record {#member-vs-user-ownership}
 
-Single-user products still create an organization at signup. The org can stay
-invisible in the UI; the membership still exists and is the correct ownership
-principal for app assets.
-
-## Why organizations are default
-
-| Concern | Framework default |
-| --- | --- |
-| Isolation | Data is scoped by `organizationId`. |
-| Roles | Organization roles (`member` / `admin` / `owner`, or app-defined keys) drive grants. |
-| Session | `activeOrganizationId`, `activeOrganizationRole`, and `activeOrganizationMemberId` define the current tenancy. |
-| Growth path | Adding a second org or invitations does not require re-keying ownership from user → member. Auth 1.0 has no Team. |
-
-If you model “my stuff” only as `userId`, a user who joins two orgs cannot keep
-separate ownership, and leaving an org breaks attribution on historical rows.
-
-## Invisible organization (single-user apps)
-
-For products that never show org switchers or member lists:
-
-1. Keep the bootstrap organization created at signup.
-2. Always operate with an active organization session (the starter and auth
-   module already set one).
-3. Hide org UI routes; do not skip creating the membership.
-4. Still stamp `memberId` / `organizationId` on org-scoped tables so you can
-   expose multi-user later without a data rewrite.
-
-## Member vs user ownership
-
-### Use `memberId` for org-scoped assets
-
-Examples: files, tags, recurrence rules, posts, and any app table that lives
-inside an organization.
-
-On create:
+Require an organization actor before creating an organization record. Stamp
+its ownership from the authenticated actor:
 
 ```ts
 await this.repository.item.create({
@@ -61,85 +27,28 @@ await this.repository.item.create({
 });
 ```
 
-Prefer the column name `memberId` on org-scoped tables (not aliases like
-`authorMemberId`).
+Use the stored ownership in the service's grant check. The `own` access mode
+compares membership when available. Scope a personal list within the active
+organization with `.addContextFilter(["member", "organization"])`. For an
+organization-wide list use `.addContextFilter(["organization"])`.
 
-On authorize (grants with user-level `"own"`):
+## Follow a membership through an invitation {#membership-lifecycle}
 
-```ts
-.access({
-  action: "write",
-  entities: ({ state }) => ({
-    userId: state.item.userId,
-    memberId: state.item.memberId,
-    organizationId: state.item.organizationId,
-  }),
-})
-```
+1. Inviting an email address creates a membership with a stable id. A
+   returning invitee can reuse a previous membership. The invitation token
+   points to that row.
+2. On acceptance, Auth attaches the user to the same membership. The session
+   records the active organization, member and role.
+3. On departure, the membership is soft-deleted and can no longer be selected
+   as active. Historical records retain the id and the member’s name and
+   image snapshots for attribution.
 
-In organization context, the grant engine prefers `memberId` for `"own"` checks.
-`ownership: "member"` on an entity means **member-owned** (authorize via
-`memberId`), not the literal role name `"member"`.
+## Build a single-user product
 
-List filters for “my items in this org” should include member context:
+The default sign-up flow creates an organization even if the UI never shows
+an organization switcher. Keep that membership and use the same ownership
+fields. A later invitation can then share the existing workspace.
 
-```ts
-.requireAuth("organization")
-.addContextFilter(["member", "organization"])
-```
-
-`addContextFilter(["member", "organization"])` for member-owned lists. Use
-`["user", "organization"]` only when you intentionally filter by `userId` within
-an organization (it does not remap to `memberId`).
-
-### Use `userId` for personal resources
-
-Keep `userId` (and user-level grants) for resources that are not org tenancy:
-
-- Notification devices (UserId). Inbox instances and Channel preferences are Member-owned — see [Notification](/modules/notification)
-- OAuth accounts and sessions
-- User-global preferences that are intentionally cross-org
-
-Billing keys the Stripe Customer on the **Organization**. Checkout and Billing
-Portal are Owner-only. `memberId` on a Subscription is attribution, not the
-Customer. See [Billing](/modules/billing).
-
-Do not put those on `memberId` unless the product truly wants them to reset or
-fork per organization.
-
-## Membership lifecycle
-
-| Event | Behavior |
-| --- | --- |
-| Invite | Insert a `members` row with `userId` unset (email / name snapshots), or **revive** a left row for that email so `memberId` is stable. Invitation is the accept token (`memberId` + expiry). |
-| Accept | Attach the User to the **same** Membership. Tokens without `memberId` fail until a new Auth invite (no backfill). |
-| Leave / remove / cancel / expiry | Soft-delete (`deletedAt`); do not hard-delete by default. |
-| Display name / image | `members.name` and `members.image` are snapshots. Active members stay in sync with `users.name` / `users.image` (including OAuth avatars on signup); after leave, the snapshots remain for attribution. |
-| Active session | Soft-deleted memberships cannot be the active organization. Org/team actor scopes require `memberId`. |
-
-Historical rows that reference a soft-deleted `memberId` keep working for
-read/attribution. Active member lists and role lookups exclude `deletedAt IS NOT NULL`.
-
-## Actors and procedures
-
-- Organization and team scopes require `memberId` on the actor.
-- Prefer `.requireAuth("organization")` for org-scoped procedures.
-- Prefer stamping `ctx.actor.memberId` rather than looking up the
-  member id ad hoc in each handler.
-
-See [Kernel infrastructure (Base)](/modules/base) for actors and grants, and the
-[auth module](/modules/auth) for membership APIs.
-
-## Related guides
-
-- [Member ownership migration](/guides/v0.32.0-memberid-ownership-migration) —
-  upgrade path for existing apps (schema, backfill, service cutover).
-- [Membership at invite in 0.36.0](/guides/v0.36.0-membership-at-invite-migration) —
-  Membership exists at invite; Auth tRPC for invite/accept/cancel/role/remove;
-  leftover tokens are not backfilled.
-- [Team drop in 0.36.0](/guides/v0.36.0-team-drop-migration) — Auth no longer
-  creates Teams; leftover `team_id` columns are not a tenancy unit.
-- [Organization Stripe paywall in 0.38.0](/guides/v0.38.0-billing-org-paywall-migration) —
-  Billing Customer is the Organization; Seat billing is opt-in.
-- [Custom app roles migration](/guides/custom-app-roles-migration) — configuring
-  organization role keys. Owner is not an org-assignable role.
+See [Auth](../modules/auth/index.md) for invitation and role procedures,
+[Base](../modules/base/index.md#actors) for actors and Grants, and
+[Billing](../modules/billing/index.md) for organization subscriptions.

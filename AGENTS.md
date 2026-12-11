@@ -12,6 +12,21 @@ These instructions are critical for work in:
 
 They define the default backend and frontend stack conventions for this monorepo.
 
+## Documentation-first development
+
+Before specifying a framework feature, draft its developer-facing usage in
+`apps/docs/docs/`. Include the caller's task, a minimal example and the expected
+result. Use that example to shape the spec and public API.
+
+For every code change, including direct implementation without a spec or skill,
+read the affected docs and a comparable module before designing the change.
+Use familiar domain terms, registration, method names, input shapes, defaults,
+results and errors. If the behavior needs a different contract, explain why
+in the usage example. Update or add the affected guides, reference and navigation
+in the same change. For an internal-only change, check that existing examples
+still hold. Verify public examples against exports and working callers, then
+build the docs. Follow the [framework writing guide](apps/docs/docs/guides/module-documentation.md).
+
 ## Architecture Intent
 
 - Treat `@m5kdev/backend` as a composable backend stack, not a closed framework.
