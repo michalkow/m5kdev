@@ -373,3 +373,19 @@ test("the customer wire contract retains viewing renditions for standalone clien
   await c.open("case-one");
   expect(c.snapshot().transcript?.messages[0].renditions).toEqual(renditions);
 });
+
+
+test("retains accepted human handling when refreshing the transcript fails", async () => {
+  let accepted = false;
+  const h = fixture({ stored: session, respond: path => {
+    if (path.endsWith("/human")) { accepted = true; return record; }
+    if (path === "/cases/case-one") return accepted ? { errorStatus: 503 } : { ...transcript, case: { ...record, handling: "ai" } };
+    return undefined;
+  } });
+  const c = h.create();
+  await c.start();
+  await c.open("case-one");
+  await c.human();
+  expect(c.snapshot().error).toBe("request");
+  expect(c.snapshot().transcript?.case.handling).toBe("human");
+});
