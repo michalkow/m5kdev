@@ -6,6 +6,13 @@ sidebar_label: AI
 
 Use AIService for direct OpenRouter requests. Choose a native Mastra Agent when you need tools, conversation history or Memory.
 
+| I want to… | Start here |
+| --- | --- |
+| Generate a typed result | [Write a prompt](#write-a-prompt) |
+| Give an Agent instructions, tools or history | [Agents and conversations](./agents.md) |
+| Index a document for search | [Embed a document](./embeddings.md) |
+| Look up a method, option or usage query | [AI API reference](./api.md) |
+
 ## Generate a structured result {#write-a-prompt}
 
 In an app with Auth and `AIModule` configured, define one prompt factory per task in a

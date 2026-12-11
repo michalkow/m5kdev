@@ -181,3 +181,5 @@ The default report covers Cases created in the last 30 days. Choose up to 90 day
 If the cohort reaches its 500-Case cap, narrow the window. Read the sample size
 and unanswered count alongside median and p95 times. Human and AI satisfaction
 scores are reported separately.
+
+[Support API reference](./api.md) maps typed procedures to HTTP routes and links to the live request and response schemas.

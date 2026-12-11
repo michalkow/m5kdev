@@ -28,6 +28,11 @@ if (result.isErr()) return result;
 const markdown = result.value;
 ```
 
-The success value is a Markdown string ready for an editor, search index or
-prompt. For an uploaded document, authorize the read and get the bytes from
+For an uploaded document, authorize the read and get the bytes from
 [File](../file/backend.md) first.
+
+## Service reference
+
+| Method | Input | Success value |
+| --- | --- | --- |
+| `docx.convertToMarkdown(buffer)` | Node Buffer with .docx bytes. | Markdown text as a string inside a service Result. |

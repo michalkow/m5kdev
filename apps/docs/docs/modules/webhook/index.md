@@ -4,46 +4,67 @@ sidebar_label: Inbound callbacks
 
 # Wait for an inbound callback
 
-Give an external service a one-time URL and wait for it to POST a result. The module id is `webhook`. Stripe subscription events have their own route in [Billing](../billing/index.md#http-routes).
+Use an inbound callback when you start a particular operation and need its
+result. For example, an export provider can accept a request immediately,
+then POST the completed export id to a URL you supply. Each wait creates its
+own database row and URL. Stripe subscription events use [Billing](../billing/index.md#http-routes).
+
+## Register the receiver
+
+Register `new WebhookModule()` from
+`@m5kdev/backend/modules/webhook/webhook.module`, include the `webhook`
+table in the app schema, and apply the app migration. Set `WEBHOOK_SECRET`
+on the server. Configure `app.urls.api` to an origin the provider can reach.
+For local development, `NGROK_LOCALHOST_TUNNEL` overrides that origin.
 
 ## Request a callback
 
-Register `new WebhookModule()` from
-`@m5kdev/backend/modules/webhook/webhook.module` and include the webhook
-table in the app schema. Configure `WEBHOOK_SECRET` for unnamed callbacks.
+In the service that owns exports, use the injected Webhook service and the
+provider's start endpoint. This example assumes the provider accepts JSON with
+a `callbackUrl` field and later delivers `{ "exportId": "exp_42" }`.
+Adapt those two fields to your provider's contract.
 
 ```ts
-const result = await this.service.webhook.waitForRequest<unknown>(
-  async (callbackUrl) => { await provider.startExport({ callbackUrl }); },
-  120,
-);
-if (result.isErr()) return result;
-const payload = result.value;
+import { z } from "zod";
+
+const exported = z.object({ exportId: z.string().min(1) });
+const delivery = await this.service.webhook.waitForRequest<unknown>(async (callbackUrl) => {
+  const started = await fetch(providerStartUrl, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ callbackUrl }),
+  });
+  if (!started.ok) throw new Error(`Export start returned ${started.status}`);
+}, 120);
+
+if (delivery.isErr()) return delivery;
+const parsed = exported.safeParse(delivery.value);
+if (!parsed.success) return this.error("BAD_GATEWAY", "Export provider omitted the export id");
+const exportId = parsed.data.exportId;
 ```
 
-Here `provider.startExport` is the app’s external provider call. The module
-creates a waiting row and supplies the URL. The result contains the posted
-payload or a framework error if delivery fails or times out. Validate the
-payload before using it. The default timeout is 60 seconds.
+The start call should return as soon as the provider accepts the work. The
+120-second deadline starts when the waiting row is created and includes time
+spent in the start call. The service checks the row after that call returns,
+then about once a second until it sees a delivery or times out. For a wait
+that should outlive a browser request, run it in a [Workflow job](../workflow/index.md).
 
 ## Authenticate the delivery
 
-Use the URL as supplied, including its token, or use the expected token in
-the Authorization bearer header. A row-specific secret takes precedence.
-For a named wait, configure the name in the constructor’s second argument.
-An unnamed wait uses `WEBHOOK_SECRET`. The chosen credential must exist
-when the URL is created.
+During local testing, use the issued URL as the value of `CALLBACK_URL` while
+the wait is active. This sends the same request the example provider would send.
 
-The default path is `/webhook/{id}` on the app's API origin. For a local
-tunnel, set `NGROK_LOCALHOST_TUNNEL`. An unknown row or invalid token gets
-HTTP 401. A valid token for an already completed row gets HTTP 409.
+```sh
+curl -i -X POST "$CALLBACK_URL" \
+  -H 'Content-Type: application/json' \
+  -d '{"exportId":"exp_42"}'
+```
+
+Expect HTTP 200 and `{"message":"Webhook completed"}`. The waiting service
+receives the posted JSON, so the example reads `exp_42`. Repeating the request
+after completion returns 409. Treat the URL as a credential.
 
 ## Service reference
 
-| Method | Description |
-| --- | --- |
-| `waitForRequest<T>(callback, timeoutSec?, opts?)` | Create an Inbound callback, trigger the caller-provided side effect, await the payload as a Result |
-| `completed(id, payload)` | Mark a waiting Inbound callback completed with its payload |
-| `receive({ id, token, payload })` | HTTP path: verify the exclusive token, then complete |
-
-[Enrich rows with Clay](../clay/index.md) uses this callback flow.
+See the [Inbound callback API reference](./api.md) for named credentials,
+service signatures, delivery responses and timeout errors.

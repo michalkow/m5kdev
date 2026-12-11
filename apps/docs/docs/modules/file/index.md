@@ -20,3 +20,6 @@ access to the File.
 Use `file.user.*` for personal files such as avatars. Use `file.*` for files
 belonging to the active organization. Keep the File id across requests and
 resolve a fresh URL when a reader opens it.
+
+[File API reference](./api.md) lists the inputs and results for each procedure,
+the service methods for working with bytes and the authenticated download route.

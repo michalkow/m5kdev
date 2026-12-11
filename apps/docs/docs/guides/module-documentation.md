@@ -40,6 +40,19 @@ packages. A package page answers “what do I import?” A guide walks through a
 task. Use the same domain terms, import paths and example order across related
 pages. Give a genuinely different behavior its own explanation.
 
+## Add an API reference readers can look up
+
+Keep the worked example near the start. Give each public call a lookup entry
+with its exact name, caller or scope, required and optional inputs, successful
+return shape, and errors the caller can act on. Include defaults and units
+when a wrong assumption would change behavior. For an operation available
+over two transports, show how the procedure and HTTP route correspond.
+
+For a small service, a reference section below the example is enough. Give a
+larger surface its own page, group calls by the task they serve, and link it
+from the module overview, sidebar and module reference index. Link back to a
+worked example so a reader can see the calls in order.
+
 ## Check the published result
 
 Check examples against the public exports, signatures and an actual call site

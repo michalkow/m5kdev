@@ -27,6 +27,11 @@ if (result.isErr()) return result;
 const text = result.value;
 ```
 
-`convertToText(url)` fetches the PDF and returns its extracted text in a
-`ServerResultAsync<string>`. For private uploads, obtain an authorized,
+For private uploads, obtain an authorized,
 short-lived URL through [File](../file/backend.md) just before parsing.
+
+## Service reference
+
+| Method | Input | Success value |
+| --- | --- | --- |
+| `pdf.convertToText(url)` | URL the server can fetch. | Extracted text as a string inside a service Result. |
