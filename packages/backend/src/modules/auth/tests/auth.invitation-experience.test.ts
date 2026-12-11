@@ -12,6 +12,7 @@ import { ExperienceRegistry, type ExperienceRequest } from "../../../experience"
 import { ExperienceFlowSigner, type LegacyExperienceFlowPolicy } from "../../../experience-flows";
 import { experienceConfig, prepareExperienceTables } from "../../../test/experience.fixtures";
 import { createTestPool } from "../../../test/postgresql";
+import type { BillingService } from "../../billing/billing.service";
 import { EmailModule } from "../../email/email.module";
 import type { EmailService } from "../../email/email.service";
 import * as schema from "../auth.db";
@@ -370,6 +371,15 @@ describe("Experience-bound invitations", () => {
         experience: f.registry.get("radar"),
         actor: createServiceActor({ userId: signup.user.id, userRole: "user" }),
       };
+      const billing: Pick<BillingService, "catalogCurrencies" | "createOrganizationHook"> = {
+        catalogCurrencies: () => ({ defaultCurrency: "usd", currencies: [] }),
+        createOrganizationHook: jest.fn(),
+      };
+      // Only catalog inspection is allowed for this dormant Billing boundary.
+      f.auth.service.billing = billing as BillingService;
+      const options = await f.auth.getOrganizationSignupOptions(undefined, context);
+      if (options.isErr()) throw options.error;
+      expect(options.value.billingRequired).toBe(false);
       const results = await Promise.all([
         f.auth.createSignupOrganization({ name: "My workplace" }, context),
         f.auth.createSignupOrganization({ name: "My workplace" }, context),
@@ -379,6 +389,7 @@ describe("Experience-bound invitations", () => {
         return result.value.id;
       });
       expect(ids[0]).toBe(ids[1]);
+      expect(billing.createOrganizationHook).not.toHaveBeenCalled();
       expect(await f.orm.select().from(schema.organizations)).toHaveLength(2);
       const [owner] = await f.orm
         .select()

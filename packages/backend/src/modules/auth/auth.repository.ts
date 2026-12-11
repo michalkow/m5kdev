@@ -479,18 +479,21 @@ export class AuthOrganizationRepository extends BaseTableRepository<
     );
   }
 
-  createSignupOrganization(input: {
-    userId: string;
-    name: string;
-    locale?: string;
-    currency?: string;
-  }): ServerResultAsync<{
+  createSignupOrganization(
+    input: {
+      userId: string;
+      name: string;
+      locale?: string;
+      currency?: string;
+    },
+    transaction?: AuthTransaction
+  ): ServerResultAsync<{
     organization: OrganizationRow;
     member: MemberRow;
     created: boolean;
   }> {
     return this.throwableQuery(() =>
-      this.orm.transaction(async (tx) => {
+      (transaction ?? this.orm).transaction(async (tx) => {
         // Serialize retries and concurrent submissions for this User only.
         const [user] = await tx
           .select({ id: this.schema.users.id })

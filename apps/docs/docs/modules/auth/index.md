@@ -44,6 +44,38 @@ Joining an existing invitation preserves its Member id and role and does not run
 new-Organization initialization. Platform administration remains accessible without
 an Organization. No schema migration is required.
 
+### Organization choice API
+
+Both procedures require an authenticated User whose stored email is verified.
+They use that User's email, never an email supplied by the caller.
+
+| Procedure | Input | Result |
+| --- | --- | --- |
+| `auth.getOrganizationSignupOptions` | None | `{ organizations, invitations, billingRequired }` |
+| `auth.createSignupOrganization` | `{ name }`: trimmed nonempty name, at most 200 characters | The created Organization, or the existing live Organization on a repeated request |
+
+`organizations` contains the same simple Organization objects returned by
+`auth.listUserOrganizations`. `invitations` contains
+`{ id, organizationId, name, role, url }` objects: `role` comes from the existing
+Member seat and `url` is a signed acceptance link on the current product website.
+Only pending, unexpired invitations for open Organizations and live, unlinked
+Member seats are returned. `billingRequired` is true when the registered Billing
+service has commercial catalog currencies; a dormant empty catalog returns false.
+Organization creation returns the same full Organization shape as
+`auth.createOrganization`, including its `id`, `name`, `slug`, ownership hierarchy,
+locale, currency, settings, and timestamps.
+
+Missing authentication is rejected; an unverified email returns `FORBIDDEN`.
+A missing or Closed User returns `NOT_FOUND`. Invalid name input or currency
+returns `BAD_REQUEST`. An invalid product context or missing flow-signing setup
+prevents invitation discovery. Database or initialization-hook failures return an
+error without activating the new Organization. Retry after correcting the failure:
+creation and its setup hook run in one transaction, so a failed hook rolls back
+the new Organization, owner seat, and writes made through its supplied `orm`.
+Hooks must use that supplied ORM for database work and keep external side effects
+out of the transaction. Commercial billing setup runs after the transaction and
+retains Billing's existing paywall and retry behavior.
+
 ## Invite someone to an organization
 
 1. A signed-in member with permission creates an invitation through Auth.

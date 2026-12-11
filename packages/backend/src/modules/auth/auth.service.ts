@@ -794,16 +794,18 @@ export class AuthService extends BasePermissionService<
     member,
     user,
     locale,
+    orm,
   }: {
     organization: Organization;
     member?: Member;
     user?: User;
     locale?: string;
+    orm?: Orm;
   }): ServerResultAsync<void> {
     if (this.hooks?.afterCreateOrganization) {
       try {
         const hookProps = {
-          orm: this.repository.organization.getOrm(),
+          orm: orm ?? this.repository.organization.getOrm(),
           organization,
           member,
           user,
@@ -881,7 +883,7 @@ export class AuthService extends BasePermissionService<
       );
       const signup = intent.success ? intent.data : {};
       const catalog = billing?.catalogCurrencies();
-      const currency = catalog
+      const currency = catalog?.currencies.length
         ? resolveOrganizationCurrency({
             requested: signup.currency,
             ownedCurrencies: [],
@@ -892,29 +894,42 @@ export class AuthService extends BasePermissionService<
       if (currency && !currency.ok)
         return this.error("BAD_REQUEST", "Unknown organization currency");
       const locale = user.value.locale ?? this.resolveDefaultLocale();
-      const created = await this.repository.organization.createSignupOrganization({
-        userId: user.value.id,
-        name: input.name,
-        locale,
-        ...(currency?.ok ? { currency: currency.currency } : {}),
-      });
+      const created = await this.throwablePromise(() =>
+        this.repository.organization.getOrm().transaction(async (tx) => {
+          const result = await this.repository.organization.createSignupOrganization(
+            {
+              userId: user.value.id,
+              name: input.name,
+              locale,
+              ...(currency?.ok ? { currency: currency.currency } : {}),
+            },
+            tx
+          );
+          if (result.isErr()) throw result.error;
+          if (result.value.created) {
+            const initialized = await this.onCreateOrganization({
+              organization: result.value.organization,
+              member: result.value.member,
+              user: user.value,
+              locale,
+              orm: tx,
+            });
+            if (initialized.isErr()) throw initialized.error;
+          }
+          return result.value;
+        })
+      );
       if (created.isErr()) return err(created.error);
       const { organization, member } = created.value;
       if (created.value.created) {
-        const initialized = await this.onCreateOrganization({
-          organization,
-          member,
-          user: user.value,
-          locale,
-        });
-        if (initialized.isErr()) return err(initialized.error);
-        await billing?.createOrganizationHook({
-          organizationId: organization.id,
-          memberId: member.id,
-          email: user.value.email,
-          name: user.value.name,
-          trialPriceId: signup.trialPriceId,
-        });
+        if (catalog?.currencies.length)
+          await billing?.createOrganizationHook({
+            organizationId: organization.id,
+            memberId: member.id,
+            email: user.value.email,
+            name: user.value.name,
+            trialPriceId: signup.trialPriceId,
+          });
       }
       const activated = await this.repository.organization.activateOrganizationSession({
         sessionId: ctx.session?.id,
