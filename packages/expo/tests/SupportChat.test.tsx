@@ -161,6 +161,7 @@ test("starts a private conversation without providers and retains its token befo
 });
 
 test("restores device-local history, replies in that Case and asks for a person", async () => {
+  let handling: "ai" | "human" = "ai";
   const h = harness({
     stored: session,
     respond: (path, init) =>
@@ -169,8 +170,10 @@ test("restores device-local history, replies in that Case and asks for a person"
         : path.endsWith("/messages")
           ? { ...message, id: "msg-two", sequence: 2, body: JSON.parse(String(init.body)).body }
           : path.endsWith("/human")
-            ? record
-            : undefined,
+            ? { ...record, handling: (handling = "human") }
+            : path === "/cases/case-one"
+              ? { ...transcript, case: { ...record, handling } }
+              : undefined,
   });
   await act(async () => root.render(<SupportChat {...h.props} />));
   expect(h.calls.map((value) => value.path)).toEqual(["/cases?limit=30", "/availability"]);
@@ -183,6 +186,9 @@ test("restores device-local history, replies in that Case and asks for a person"
   expect(h.calls.some((value) => value.path === "/sessions" || value.path === "/cases")).toBe(
     false
   );
+  expect(button("Talk to a person").disabled).toBe(false);
+  await click("Talk to a person");
+  expect(button("Talk to a person").disabled).toBe(true);
   await click("Talk to a person");
   expect(h.calls.filter((value) => value.path.endsWith("/human"))).toHaveLength(1);
   await click("Conversations");
@@ -876,4 +882,13 @@ test("keeps a bare URL citation tappable and synchronizes AppState after subscri
   await click("Citation");
   await click("Read guide");
   expect(openUrl).toHaveBeenCalledWith("https://guides.test/help");
+});
+
+
+test("keeps human requests disabled for restored human Cases and retryable after failure", async () => {
+  const h = harness();
+  await act(async () => root.render(<SupportChat {...h.props} />));
+  await type("Inventory help");
+  await click("Send");
+  expect(button("Talk to a person").disabled).toBe(true);
 });
