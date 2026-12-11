@@ -37,6 +37,7 @@ async function fixture(
     socialEmail?: string;
     legacy?: boolean;
     legacyPolicy?: LegacyExperienceFlowPolicy;
+    waitlist?: boolean;
   } = {}
 ) {
   const client = createTestPool();
@@ -172,7 +173,7 @@ async function fixture(
     experienceFlows: new ExperienceFlowSigner(registry, SECRET, {
       legacyPolicy: options.legacyPolicy,
     }),
-    config: { waitlist: true },
+    config: { waitlist: options.waitlist ?? true },
     options: {
       secret: SECRET,
       rateLimit: { enabled: false },
@@ -212,6 +213,41 @@ async function fixture(
 }
 
 describe("Experience-bound invitations", () => {
+  it("defers the owner Organization when ordinary signup has a pending invited seat", async () => {
+    const f = await fixture({ waitlist: false });
+    try {
+      const invited = await f.auth.inviteOrganizationMember(
+        { email: "invited-signup@example.test", role: "member" },
+        f.ownerContext("radar")
+      );
+      if (invited.isErr()) throw invited.error;
+      const signup = await f.betterAuth.api.signUpEmail({
+        headers: new Headers({ host: "radar.example.test", origin: "https://radar.example.test" }),
+        body: {
+          name: "Invitee",
+          email: "invited-signup@example.test",
+          password: "Valid-Password-123",
+        },
+      });
+      expect(signup.user.email).toBe("invited-signup@example.test");
+      expect(await f.orm.select().from(schema.organizations)).toHaveLength(1);
+      expect(
+        await f.orm.select().from(schema.members).where(eq(schema.members.userId, signup.user.id))
+      ).toHaveLength(0);
+      const [seat] = await f.orm
+        .select()
+        .from(schema.members)
+        .where(eq(schema.members.id, invited.value.member.id));
+      expect(seat.userId).toBeNull();
+      const [invitation] = await f.orm
+        .select()
+        .from(schema.invitations)
+        .where(eq(schema.invitations.id, invited.value.invitation.id));
+      expect(invitation.status).toBe("pending");
+    } finally {
+      await f.close();
+    }
+  });
   it("issues concurrent A/B invitation emails with their own signed canonical acceptance links", async () => {
     const f = await fixture();
     try {
