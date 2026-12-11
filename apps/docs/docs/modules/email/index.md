@@ -91,3 +91,14 @@ Carry a validated Experience id into queued work, or configure a policy that sel
 ## Check for optional templates {#optional-template-availability}
 
 Check whether a template is reachable before offering an optional notification. [Check a template set](./experiences.md#optional-template-availability)
+
+## Email service reference
+
+| Method | Input | Success value |
+| --- | --- | --- |
+| `sendTemplate(to, key, props, options?)` | One recipient or an array, a registered template key, and its props. Options can include locale, Experience and link paths. | A Result with no value after the configured delivery action. |
+| `sendBrandTemplate(to, key, props, options?)` | Same arguments, with the configured brand supplied to the template. | Same delivery Result. |
+| `hasTemplate(input)` | `{ scope: "any", templateKey }` or `{ scope: "experience", experienceId, templateKey }`. | Synchronous Result containing a boolean. |
+| `resolveCommunicationExperience(input?)` | An explicit Experience id in the input or trusted communication context for the app policy. | Result containing the public Experience descriptor. |
+| `listStoredEmails()` / `readStoredEmail(id)` | Local stored message inventory or a stored id. | Promise of summaries, or one full message including HTML (null if missing). |
+| `findLatestStoredEmail({ to?, templateId? })` | Optional recipient and template filters. | Promise of the latest matching message or null. |

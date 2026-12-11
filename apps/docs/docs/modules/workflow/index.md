@@ -6,6 +6,10 @@ sidebar_label: Workflow
 
 Use Workflow for work that should continue after a request returns. BullMQ executes jobs on Redis and the app records each run so the client can show its status.
 
+Use [Jobs, retries and schedules](./jobs.md) for awaitable results, repeat
+delivery and cron setup. The [Workflow API reference](./api.md) lists builder
+methods, queue options and the client status queries.
+
 ## Register a queue {#registration}
 
 Configure Redis at the app root. In an app with Auth and Email, add Workflow
@@ -122,10 +126,5 @@ retry attempts only log warnings. Interactive request error handling is unchange
 
 ## Queue and service reference {#service-api}
 
-- `read(id)` / `list(query)` — read persisted workflow runs (backing the tRPC
-  procedures).
-- `getQueues()`, `getBullMqQueues()`, `getJobCounts(queueName)`,
-  `getJob(queueName, jobId)`, `getJobs(...)` — queue introspection.
-- `closeWorkers()` / `close()` — graceful shutdown, called by the kernel.
-
-Use `workflow.cron(config)` for a recurring job. A deterministic job id can prevent duplicate work when the producer retries.
+See the [Workflow API reference](./api.md) for the job builder, trigger return
+values, the shape of a persisted run and server-side queue inspection.

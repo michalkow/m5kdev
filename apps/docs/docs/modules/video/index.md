@@ -21,6 +21,8 @@ const outputPath = clip.value;
 Each operation returns the local output path as a Result. Keep the working
 directory writable. Save the bytes to [File](../file/index.md) for a durable download.
 
+## Service reference
+
 | Method | Output |
 | --- | --- |
 | `cut(file, start, end)` | MP4 between the two times in seconds. A negative start or an end at or before the start returns `BAD_REQUEST`. |

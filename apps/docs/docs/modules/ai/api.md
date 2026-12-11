@@ -1,0 +1,83 @@
+---
+sidebar_label: API reference
+---
+
+# AI API reference
+
+Inject `ai` into the service that owns the operation. The managed calls below
+return a `ServerResultAsync`. The last column describes its success value.
+Pass attribution separately from the prompt: a user with an optional organization,
+an organization alone, or the platform. For queued work, resolve attribution
+from saved ids with `scheduledAttribution(creatorUserId?, organizationId?)`.
+
+## Module options
+
+For direct generation, pass the configured OpenRouter provider in
+`new AIModule({ libs: { openrouter } })`. For Agents, also supply
+`libs.mastra` as a factory receiving the managed model runtime.
+[Register a working Agent](./agents.md#register-an-agent).
+
+| Option | Use |
+| --- | --- |
+| `options.taskModels` | Set the ordered model ids per task for this app. A prompt can override the list. |
+| `options.allowances` | Set default monthly USD limits by user, organization or platform. An empty object enables enforcement of entity overrides. Omit to record usage without enforcing limits. |
+| `vectorStore` | Pass the app's provisioned vector store or a connection configuration. The module closes the store it creates. |
+| `libs.replicate`, `enableIdeogram` | Enable the corresponding provider integration when the app needs it. |
+| `namespace` | Rename the usage and allowance tRPC router (default `ai`). The chat HTTP prefix is `/ai`. |
+
+## Generation and Agents
+
+| Call | When to use it | Success value |
+| --- | --- | --- |
+| `generateText(params, attribution)` | A prompt or messages with a task. Set `removeMDash: false` to keep em dashes in the answer. | String. |
+| `generateObject(params, attribution)` | A prompt with `safeSchema` and optional local `strictSchema`. | Parsed value typed from the strict schema when present, otherwise the safe schema. |
+| `agentGenerate(id, input, attribution, options?)` | A registered Agent with instructions and optional tools or Memory. | Native generation result, including `.text`. |
+| `agentStream(id, input, attribution, options?)` | Consume a registered Agent's stream on the server. | Native Mastra stream result. For a browser, use the [chat routes](./agents.md#connect-a-chat-screen). |
+| `agentObject(target, input, attribution, policy, options?)` | A registered id or a managed Agent instance with a structured output policy. | Parsed value. |
+| `generateImage(params, attribution)` | An image model and image prompt. | AI SDK image generation result. |
+| `generateReplicate(model, options)` / `generateTranscript(fileUrl)` | An app with a Replicate client. Transcription takes a readable media URL. | Provider output object or `{ text, metadata }` for a transcript. |
+| `generateIdeogram(input)` | An app with the Ideogram service enabled and configured. | Ideogram V3 generation output. |
+
+### Prompt options
+
+| Option | Behavior |
+| --- | --- |
+| `task` | Required model list selector: `chat`, `structured` or `research`. |
+| `models` | Ordered model ids for this call. Overrides the app's `options.taskModels[task]`, which overrides framework defaults. |
+| `primaryRetries`, `adjustForHealth` | Primary transient retries default to one. Each fallback has one attempt. Set health adjustment to false to retain your model order. |
+| `safeSchema` / `strictSchema` | For structured output, give the provider a permissive schema and enforce essential additional invariants locally. |
+| `repairBudget`, `repairModels` | Local strict validation can trigger this many repair attempts (default zero). Optionally choose an ordered model list for repair. |
+
+An exhausted structured validation failure returns `BAD_GATEWAY`. The error
+context's `stage` distinguishes malformed safe output (`safe`) from a value
+that passed the provider schema but failed the downstream invariant (`strict`).
+[Structured generation example](./index.md#write-a-prompt)
+
+## Embeddings and storage
+
+| Call | Input | Success value |
+| --- | --- | --- |
+| `embed(text, attribution, model?)` | One string. | `{ embedding: number[] }`. |
+| `embedMany(chunks, attribution, model?)` | An array of `{ text }` objects. | `{ embeddings: number[][] }`. |
+| `embedDocument(value, attribution, options?, type?, model?)` | Plain text with optional chunking settings. The implementation accepts `"text"`. Other document types return `BAD_REQUEST`. | `{ chunks, embeddings }` in matching order. |
+| `upsertEmbedDocument(params)` | `{ attribution, indexName, value, options?, type?, model?, metadata? }`. Requires a configured vector store. | Array of stored vector ids. |
+
+[Embed a document](./embeddings.md) shows how to keep chunks aligned with their vectors.
+
+## Usage and allowances
+
+The default tRPC namespace is `ai`. For reads, `month` is an optional ISO
+date such as `"2026-03-01"`. The report covers the UTC calendar month containing
+that date and defaults to the current month.
+
+| Procedure | Input | Who can use it |
+| --- | --- | --- |
+| `ai.myUsage` query | Optional `{ month }`. | Signed-in user, across their organizations. |
+| `ai.organizationUsage` query | Selected organization and optional `month`. | Organization owner or platform admin. |
+| `ai.usage` query | `{ subject, month? }`, with `{ kind: "user" or "organization", id }` or `{ kind: "platform" }`. | Platform admin. |
+| `ai.setAllowance` mutation | `{ subject, limit }` for a user or organization. Use a nonnegative USD amount, `null` for unlimited, or `"inherit"` for the default. | Platform admin. |
+
+A summary includes recorded cost, attempts and tokens, the period boundaries,
+the effective `limit`, its `source`, and the `enforced` and `reached` flags.
+A new managed operation rejected at admission returns `TOO_MANY_REQUESTS`.
+[How monthly allowances work](./index.md#usage-and-monthly-allowances)

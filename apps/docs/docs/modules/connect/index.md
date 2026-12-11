@@ -169,7 +169,7 @@ refresh a stored connection using `refreshToken(connectionId)`.
 
 | Procedure        | Auth                    | Description                                            |
 | ---------------- | ----------------------- | ------------------------------------------------------ |
-| `connect.list`   | Required                | List connections for the current user (tokens omitted) |
-| `connect.delete` | Required + delete grant | Remove a connection by id                              |
+| `connect.list`   | Required                | Pass `{}` or filter by `providers: string[]` or `inactive: true` (revoked only). Returns an array of connections with both tokens omitted. |
+| `connect.delete` | Required + delete grant | Pass `{ id }` to remove a connection. Returns `{ id }`.                              |
 
 OAuth start/callback routes are Express-only (`/connect/:provider/start`, `/connect/:provider/callback`).

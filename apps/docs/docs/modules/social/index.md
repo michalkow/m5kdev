@@ -46,3 +46,14 @@ The service finds the user's latest matching connection and refreshes the
 token if needed. An unknown adapter returns `BAD_REQUEST`. A user with no
 linked account gets `NOT_FOUND` and needs to finish linking before retrying.
 To support another network, implement `SocialProvider` and register its adapter.
+
+## Service reference
+
+| Method | Input | Success value |
+| --- | --- | --- |
+| `getProvider(id)` | Registered provider id. | Adapter or `null`. |
+| `postToProvider(id, input, { actor })` | User actor, post `text`, and `visibility` of `PUBLIC` or `CONNECTIONS`. Optional `media` entries carry `s3Path` and can specify `mediaType`, `title` and `description`. | Result with provider fields `shareUrn?` and `rawResponse?`. |
+
+The publishing operation is a server service. An app exposing it through
+tRPC can use the package's `socialPostInputSchema`, which defaults visibility
+to `PUBLIC` and accepts up to four media entries.

@@ -7,21 +7,21 @@ Choose the capability you want to add. For a server module, its page names the c
 These ship in `@m5kdev/backend`. Add their instances to your
 [`createBackendApp` module array](../packages/backend.md#register-a-module).
 
-| Module | What you can build |
-| --- | --- |
-| [Auth](/modules/auth) | Sign-in, invitations, organization membership and account settings |
-| [Billing](/modules/billing) | A Stripe checkout, subscription settings and plan-based access |
-| [Email](/modules/email) | Branded transactional emails and local previews |
-| [Notifications](/modules/notification) | A member inbox with optional delayed push and email |
-| [Support](/modules/support) | Private conversations with a support desk, on the web or in native apps |
-| [Files](/modules/file) | Uploads, private downloads and durable file references |
-| [AI](/modules/ai) | Structured generation, agent conversations and usage allowances |
-| [Workflow](/modules/workflow) | Background jobs and schedules with persisted status |
-| [Tags](/modules/tag) | Labels shared across resources |
-| [Recurrence](/modules/recurrence) | Recurring schedules and editable rules |
-| [Connection](/modules/connect) | Linked third-party accounts for provider API access |
-| [Inbound callbacks](/modules/webhook) | A one-time URL for an external service to deliver a result |
-| [McpModule](/modules/mcp) | Selected tRPC procedures served as tools to MCP clients |
+| Module | What you can build | API reference |
+| --- | --- | --- |
+| [Auth](/modules/auth) | Sign-in, invitations, organization membership and account settings | [Account procedures](./auth/index.md#trpc-surface) |
+| [Billing](/modules/billing) | A Stripe checkout, subscription settings and plan-based access | [Billing API](./billing/api.md) |
+| [Email](/modules/email) | Branded transactional emails and local previews | [Email methods](./email/index.md#email-service-reference) |
+| [Notifications](/modules/notification) | A member inbox with optional delayed push and email | [Procedures and access](./notification/index.md#trpc-procedures) |
+| [Support](/modules/support) | Private conversations with a support desk, on the web or in native apps | [Case APIs](./support/api.md) |
+| [Files](/modules/file) | Uploads, private downloads and durable file references | [File API](./file/api.md) |
+| [AI](/modules/ai) | Structured generation, agent conversations and usage allowances | [AI methods and options](./ai/api.md) |
+| [Workflow](/modules/workflow) | Background jobs and schedules with persisted status | [Queue and job API](./workflow/api.md) |
+| [Tags](/modules/tag) | Labels shared across resources | [Tag procedures](./tag/index.md#procedures) |
+| [Recurrence](/modules/recurrence) | Recurring schedules and editable rules | [Schedule procedures](./recurrence/index.md#procedure-reference) |
+| [Connection](/modules/connect) | Linked third-party accounts for provider API access | [Connection procedures](./connect/index.md#trpc-procedures) |
+| [Inbound callbacks](/modules/webhook) | A one-time URL for an external service to deliver a result | [Delivery API](./webhook/api.md) |
+| [McpModule](/modules/mcp) | Selected tRPC procedures served as tools to MCP clients | [HTTP endpoint](./mcp/index.md#http) |
 
 ## Kernel infrastructure
 

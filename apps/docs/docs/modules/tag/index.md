@@ -22,12 +22,17 @@ many posts. Use `assignableTo` to restrict the kinds of resources a tag labels.
 
 ## Procedures
 
-| Procedure | Description |
-| --- | --- |
-| `tag.list` | List tags (supports `assignableTo` filtering) |
-| `tag.listTaggings` | List taggings for a `resourceType` and optional `resourceIds` |
-| `tag.create` / `tag.update` / `tag.delete` | Tag CRUD |
-| `tag.link` / `tag.unlink` | Attach or detach a tag from a resource |
+All calls require a signed-in actor. Pass a tag id to edit its definition.
+Pass a tag id **and** a resource identity to edit an attachment.
+
+| Procedure | Input | Success value |
+| --- | --- | --- |
+| `tag.list` | [List query](../../guides/list-query-and-match-query.md) and optional `assignableTo` resource type. | `{ rows, total }` of tag definitions. |
+| `tag.listTaggings` | `{ resourceType }` to read the visible links for that type. | Array of taggings, each with a tag id and a resource id. |
+| `tag.create` | Required `name` and `color`. Optional `assignableTo` array, `parentId`, `type`, scope ids or a resource to attach. | Created tag. |
+| `tag.update` | `id` and the definition fields to change, such as `name`, `color` or `assignableTo`. | Updated tag. |
+| `tag.link` / `tag.unlink` | `{ tagId, resourceType, resourceId }`. | Link returns the tagging. Unlink returns the tag. |
+| `tag.delete` | `{ id }`. | `{ id }`. |
 
 Service-only helpers: `linkBulk(data[])` links many tags at once and `set(data[])`
 replaces a resource's tags.
