@@ -2,24 +2,9 @@
 sidebar_position: 8
 ---
 
-# libsql resilience migration
+# Maintain a pre-0.42 libSQL app
 
-> Historical guide for releases before 0.42.0. PostgreSQL replaces libSQL in
-> 0.42.0; use the [PostgreSQL and pgvector migration](./v0.42.0-postgresql-pgvector-migration.md)
-> instead when upgrading to that release or later.
-
-This guide covers hardening libsql/Turso connection handling in existing m5kdev
-apps. It addresses two production failure modes:
-
-- **"hrana stream not found" errors** after the remote sqld/Turso node restarts
-  or expires an idle stream. The backend's long-lived client kept reusing dead
-  streams with no recovery path.
-- **WAL conflicts / replica corruption** when a second process (seed, sync, or
-  reset script) opened an embedded replica on the same local database file the
-  dev server was already syncing.
-
-New apps scaffolded from the starter template already include the wiring
-described below. Existing apps follow the migration steps in this guide.
+This release guide applies to apps still running libSQL. If your target is 0.42.0 or later, follow the [PostgreSQL and pgvector migration](./v0.42.0-postgresql-pgvector-migration.md). For older deployments, use the steps below to recover expired remote streams and avoid competing writes to a local replica.
 
 ## What changed in the stack
 

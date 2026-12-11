@@ -1,69 +1,37 @@
 ---
-sidebar_position: 2
+sidebar_label: Auth
 ---
 
-# Auth module
+# Authentication and membership
 
-The auth module is the identity backbone of an m5kdev app: Better Auth wiring,
-users, organizations, invitations, waitlists, Account claim, API keys, and the
-settings storage (preferences, flags, metadata, onboarding) that other modules
-build on.
+Use Auth for sign-in, invitations, organization selection and account recovery. The web starter already registers Email and Auth and mounts their account routes.
 
-Organizations are the **default tenancy** model: every user has at least one
-membership. Soft-deleted members keep a snapshot `name` for attribution; rejoin
-revives the same `memberId`. Org-scoped product data should key ownership on
-that membership — see
-[Organizations and members](/guides/organizations-and-members).
+## Invite someone to an organization
 
-## Package map
+1. A signed-in member with permission creates an invitation through Auth.
+   The invitation points to a membership even when the recipient has no account.
+2. Keep `/organization/accept-invitation` reachable before sign-in. An invitee
+   can create an account or sign in and accept.
+3. Acceptance attaches the user to the existing membership. Keep its
+   `memberId` on organization-owned records so attribution survives a role
+   change or departure. [Ownership and roles](../../guides/organizations-and-members.md)
 
-| Package | What it owns |
-| --- | --- |
-| `@m5kdev/commons` | Auth schemas, role config types (`AuthRolesConfig`), locale config, request header constants. |
-| `@m5kdev/backend` | `AuthModule`: DB tables, repositories, `AuthService`, Better Auth factory, Express middleware, tRPC procedures. |
-| `@m5kdev/frontend` | `AuthProvider`, auth client, session/admin/organization hooks. |
-| `@m5kdev/web-ui` | Complete auth route UI: login, signup, password reset, waitlist, org management, admin screens. |
-
-## Database tables
-
-`AuthModule` ships these Drizzle tables: `users`, `sessions`, `accounts`,
-`verifications`, `organizations`, `members`, `invitations`, `apikeys`,
-`waitlist`, `account_claims`, and `account_claim_magic_links`. There are no
-`teams` / `teammembers` tables. OAuth/JWKS tables live in `auth.oauth.db` and
-are composed into App schema only when [McpModule](/modules/mcp) is registered.
-
-`createBetterAuth` always registers Better Auth's `apiKey` plugin, so `apikeys`
-must match that plugin schema even if the app never mints keys:
-`configId` (required, default `"default"`), `referenceId` (required owner id;
-User by default), and nullable `userId` (Better Auth never writes it). Existing
-rows keep `user_id` and copy it onto `reference_id` when migrating.
-
-## Backend
-
-### Registration
+## Register Auth {#registration}
 
 ```ts
-import { createBackendApp } from "@m5kdev/backend/app";
 import { AuthModule } from "@m5kdev/backend/modules/auth/auth.module";
+import { EmailModule } from "@m5kdev/backend/modules/email/email.module";
 
-// depends on EmailModule; BillingModule is optional. Purge cron registers
-// when WorkflowModule is in the app (workflows() hook; not a module dep).
-createBackendApp(config, [
-  new AuthModule({
-    grants: customGrants,
-    hooks: serviceHooks,
-    closeAfterDays: 30,
-  }),
-]);
+const accountModules = [new EmailModule(templates), new AuthModule()] as const;
 ```
 
-Grants default to `defaultAuthGrants` (admin: all; user: own; org owner/admin:
-all). The `(grants, hooks)` constructor still works. Pass `AuthServiceHooks` to
-react to lifecycle events such as organization creation and Purge (`afterPurgeUser`,
-`afterPurgeOrganization`). `closeAfterDays` defaults to 30; values below 1 fail
-at boot when Workflow is present.
+Include these instances in `createBackendApp(config, accountModules)` or the
+app's existing array. Supply the Better Auth factory in `config.auth` and
+the app's template registry as `templates`. Set `grants`, `hooks` or
+`closeAfterDays` on Auth when customizing the default behavior.
 
-### Better Auth integration
+
+## Connect Better Auth {#better-auth-integration}
 
 The Better Auth instance is created through the kernel `auth.factory` and comes
 preconfigured with the `admin`, `organization`, `apiKey`, `magicLink`, and
@@ -82,7 +50,7 @@ preconfigured with the `admin`, `organization`, `apiKey`, `magicLink`, and
 Express middleware: `createAuthMiddleware(auth)` populates `req.user` /
 `req.session`; `createRoleAuthMiddleware(auth)` adds role checks.
 
-### Roles
+## Configure roles {#roles}
 
 Role keys for `user` and `organization` are configured once via
 `createBackendApp({ app: { roles } })` and mirrored to the frontend through
@@ -92,7 +60,7 @@ because Kernel Grant level `team` / `TeamActor` remain; Auth does not create
 Teams. See the [custom app roles migration](/guides/custom-app-roles-migration)
 and [Team drop in 0.36.0](/guides/v0.36.0-team-drop-migration).
 
-### tRPC surface
+## Account and membership procedures {#trpc-surface}
 
 The `auth` router covers, by area:
 
@@ -129,9 +97,7 @@ session cookie. The bearer plugin is enabled with `requireSignature: true`, so
 a native client can send a signed session token in `Authorization: Bearer`.
 Unsigned bearer tokens are rejected.
 
-### Close, Restore, and Purge
-
-Decision record: ADR-0031 (`docs/adr/0031-close-restore-purge.md`).
+## Close, restore or purge {#close-restore-and-purge}
 
 **Closed** is a restorable lockout, not Membership soft-delete and not Better
 Auth Ban. A Closed User cannot sign in. A Closed Organization cannot be used
@@ -173,14 +139,7 @@ Ban stays Better Auth `banUser` / `unbanUser` on the Admin user list. It is not
 Close: a banned User is not Restored through Close, and Close does not set
 `banned`.
 
-### Server events
-
-Services emit through Auth (`userEmit`, `batchUserEmit`, `organizationEmit`,
-`emitServerEvent`), not the Kernel bus. See [Server events](/modules/server-events)
-and [Workflow](/modules/workflow). Upgrade:
-[Kernel Server events in 0.35.0](/guides/v0.35.0-kernel-server-events-migration).
-
-## Frontend
+## Connect a React client {#frontend}
 
 `@m5kdev/frontend` exports the auth client plus hooks: `useSession`,
 `useAuthClient`, `useAuthAdmin`, `useAuthLocale`, `useAuthMemberInvite`,
@@ -254,7 +213,7 @@ event. Missing or expired return correlations navigate to `/` without recording.
 This client callback is suitable for app integrations, not a durable server
 audit log. Apps without `onSignIn` retain their original direct provider return.
 
-## Web UI
+## Mount the account routes {#web-ui}
 
 `@m5kdev/web-ui` ships route-level routers you mount in your app router:
 
@@ -277,54 +236,7 @@ audit log. Apps without `onSignIn` retain their original direct provider return.
 - Utilities — `AuthUtilityProtectedRoutes`, impersonation banner, locale and
   theme pickers.
 
-## Membership lifecycle
-
-- Invite creates a live Membership (`userId` unset; email and name snapshots)
-  plus an Invitation token with `memberId`. Accept attaches the User to that
-  same row. Signup with an invite must not create a second personal
-  Organization.
-- Active membership requires `members.deletedAt` to be null. Invited Members
-  are not Actors.
-- Leave / remove / invite cancel / lazy expiry soft-delete the row and clear
-  active org session fields for that organization. Re-invite revives
-  `memberId`. User Close of a non-Owner seat and Organization Close of
-  non-Owner seats do the same; the Owner seat stays until Organization Purge.
-  Restore does not revive left Memberships.
-- Pending tokens without `memberId` are leftovers; accept fails until a new
-  Auth invite. There is no Invitation backfill.
-- Org self-service cannot grant or change Owner. A User-role `admin` transfers
-  Owner (exactly one live Owner) or assigns Owner when there is none.
-- `members.name` mirrors `users.name` while active and remains after leave for
-  historical display.
-- `members.image` mirrors `users.image` (including OAuth provider avatars on
-  signup) while active and remains after leave for attribution.
-
-Session context for org work includes `activeOrganizationId`,
-`activeOrganizationRole`, and `activeOrganizationMemberId`. There is no
-`activeTeamId`. Actors expose that membership as `memberId` (organization
-scope requires it). Kernel `TeamActor` still exists but Auth does not stamp
-team on the session.
-
-## Migration guides
-
-- [Auth and Workflow boot cycle in 0.40.2](/guides/v0.40.2-auth-workflow-cycle-migration)
-- [Auth lifecycle, File seal columns, and Tag scope in 0.46.0](/guides/v0.46.0-lifecycle-columns-migration)
-- [Close, Restore, and Purge in 0.40.1](/guides/v0.40.1-close-restore-purge-migration)
-- [Organizations and members](/guides/organizations-and-members) (intended usage)
-- [Better Auth 1.7.2 in 0.37.0](/guides/v0.37.0-better-auth-1.7.2-migration)
-- [McpModule and MCP OAuth in 0.37.0](/guides/v0.37.0-mcp-oauth-migration)
-- [Member ownership migration](/guides/v0.32.0-memberid-ownership-migration)
-- [Membership at invite in 0.36.0](/guides/v0.36.0-membership-at-invite-migration)
-- [Account claim and Waitlist in 0.36.0](/guides/v0.36.0-account-claim-waitlist-migration)
-- [Team drop and unused User payment columns in 0.36.0](/guides/v0.36.0-team-drop-migration)
-- [Email preview gate in 0.36.0](/guides/v0.36.0-email-preview-gate-migration)
-- [User and organization locale migration](/guides/user-org-locale-migration)
-- [Admin create verified user migration](/guides/admin-create-verified-user-migration)
-- [Custom app roles migration](/guides/custom-app-roles-migration)
-- [Kernel Server events in 0.35.0](/guides/v0.35.0-kernel-server-events-migration)
-
-
-## Experience-bound invitations and account links
+## Keep invitation links on the right domain {#experience-bound-invitations-and-account-links}
 
 With an explicit Experience registry, issue invitations, waitlist messages and
 account-claim links with the trusted request `ctx.experience`. AuthModule injects
@@ -357,7 +269,7 @@ explicit bounded legacy policy described in the repository's
 `docs/experience-adoption.md`; missing proof is never a general default-brand
 fallback. See [Email](/modules/email) for sender/template precedence.
 
-## MCP browser presentation
+## Show the product during MCP consent {#mcp-browser-presentation}
 
 MCP keeps its canonical issuer, resource and key URLs when several Experiences
 share native authentication. By default its login and consent screens use the
@@ -375,7 +287,7 @@ Organization allowlists, token authority and content authorization remain
 mandatory. After publication, apps with a copied presentation plugin should
 remove it when enabling this option; do not install both implementations.
 
-## Extending account screens
+## Extend an account screen {#extending-account-screens}
 
 `AuthPublicRouter` accepts `loginElement`, `signupElement` and `consentElement`.
 A supplied element replaces that screen's route; do not register a competing
@@ -413,3 +325,17 @@ replace server checks. Standalone signup forms/providers also accept the hook.
 app-owned sections before the danger zone, and `showPreferences={false}` to hide
 and disable loading of their preference form. Profile and close behavior remain
 unchanged. Apps keep their schema, controls and ownership-specific composition.
+
+## Storage reference {#database-tables}
+
+`AuthModule` ships these Drizzle tables: `users`, `sessions`, `accounts`,
+`verifications`, `organizations`, `members`, `invitations`, `apikeys`,
+`waitlist`, `account_claims`, and `account_claim_magic_links`. There are no
+`teams` / `teammembers` tables. OAuth/JWKS tables live in `auth.oauth.db` and
+are composed into App schema only when [McpModule](/modules/mcp) is registered.
+
+`createBetterAuth` always registers Better Auth's `apiKey` plugin, so `apikeys`
+must match that plugin schema even if the app never mints keys:
+`configId` (required, default `"default"`), `referenceId` (required owner id;
+User by default), and nullable `userId` (Better Auth never writes it). Existing
+rows keep `user_id` and copy it onto `reference_id` when migrating.

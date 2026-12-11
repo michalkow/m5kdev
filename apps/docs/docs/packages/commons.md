@@ -1,32 +1,19 @@
----
-sidebar_position: 5
----
+# @m5kdev/commons
 
-# Commons package
+Import a shared schema or constant when the server and a client need to agree on the same value.
 
-`@m5kdev/commons` contains shared constants, schemas, types, and utilities used by
-backend and frontend packages.
+```ts
+import { fileTypes } from "@m5kdev/commons/modules/file/file.constants";
 
-## Use it for
+const acceptedImages = fileTypes.image.mimetypes.join(",");
+```
 
-- Cross-package Zod schemas, including Experience and Brand Profile contracts.
-- Shared constants such as file type definitions.
-- Type contracts that must stay identical across backend and frontend code.
+A browser can pass `acceptedImages` to a file input. The File module uses the
+same MIME types by default when validating an upload. If the app customizes
+that list, use its configured types in both places. [File contracts](../modules/file/shared.md)
 
-## Module docs
-
-Start with these module pages:
-
-- [File](/modules/file)
-- [Auth](/modules/auth)
-- [Billing](/modules/billing)
-- [Table](/modules/table)
-- [Schemas](/modules/schemas)
-- [Workflow](/modules/workflow)
-- [Server events](/modules/server-events)
-- [Notification](/modules/notification)
-
-## Package rule
-
-Put shared contracts here before wiring backend validation or frontend UX around
-them.
+| Contract | Where to use it |
+| --- | --- |
+| [List and Match schemas](../modules/schemas/index.md) | Validate pagination, sorting and filters |
+| [Notification kinds](../modules/notification/index.md) | Give senders and preference screens the same channel choices |
+| [Experience](../modules/app/index.md#experiences) | Share the public product identity and canonical origins |

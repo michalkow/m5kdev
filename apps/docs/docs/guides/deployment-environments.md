@@ -1,51 +1,37 @@
-# Deployment environments
+---
+sidebar_label: Release environments
+---
 
-The same guide ships in every scaffolded app as `docs/deployment.md`, with your
-app slug filled in and only the environments you chose. Development and
-Production always exist; choose Staging, Canary, or both with
-`create-m5kdev --environments staging,canary`, or add them later with
-`create-m5kdev update --environments canary`. Decisions behind it: ADR-0035
-(migrations run in GitHub Actions), ADR-0036 (each environment builds from its
-branch), and ADR-0037 (Canary workers without schedulers).
+# Promote a release
 
-Upgrading an app created before 0.44.0? Follow the
-[Deployment environments migration](./v0.44.0-deployment-environments-migration.md).
+Each product environment builds from a Git branch. Start in Development, test the change and promote the same tree through the environments your app uses.
 
-A scaffolded m5kdev app runs in these Deployment environments. Each one
-follows a Git branch, and GitHub Actions deploys it when a pull request merges into that
-branch.
+| Environment | Branch | Database | Schedulers |
+| --- | --- | --- | --- |
+| Development | `main` | Development branch | On |
+| Staging, optional | `staging` | Separate branch derived from Production | On |
+| Canary, optional | `canary` | **Shared with Production** | Off |
+| Production | `production` | Production branch | On |
 
-| Environment | Branch | Fly app | Database | Schedulers |
-| --- | --- | --- | --- | --- |
-| Development | `main` | `<app-slug>-development` | Neon `development` branch | on |
-| Staging | `staging` | `<app-slug>-staging` | Neon `staging` branch, derived from Production | on |
-| Canary | `canary` | `<app-slug>-canary` | Production database (shared with Production) | off |
-| Production | `production` | `<app-slug>-production` | Neon `production` branch | on |
+## Release an app {#releasing}
 
-Feature PRs target `main`. Code moves along the promotion chain one
-**Promotion PR** at a time, each from the branch before it:
+1. Merge the feature into `main`. GitHub Actions resolves the environment,
+   migrates its database through the direct URL, then builds and deploys
+   Development. Check the changed behavior there.
+2. Open a Promotion PR from that branch into the next configured branch.
+   Use a merge commit so the deployed tree can be traced to its source.
+3. Check the deployed release before promoting again. With only the default
+   environments, the next branch after `main` is `production`.
 
-1. `main`
-1. `staging`
-1. `canary`
-1. `production`
+On Canary, the migration already changes the Production database. Workers
+process real data. Make schema changes compatible with the code currently in
+Production. Ship a drop or rename in a later release.
 
-Every deploy runs in this order (`.github/workflows/deploy-app.yml`):
+## Set up the environment {#one-time-setup}
 
-1. **resolve**: maps the branch to its environment. On a release branch it also
-   checks that the branch's tree matches a commit on its source branch, so a
-   commit pushed straight to `production` never deploys.
-2. **migrate**: applies pending migrations to that environment's database.
-3. **deploy**: imports runtime secrets and deploys a build of the branch to its
-   Fly app.
-
-Migrations run only in step 2. Never add a Fly release command or a migration
-step to the Dockerfile.
-
-## One-time setup
-
-These steps need a person with access to Fly, Neon, Upstash, and GitHub. Use
-placeholders below; never commit real values.
+The generated app's `docs/deployment.md` lists the exact branches, app names
+and secrets for its selected environments. Set up the Fly apps, database
+branches, Redis, GitHub environments and branch protections before promoting.
 
 ### 1. Neon (PostgreSQL)
 
@@ -178,41 +164,7 @@ Production gets it.
 4. Create and protect the `canary` branch, and require the **Promotion PR**
    check on it.
 
-## Releasing
-
-1. Merge feature PRs into `main`. Development migrates and deploys.
-2. Test on Development.
-3. Open a Promotion PR into the next branch in the chain. The **Promotion PR**
-   check fails for any other source branch.
-4. Merge it with a merge commit. That environment migrates and deploys. Test
-   it, then promote again until the release reaches `production`.
-
-New commits on `main` while you test do not enter the release. The Promotion PR
-carries only what `main` held when you opened or updated it.
-
-Never commit to `production` directly. Fix on `main` and promote again.
-
-## Migrations
-
-Every migration must work with the code that is **currently in Production**,
-because the deploy migrates before the new code starts and a rollback
-redeploys older code. Read `.cursor/rules/database-migrations.mdc` before
-changing a table: expand in one release and contract (drop or rename) in a
-later one.
-
-## Rebuilding Development
-
-Several branches can migrate the shared Development database, so it can drift
-from `main`. To rebuild it:
-
-1. Set `DATABASE_DISPOSABLE=true` in the env file that points at Development.
-   Never set it for Production.
-2. Run `pnpm --filter ./apps/server drizzle:rebuild`. It drops the app schema and
-   migration history, then re-applies every migration. It keeps the Mastra and
-   vector schemas.
-3. Run `pnpm --filter ./apps/server drizzle:seed`.
-
-## Rollback
+## Roll back a deployment {#rollback}
 
 A rollback redeploys earlier code. The schema is never rolled back, which is
 why every migration must stay compatible with the previous release.
@@ -227,7 +179,19 @@ why every migration must stay compatible with the previous release.
 
   Then fix forward on `main`.
 
-## Manual deploys
+## Rebuild a disposable Development database {#rebuilding-development}
+
+Several branches can migrate the shared Development database, so it can drift
+from `main`. To rebuild it:
+
+1. Set `DATABASE_DISPOSABLE=true` in the env file that points at Development.
+   Never set it for Production.
+2. Run `pnpm --filter ./apps/server drizzle:rebuild`. It drops the app schema and
+   migration history, then re-applies every migration. It keeps the Mastra and
+   vector schemas.
+3. Run `pnpm --filter ./apps/server drizzle:seed`.
+
+## Run a manual deploy {#manual-deploys}
 
 `pnpm app:deploy:<environment>` and `pnpm app:secrets:<environment>` still
 work from a clean checkout of that environment's branch. A manual deploy

@@ -1,4 +1,6 @@
-# Consumer migrations
+# Upgrade an m5kdev app
+
+Find your template version in `.m5kdev.json` and follow the [framework upgrade guides](apps/docs/docs/upgrades.md) through your target release. Each guide identifies the affected features, manual steps and checks.
 
 ## Test plans and Product access
 

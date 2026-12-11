@@ -1,34 +1,33 @@
 ---
-sidebar_position: 16
+sidebar_label: Word documents
 ---
 
-# Docx module
+# Convert Word to Markdown
 
-The docx module converts Word documents to Markdown so downstream features
-(AI prompts, search, previews) can consume user-uploaded `.docx` content as text.
+Use the optional Docx package to read the text and formatting of a .docx upload.
 
-## Package map
+## Register the converter
 
-| Package | What it owns |
-| --- | --- |
-| `@m5kdev/module-docx` | `DocxModule` and `DocxService`. |
-
-## Usage
+Add `@m5kdev/module-docx` to your server at the framework catalog version.
+Include this instance in the app’s `createBackendApp` module array:
 
 ```ts
-import { createBackendApp } from "@m5kdev/backend/app";
 import { DocxModule } from "@m5kdev/module-docx";
 
-createBackendApp(config, [new DocxModule()]);
-
-const markdown = await this.service.docx.convertToMarkdown(buffer);
+const docx = new DocxModule();
 ```
 
-## Service API
+## Convert the bytes
 
-| Method | Description |
-| --- | --- |
-| `convertToMarkdown(buffer)` | Convert a `.docx` file buffer to Markdown (`ServerResultAsync<string>`) |
+Inject the module’s `docx` service into the service that owns the import.
+Pass a Node.js `Buffer` containing the Word document.
 
-Pair with the [file module](/modules/file) to fetch uploaded documents from S3
-before conversion.
+```ts
+const result = await this.service.docx.convertToMarkdown(buffer);
+if (result.isErr()) return result;
+const markdown = result.value;
+```
+
+The success value is a Markdown string ready for an editor, search index or
+prompt. For an uploaded document, authorize the read and get the bytes from
+[File](../file/backend.md) first.

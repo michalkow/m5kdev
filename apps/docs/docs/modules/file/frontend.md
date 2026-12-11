@@ -1,36 +1,8 @@
----
-sidebar_position: 4
----
+# Upload from React or Expo
 
-# Frontend file usage
+Use `useS3Upload` under the app configuration, session and tRPC providers. The hook returns a durable File id after it uploads and finalizes the bytes.
 
-Frontend hooks live in `@m5kdev/frontend/modules/file/hooks/*`.
-
-They need `AppConfigProvider` (`serverUrl`) and `AppTrpcQueryProvider`.
-
-```tsx
-import { AppConfigProvider } from "@m5kdev/frontend/modules/app/components/AppConfigProvider";
-
-export function AppProviders({ children }: { children: React.ReactNode }) {
-  return (
-    <AppConfigProvider
-      config={{
-        appName: "My App",
-        appUrl: import.meta.env.VITE_APP_URL,
-        serverUrl: import.meta.env.VITE_SERVER_URL,
-      }}
-    >
-      {children}
-    </AppConfigProvider>
-  );
-}
-```
-
-## Upload (initiate → PUT → finalize)
-
-`useS3Upload` is the production upload hook. It calls tRPC `initiate`, PUTs
-bytes to the returned URL (with progress), then `finalize`. It returns the
-**File id**. Store that id on your domain row.
+## Upload a browser file
 
 ```tsx
 import { useS3Upload } from "@m5kdev/frontend/modules/file/hooks/useS3Upload";
@@ -45,8 +17,12 @@ export function ImageUploader() {
         const input = event.currentTarget.elements.namedItem("file");
         const file = input instanceof HTMLInputElement ? input.files?.[0] : undefined;
         if (!file) return;
-        const fileId = await upload(file);
-        console.log(fileId);
+        try {
+          const fileId = await upload(file);
+          console.log(fileId);
+        } catch {
+          // The hook exposes the upload error in the output below.
+        }
       }}
     >
       <input name="file" type="file" />
@@ -57,18 +33,24 @@ export function ImageUploader() {
 }
 ```
 
-Use `scope: "user"` for personal Files (`file.user.*`), including user avatar
-upload. Organization Files (Starter `/files`, org logo) use the default
-`organization` scope.
+Use `status`, `progress` and `error` to show the current state. The promise
+rejects on failure. Store the returned id on the record that owns the image.
+Set `scope: "user"` for a personal avatar. The default organization scope uses
+the active membership. The server checks its configured [file types](./shared.md).
 
-Web apps can pass a `File`. Native apps can pass `{ uri, name, type, size }`.
-`resolveUploadBlob` is exported from the same module if you need to normalize
-outside the hook.
+## Upload a native asset
 
-## Download
+Inside a React Native component, pass the selected asset's URI, name, MIME type
+and size to the same hook:
 
-Cookie UIs link to `/files/${id}` on the API origin (`fileCookieDownloadUrl`).
-That GET 302s to a short-lived presigned URL after Grant `read`.
+```ts
+const { upload } = useS3Upload({ scope: "user" });
+const uploadAvatar = () => upload({
+  uri: asset.uri, name: "avatar.jpg", type: "image/jpeg", size: asset.fileSize,
+});
+```
+
+## Download a file {#download}
 
 ```tsx
 import { fileCookieDownloadUrl } from "@m5kdev/frontend/modules/file/hooks/useS3DownloadUrl";
@@ -80,8 +62,7 @@ export function FileOpenLink({ fileId }: { fileId: string }) {
 }
 ```
 
-`fileDisplayUrl` treats HTTP(S) values as OAuth avatars and File ids as
-`/files/${id}`. Cookieless Actors should call `useFileDownloadUrl` (tRPC
-`getDownloadUrl`) instead of the cookie path.
-
-Do not store the presigned URL. Store File id and construct the path when needed.
+The browser link uses the session cookie. For clients without cookies,
+`useFileDownloadUrl` calls the tRPC download procedure. Resolve a fresh URL
+when displaying the file. `fileDisplayUrl` also accepts an HTTP(S) avatar URL
+returned by an OAuth provider.

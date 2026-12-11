@@ -1,37 +1,26 @@
 ---
-sidebar_position: 10
+sidebar_label: Tags
 ---
 
-# Tag module
+# Tags
 
-The tag module provides generic, polymorphic tagging: named tags plus a
-`taggings` join table that can link a tag to any resource type in your app.
+Give records a shared vocabulary, then query which tags are attached to a particular record.
 
-## Package map
+## Attach a tag
 
-| Package | What it owns |
-| --- | --- |
-| `@m5kdev/commons` | Tag schemas (create, update, link, delete, list). |
-| `@m5kdev/backend` | `TagModule`: `tags` and `taggings` tables, DTOs, repository, permissioned service, tRPC router. |
-
-## Registration
+Add `new TagModule()` from `@m5kdev/backend/modules/tag/tag.module` to an app
+with Auth, export the Tag tables in the app schema and migrate locally.
+In the default namespace, call `tag.link` with the id of an existing tag and
+the resource it describes. For example, the input for a post is:
 
 ```ts
-import { createBackendApp } from "@m5kdev/backend/app";
-import { TagModule } from "@m5kdev/backend/modules/tag/tag.module";
-
-createBackendApp(config, [new TagModule({ namespace: "tag" })]);
+const link = { tagId, resourceType: "post", resourceId: postId };
 ```
 
-Options: `namespace` (default `tag`) and `grants` (default `defaultTagGrants`).
+The link lives in `taggings`. The definition in `tags` can be reused across
+many posts. Use `assignableTo` to restrict the kinds of resources a tag labels.
 
-## Data model
-
-- `tags` — tag definitions, optionally scoped by what they are `assignableTo`.
-- `taggings` — links `(tagId, resourceType, resourceId)`, so one tag vocabulary
-  serves every taggable entity.
-
-## Service and tRPC surface
+## Procedures
 
 | Procedure | Description |
 | --- | --- |
@@ -43,13 +32,10 @@ Options: `namespace` (default `tag`) and `grants` (default `defaultTagGrants`).
 Service-only helpers: `linkBulk(data[])` links many tags at once and `set(data[])`
 replaces a resource's tags.
 
-## Platform Support taxonomy
+## Shared Support tags
 
-Tags default to `scope: "personal"` for existing User/Member/Organization consumers.
-Support creates `scope: "support"` Tags without a personal or Organization owner,
-then validates that scope when assigning them to `support.case`. Only platform
-admins manage this shared taxonomy through the Support service/API. Ordinary
-owner-filtered Tag lists and links do not expose it. Include the additive
-`tags.scope` column (`text NOT NULL DEFAULT 'personal'`) when upgrading an
-existing consumer. See
-[Auth lifecycle, File seal columns, and Tag scope in 0.46.0](/guides/v0.46.0-lifecycle-columns-migration).
+Personal tags follow their owner’s grants. Support uses a separate
+`scope: "support"` for its platform-wide taxonomy. Platform admins manage
+these tags through [Support](../support/index.md). Ordinary Tag lists return
+the personal scope. Set `namespace` or `grants` on the module instance when
+your app uses another router name or permission map.

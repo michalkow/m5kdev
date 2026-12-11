@@ -1,35 +1,14 @@
 ---
-sidebar_position: 8
+sidebar_label: Notifications
 ---
 
-# Notification module
+# Notify a member
 
-The Notification module is a Core Module. It persists an inbox instance per
-Member, delivers optional outbound Channels (web push, mobile push, email), and
-records every outbound attempt. Devices stay personal (UserId). Inbox and
-preferences are org-scoped (MemberId).
+Deliver a message to a member’s inbox. Offer push or email when someone needs to hear about a change after leaving the app.
 
-Use it when the product needs in-app Notifications for the active Organization,
-optional delayed push/email, and per-Membership mutes. Do not use it as a
-generic event bus — that is [Server events](/modules/server-events). Do not use
-it as EmailModule — Notification may call EmailModule for the email Channel.
+## Declare a kind {#shared-contract}
 
-## Package map
-
-| Package | What it owns |
-| --- | --- |
-| `@m5kdev/commons` | Channels, kinds, platforms, Zod schemas for devices, inbox instances, preferences, and send logs. |
-| `@m5kdev/backend` | `NotificationModule`: tables, repository, service, jobs, tRPC. |
-| `@m5kdev/frontend` | `useNotificationInbox`, `useNotificationPreferences`, inbox query keys and Server event invalidation. |
-| `@m5kdev/web-ui` | Inbox popover/sidebar bar, preferences UI, `useWebPush`. |
-| `@m5kdev/expo` | `useNativePush` and a React Native inbox list. |
-
-`AppShell` does not import Notification. The app mounts inbox chrome in sidebar
-`content` (or an equivalent slot).
-
-## Shared contract
-
-Kinds live in the app Shared package, not in a database table:
+Give each kind a stable id in the app’s shared package. Start with one inbox channel:
 
 ```ts
 import type { NotificationKind } from "@m5kdev/commons/modules/notification/notification.constants";
@@ -42,64 +21,14 @@ export const NOTIFICATION_KINDS = [
 ] as const satisfies readonly NotificationKind[];
 ```
 
-| Field | Meaning |
-| --- | --- |
-| `id` | Stable kind string. Preferences and `send({ kind })` use this. |
-| `defaultChannels` | Offered Channels. Missing preference means on. |
-| `delays` | Optional `webPushMs` / `mobilePushMs` / `emailMs`. Defaults: 2 min / 5 min / 15 min. |
-| `emailTemplate` | EmailModule template key. Required for the email Channel to succeed. |
+Add `new NotificationModule({ kinds: NOTIFICATION_KINDS })` from
+`@m5kdev/backend/modules/notification/notification.module` to an app with
+Auth, Workflow and Redis. Export the notification tables in the app schema
+and apply the app migration locally. Unknown kinds are rejected.
 
-Channels: `in-app`, `web-push`, `mobile-push`, `email`. In-app is inbox
-visibility at send time, not whether the instance exists. Server event is not a
-Channel.
+## Send the message {#send-orchestration}
 
-Starter re-exports commons from
-`apps/shared/src/modules/notification/notification.schema.ts` and declares kinds
-in `notification.constants.ts`.
-
-## Backend
-
-### Registration
-
-```ts
-import { createBackendApp } from "@m5kdev/backend/app";
-import { NotificationModule } from "@m5kdev/backend/modules/notification/notification.module";
-import { WorkflowModule } from "@m5kdev/backend/modules/workflow/workflow.module";
-import { NOTIFICATION_KINDS } from "@starter-app/shared/modules/notification/notification.constants";
-
-createBackendApp(config, [
-  new WorkflowModule({ /* queues */ }),
-  new NotificationModule({ kinds: NOTIFICATION_KINDS }),
-]);
-```
-
-`dependsOn`: `auth`, `workflow`. `optionalDependsOn`: `email` (needed only for
-the email Channel). Pass `kinds` into the module; the service rejects unknown
-kind ids.
-
-Feature flag: CLI `notifications` (experimental). Starter gates table exports,
-`NotificationModule`, web Router, sidebar inbox chrome, prefs nav, and Shared
-kinds with `// m5k:notifications:` markers. CLI `paths` for this id stay empty.
-
-### Tables
-
-Export these from App schema when the feature is on:
-
-| Table | Key | Role |
-| --- | --- | --- |
-| `notification_devices` | UserId | Push endpoint (web subscription or native token). |
-| `notifications` | MemberId (+ UserId for delivery) | Inbox instance. Always inserted on `send`. |
-| `notification_preferences` | MemberId + kind + channel | Mute rows only (presence = off). |
-| `notification_send_logs` | UserId; optional Device | One outbound attempt per Device or email send. |
-
-Inbox list is that Membership (active Organization), not a merge across
-Organizations. Devices stay on UserId so one browser/phone serves every
-Membership.
-
-### Send orchestration
-
-Call `NotificationService.send` from the service that owns the use case. There
-is no product tRPC for send (only admin `sendTest`).
+In the service that owns the event, send to a live member:
 
 ```ts
 await this.service.notification.send({
@@ -112,34 +41,65 @@ await this.service.notification.send({
 });
 ```
 
-1. Resolve the kind. Unknown id → `BAD_REQUEST`.
-2. Load the active Membership. Missing/soft-deleted → `NOT_FOUND`.
-3. Arm Channels: kind defaults ∩ requested ∩ not muted.
-4. Insert the instance. `visibleInInbox` is whether `in-app` is armed. Later
-   preference changes do not hide or reveal existing rows.
-5. `userEmit` `{ resource: "notification", id, change: "created", organizationId }`.
-6. Enqueue delayed jobs for armed outbound Channels (`notification.webPush`,
-   `notification.mobilePush`, `notification.email`). Job payload is
-   `{ notificationId }`; email may additionally carry an approved `experienceId`.
+`send` creates an instance for that membership. The member’s channel preferences
+at send time determine inbox visibility and scheduled deliveries. A later mute
+affects future messages. Delayed jobs skip a read notification or a channel
+already delivered. Web and mobile device registrations belong to the user.
 
-Outbound jobs no-op if the Member already marked the instance read, if the
-Channel was not armed, or if that Channel already has a send log / stamp.
-First successful web push, mobile push, and email stamp `webPushedAt` /
-`mobilePushedAt` / `emailedAt`. Permanent token failures disable the Device.
+| Optional channel | Configure |
+| --- | --- |
+| `web-push` | VAPID public and private keys, subject and a service worker. Default delay 2 minutes. |
+| `mobile-push` | APNs or FCM credentials. Default delay 5 minutes. |
+| `email` | An Email template named by the kind. Default delay 15 minutes. |
 
-For explicit Experience registries, an entered-Experience producer may supply
-`experienceId` to `send`. Email validates that reference before insertion and the
-worker resolves it again at delivery; invalid/removed references never fall back.
-Without a reference, EmailModule's communication policy selects from trusted
-`notification.email` event/Notification/User/Member/Organization ids. The worker
-loads the current matching Membership and User before selection, then uses the
-current email and locale. `data` is not authority. Missing policy/invalid context
-records a failed email send. Existing three-argument custom senders and standalone
-registry-free EmailService retain their public contract.
+Set `delays.webPushMs`, `mobilePushMs` or `emailMs` on a kind to adjust the
+schedule. For product-specific mail, pass the approved `experienceId` when
+sending or configure an [Email communication policy](../email/index.md).
+The worker reloads the member and recipient before delivery.
 
-Do not wrap `send` in a pass-through on another service.
+## Read the inbox and preferences {#frontend}
 
-### tRPC procedures
+Hooks live in `@m5kdev/frontend`. There is no `NotificationProvider`.
+
+```ts
+import { useNotificationInbox } from "@m5kdev/frontend/modules/notification/hooks/useNotificationInbox";
+import { useNotificationPreferences } from "@m5kdev/frontend/modules/notification/hooks/useNotificationPreferences";
+```
+
+`useNotificationInbox` lists `listMyInbox` keyed by `activeOrganizationId`,
+marks read, and registers `useServerEventHandler` for
+`resource: "notification"` (org-tagged; ignored when the active Organization
+does not match). Compose `ServerEventProvider` as in
+[Server events](/modules/server-events) — the inbox hook does not replace that
+provider.
+
+`useNotificationPreferences` lists and sets mutes for the active Membership.
+
+## Display the web inbox {#web-ui}
+
+| Component | Use |
+| --- | --- |
+| `NotificationSidebarInbox` | Sidebar chip/bar (bell only when collapsed). Optional `enablePush` slot and `renderRow`. |
+| `NotificationInbox` | Icon-button popover (header). Same `enablePush` / `renderRow`. |
+| `NotificationInboxPanel` | Shared list body. |
+| `NotificationPreferences` | Per-kind Channel switches. Pass `kinds` and `offerEmail`. |
+
+Web push subscribe: `useWebPush` from `@m5kdev/web-ui/hooks/useWebPush`. Pass
+`vapidPublicKey.queryOptions()` and `registerDevice.mutationOptions()`. Starter
+hides the CTA after `flowStatus === "done"` (`StarterWebPush`).
+
+## Display the Expo inbox {#expo}
+
+```ts
+import { useNativePush } from "@m5kdev/expo/hooks/useNativePush";
+import { NotificationInbox } from "@m5kdev/expo/modules/notification/components/NotificationInbox";
+```
+
+`useNativePush` registers an iOS/Android Device (UserId). The inbox list uses
+the same frontend hook as web. Expo has no Server event provider in this
+release — navigate away and back, or refetch, to pick up new rows.
+
+## Procedures and access {#trpc-procedures}
 
 | Procedure | Auth | Description |
 | --- | --- | --- |
@@ -158,7 +118,7 @@ Grants: Device procedures use user-scope `"own"` on UserId. Inbox and
 preferences use organization-scope `"own"` on MemberId
 (`defaultNotificationGrants`).
 
-### Providers and environment
+## Delivery credentials {#providers-and-environment}
 
 | Channel / provider | Configuration |
 | --- | --- |
@@ -170,69 +130,17 @@ preferences use organization-scope `"own"` on MemberId
 Delivery jobs need Redis (same as Workflow). A single in-process server without
 Redis will not run delayed push/email.
 
-## Frontend
+## Storage reference {#tables}
 
-Hooks live in `@m5kdev/frontend`. There is no `NotificationProvider`.
+Export these from App schema when the feature is on:
 
-```ts
-import { useNotificationInbox } from "@m5kdev/frontend/modules/notification/hooks/useNotificationInbox";
-import { useNotificationPreferences } from "@m5kdev/frontend/modules/notification/hooks/useNotificationPreferences";
-```
+| Table | Key | Role |
+| --- | --- | --- |
+| `notification_devices` | UserId | Push endpoint (web subscription or native token). |
+| `notifications` | MemberId (+ UserId for delivery) | Inbox instance. Always inserted on `send`. |
+| `notification_preferences` | MemberId + kind + channel | Mute rows only (presence = off). |
+| `notification_send_logs` | UserId; optional Device | One outbound attempt per Device or email send. |
 
-`useNotificationInbox` lists `listMyInbox` keyed by `activeOrganizationId`,
-marks read, and registers `useServerEventHandler` for
-`resource: "notification"` (org-tagged; ignored when the active Organization
-does not match). Compose `ServerEventProvider` as in
-[Server events](/modules/server-events) — the inbox hook does not replace that
-provider.
-
-`useNotificationPreferences` lists and sets mutes for the active Membership.
-
-## Web UI
-
-| Component | Use |
-| --- | --- |
-| `NotificationSidebarInbox` | Sidebar chip/bar (bell only when collapsed). Optional `enablePush` slot and `renderRow`. |
-| `NotificationInbox` | Icon-button popover (header). Same `enablePush` / `renderRow`. |
-| `NotificationInboxPanel` | Shared list body. |
-| `NotificationPreferences` | Per-kind Channel switches. Pass `kinds` and `offerEmail`. |
-
-Web push subscribe: `useWebPush` from `@m5kdev/web-ui/hooks/useWebPush`. Pass
-`vapidPublicKey.queryOptions()` and `registerDevice.mutationOptions()`. Starter
-hides the CTA after `flowStatus === "done"` (`StarterWebPush`).
-
-## Expo
-
-```ts
-import { useNativePush } from "@m5kdev/expo/hooks/useNativePush";
-import { NotificationInbox } from "@m5kdev/expo/modules/notification/components/NotificationInbox";
-```
-
-`useNativePush` registers an iOS/Android Device (UserId). The inbox list uses
-the same frontend hook as web. Expo has no Server event provider in this
-release — navigate away and back, or refetch, to pick up new rows.
-
-## App-level flow
-
-1. Declare kinds in Shared. Register `NotificationModule({ kinds })` and export
-   the four tables from App schema. Generate Drizzle migrations locally.
-2. Web: mount `NotificationSidebarInbox` in sidebar content (not in `AppShell`).
-   Pass `enablePush` only when this browser is not registered. Add
-   `/notifications` with `NotificationPreferences`.
-3. Expo: a notifications screen with native push CTA + inbox list.
-4. From domain services, `send({ memberId, kind, title, body })`.
-5. Worker + Redis for delayed outbound Channels. VAPID (and APNs/FCM) only if
-   those Channels are offered.
-
-Upgrade from device-only Notification:
-[Notification inbox in 0.36.0](/guides/v0.36.0-notification-inbox-migration).
-
-## Related docs
-
-- [Server events](/modules/server-events)
-- [Email](/modules/email)
-- [Workflow](/modules/workflow)
-- [App shell](/modules/app)
-- [Organizations and members](/guides/organizations-and-members)
-- [Notification inbox in 0.36.0](/guides/v0.36.0-notification-inbox-migration)
-- [Email preview gate in 0.36.0](/guides/v0.36.0-email-preview-gate-migration)
+Inbox list is that Membership (active Organization), not a merge across
+Organizations. Devices stay on UserId so one browser/phone serves every
+Membership.

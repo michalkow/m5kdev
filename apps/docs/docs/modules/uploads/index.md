@@ -1,23 +1,16 @@
 ---
-sidebar_position: 22
+sidebar_label: Temporary storage
 ---
 
-# Uploads directory
+# Temporary upload storage
 
-Uploads is a runtime working directory, not a Backend Module.
-`packages/backend/src/modules/uploads/` is where backend services write files at
-runtime.
+Use a File id for content your app needs after the current process or deployment ends.
 
-## Who writes here
+| Content | Location and lifetime |
+| --- | --- |
+| Local File uploads | With `APP_ENV=local`, the File module writes objects under the OS temporary directory in `m5kdev-file-s3` and serves a local S3-compatible route. |
+| Deployed File uploads | The [File module](../file/backend.md) writes to the configured S3-compatible bucket. |
+| Converted media | The [Video module](../video/index.md) creates an `uploads` working directory for its ffmpeg output. Its service returns a local path. |
 
-- The [file Core Module](/modules/file) local upload route stores browser uploads
-  here before they are served or pushed to S3.
-- The [video Optional Backend Module](/modules/video) writes ffmpeg outputs (trims, WAV/MP3
-  conversions) here.
-
-## Operational notes
-
-- The directory is created automatically on startup.
-- Contents are transient runtime artifacts; do not commit them and do not rely
-  on them surviving deploys. Durable storage belongs in S3 via the
-  [file module](/modules/file).
+For a media export that users can download later, read the converted bytes
+and persist them with File before handing the result to the user.

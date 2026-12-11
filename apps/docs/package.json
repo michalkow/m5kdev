@@ -2,7 +2,6 @@
   "name": "m5kdev-docs",
   "version": "0.2.2",
   "private": true,
-  "type": "module",
   "scripts": {
     "build": "docusaurus build",
     "check-types": "tsc --noEmit",

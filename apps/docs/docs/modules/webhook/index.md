@@ -1,66 +1,44 @@
 ---
-sidebar_position: 25
+sidebar_label: Inbound callbacks
 ---
 
-# Inbound callback module
+# Wait for an inbound callback
 
-Inbound callback is a Core Module for one-shot inbound callbacks: it mints a
-callback URL, waits for an external system to hit it, and resolves with the
-delivered payload. The module id and table stay `webhook`.
+Give an external service a one-time URL and wait for it to POST a result. The module id is `webhook`. Stripe subscription events have their own route in [Billing](../billing/index.md#http-routes).
 
-This is not Stripe Subscription sync. Stripe Billing hooks stay on
-[Billing](/modules/billing) (`POST /webhook` with `STRIPE_WEBHOOK_SECRET`).
+## Request a callback
 
-## Package map
-
-| Package | What it owns |
-| --- | --- |
-| `@m5kdev/backend` | `WebhookModule`: `webhook` table, constants, DTOs, repository, `WebhookService`, Express callback route. |
-
-## Registration
+Register `new WebhookModule()` from
+`@m5kdev/backend/modules/webhook/webhook.module` and include the webhook
+table in the app schema. Configure `WEBHOOK_SECRET` for unnamed callbacks.
 
 ```ts
-import { createBackendApp } from "@m5kdev/backend/app";
-import { WebhookModule } from "@m5kdev/backend/modules/webhook/webhook.module";
-
-createBackendApp(config, [new WebhookModule("/webhook")]);
-// Named Inbound Callbacks: new WebhookModule("/webhook", { adobe: process.env.ADOBE_CALLBACK_SECRET! })
+const result = await this.service.webhook.waitForRequest<unknown>(
+  async (callbackUrl) => { await provider.startExport({ callbackUrl }); },
+  120,
+);
+if (result.isErr()) return result;
+const payload = result.value;
 ```
 
-`mountPath` defaults to `/webhook`. The second argument is the name→secret map
-for Named Inbound Callbacks.
+Here `provider.startExport` is the app’s external provider call. The module
+creates a waiting row and supplies the URL. The result contains the posted
+payload or a framework error if delivery fails or times out. Validate the
+payload before using it. The default timeout is 60 seconds.
 
-## How it works
+## Authenticate the delivery
 
-1. A service calls `waitForRequest<T>(callback, timeoutSec?, { name?, secret? })`.
-   The module creates a pending `webhook` row and passes a callback URL (including
-   `?token=`) to your `callback` function, which triggers the external system.
-2. The external system POSTs to that URL. The route accepts the token from
-   `Authorization: Bearer` when present, otherwise from the `token` query param.
-3. `waitForRequest` resolves with a `ServerResult` of the typed payload, or an
-   error after `timeoutSec` (default 60s). It does not reject the Promise.
+Use the URL as supplied, including its token, or use the expected token in
+the Authorization bearer header. A row-specific secret takes precedence.
+For a named wait, configure the name in the constructor’s second argument.
+An unnamed wait uses `WEBHOOK_SECRET`. The chosen credential must exist
+when the URL is created.
 
-This request/response-over-webhook pattern is what the
-[Clay module](/modules/clay) builds on. Clay stays untyped in 1.0: those waits
-use `WEBHOOK_SECRET` as the token (and embed it in `?token=`).
+The default path is `/webhook/{id}` on the app's API origin. For a local
+tunnel, set `NGROK_LOCALHOST_TUNNEL`. An unknown row or invalid token gets
+HTTP 401. A valid token for an already completed row gets HTTP 409.
 
-### Credentials (exclusive; no cascade)
-
-| Row | Token must equal |
-| --- | --- |
-| `secret` set | that row secret |
-| `name` set, no secret | `secrets[name]` from the module constructor (unknown name fails at mint) |
-| neither | `WEBHOOK_SECRET` (unset fails at mint) |
-
-The minted URL origin is `NGROK_LOCALHOST_TUNNEL` if set, otherwise Kernel
-`app.urls.api`. The path is the module `mountPath` plus `/{id}`.
-
-Only `WAITING` rows can be completed. A matching token on a non-waiting row
-returns 409. A missing row or wrong token returns 401. In-process
-`completed(id, payload)` stays callable without the token and still requires
-`WAITING`.
-
-## Service API
+## Service reference
 
 | Method | Description |
 | --- | --- |
@@ -68,7 +46,4 @@ returns 409. A missing row or wrong token returns 401. In-process
 | `completed(id, payload)` | Mark a waiting Inbound callback completed with its payload |
 | `receive({ id, token, payload })` | HTTP path: verify the exclusive token, then complete |
 
-## Related
-
-- [Inbound callback secrets in 0.37.0](/guides/v0.37.0-inbound-callback-secrets-migration)
-- [Clay](/modules/clay)
+[Enrich rows with Clay](../clay/index.md) uses this callback flow.

@@ -1,37 +1,31 @@
 ---
-sidebar_position: 24
+sidebar_label: Video
 ---
 
-# Video module
+# Trim video and extract audio
 
-The video module wraps ffmpeg for common media transformations on uploaded
-audio/video files — trimming and audio extraction for features like
-transcription.
+Use the optional Video module when a service needs a local media file in another format.
 
-## Package map
+## Trim a clip
 
-| Package | What it owns |
-| --- | --- |
-| `@m5kdev/module-video` | `VideoModule` and `VideoService` (ffmpeg-based). |
-
-## Usage
+Pin `@m5kdev/module-video` to the framework release, import `VideoModule` from
+that package and register `new VideoModule()` in the backend module array.
+With its `video` service injected, extract seconds 5 through 15:
 
 ```ts
-import { createBackendApp } from "@m5kdev/backend/app";
-import { VideoModule } from "@m5kdev/module-video";
-
-createBackendApp(config, [new VideoModule()]);
+const clip = await this.service.video.cut(inputPath, 5, 15);
+if (clip.isErr()) return clip;
+const outputPath = clip.value;
 ```
 
-Files are processed in an `uploads/` working directory. Set `FFMPEG_PATH` if
-ffmpeg is not on the system path.
+Each operation returns the local output path as a Result. Keep the working
+directory writable. Save the bytes to [File](../file/index.md) for a durable download.
 
-## Service API
-
-| Method | Description |
+| Method | Output |
 | --- | --- |
-| `cut(file, start, end)` | Trim a media file to the given time range |
-| `webmToWav(input, hz?)` | Convert WebM audio to WAV (default 48 kHz) — the format `AIService.generateTranscript` expects |
-| `extractAudioMp3(input, kbps?, streamIndex?)` | Extract an audio track to MP3 |
+| `cut(file, start, end)` | MP4 between the two times in seconds. A negative start or an end at or before the start returns `BAD_REQUEST`. |
+| `webmToWav(input, hz?)` | Stereo PCM WAV. The default sample rate is 48,000 Hz. |
+| `extractAudioMp3(input, kbps?, streamIndex?)` | MP3. Defaults to 192 kbps and audio stream 0. |
 
-All methods return `ServerResultAsync<string>` with the output file path.
+If conversion cannot start, check the ffmpeg executable. The module checks
+`FFMPEG_PATH`, then its bundled binary, then `ffmpeg` on PATH.

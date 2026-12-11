@@ -1,21 +1,25 @@
 ---
-sidebar_position: 5
+sidebar_label: App shell
 ---
 
-# App shell
+# Set up the app shell
 
-App shell is a Shared-contract / UI surface, not a Backend Module. It is the
-frontend composition root: app-wide configuration, the typed tRPC client +
-TanStack Query provider, role helpers, and the reusable shell/sidebar UI.
+Mount the shared providers once so feature screens use the same product identity, session, router and query client.
 
-## Package map
+## Connect the browser
 
-| Package | What it owns |
-| --- | --- |
-| `@m5kdev/frontend` | `AppConfigProvider`, `loadExperience`, `AppTrpcQueryProvider`, `ServerEventProvider`, `useAppConfig`, `useAppTrpc`, `useAppRoles`, `useRoleLabel`, locale utilities. |
-| `@m5kdev/web-ui` | `AppShell`, `AppLoader`, `AppSidebar` (+ header, content, invites, user sections). |
+1. Place `NuqsAdapter` and `BrowserRouter` in the app root. Compose global
+   providers in `Providers.tsx`.
+2. Make the product configuration available with `AppConfigProvider`.
+   `AppTrpcQueryProvider` supplies the typed query client and `AuthProvider`
+   supplies the session.
+3. Put `ServerEventProvider` inside the Auth and query providers when a browser
+   screen needs to refresh after background work. [Server events](../server-events/index.md)
 
-## App configuration
+Use the app’s exported `AppRouter` type on the frontend so query inputs and
+outputs follow the server as they change.
+
+## Configure a single product {#app-configuration}
 
 `AppConfigProvider` carries the values every module UI needs:
 
@@ -38,7 +42,7 @@ resolve the role config (shared with the backend via
 `createBackendApp({ app: { roles } })`) into assignable role lists and localized
 labels.
 
-## Experiences
+## Select an Experience by domain {#experiences}
 
 An Experience is a product's public presentation under a configured domain:
 product identity, Brand Profile, and canonical web/API origins. It is independent
@@ -112,26 +116,7 @@ selected Experience. Module-specific contracts:
 - [Notification](/modules/notification)
 - [Workflow](/modules/workflow#experience-references-in-delayed-communication)
 
-## tRPC client
-
-`AppTrpcQueryProvider` wires the typed tRPC client (parameterized by your app's
-exported `AppRouter` type) together with the TanStack Query client.
-`useAppTrpc()` returns the typed client inside components.
-
-## Provider order
-
-Follow the app shell pattern from AGENTS.md: `NuqsAdapter` + `BrowserRouter` +
-`Providers.tsx`, where `Providers.tsx` composes `AppConfigProvider`,
-`AppTrpcQueryProvider`, `AuthProvider`, and any other global providers. Do not
-mount feature-level global providers ad hoc.
-
-`ServerEventProvider` belongs inside `AuthProvider` + `AppTrpcQueryProvider`
-(it needs the session and the query client). Register handlers that invalidate
-queries when a Workflow job (or other background work) finishes. The acting User
-already receives tRPC mutation results; those writes do not need an SSE. See
-[Server events](/modules/server-events).
-
-## Shell UI
+## Render the navigation {#shell-ui}
 
 `@m5kdev/web-ui` ships the application chrome:
 
@@ -143,7 +128,7 @@ already receives tRPC mutation results; those writes do not need an SSE. See
   `AppSidebarInvites` (pending organization invitations), and `AppSidebarUser`
   (user menu).
 
-## Branded SPA documents
+## Serve a branded page {#branded-spa-documents}
 
 Opt into a host-selected document when one compiled SPA serves multiple Experiences:
 
@@ -190,7 +175,7 @@ missing assets and reserved framework paths never fall back to HTML. Use
 `spa.exclude` for additional application HTTP prefixes. Set `metadata: false`
 inside `document` only when the application owns document metadata itself.
 
-## Appearance before first paint
+## Apply the saved theme before first paint {#appearance-before-first-paint}
 
 `createAppearanceScript` from `@m5kdev/web-ui/appearance` produces a standalone,
 blocking head script. Insert it before the app bundle, using your document's CSP

@@ -10,6 +10,12 @@ application upgrade without comparing the whole framework or starter by hand.
 Do not produce a guide from memory or from a prose summary alone. Inspect the
 actual framework, dependency catalog, starter, root templates, and release diff.
 
+For current framework guides and API reference, follow
+[Document a module](guides/module-documentation.md). Add new pages to the
+framework sidebar and link them from the relevant guide, module or package
+index. For a migration, add the release and guide to `upgrades.md`; the
+sidebar discovers migration filenames automatically.
+
 ## File naming and versioning
 
 - Create each new guide at

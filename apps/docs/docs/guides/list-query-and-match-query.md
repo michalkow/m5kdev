@@ -1,118 +1,45 @@
 ---
-sidebar_position: 9
+sidebar_label: Query a collection
 ---
 
-# List query and Match query
+# Query a collection
 
-List endpoints share pagination, sort, and global search (`page`, `limit`,
-`sort`, `order`, `q`). Predicates come in **two parallel stacks**. Pick one per
-Procedure. Do not mix them on the same call.
+Use List query for table controls and Match query for column predicates and nested groups. Both contracts take page, limit, sort, order and search text and return a page of rows and a total count.
 
-| | List query | Match query |
-| --- | --- | --- |
-| Predicates | `filters`: QueryFilter clauses | `match`: a QueryMatch object |
-| Repository | `queryList` / `queryFind` | `matchList` / `matchFind` |
-| Procedure step | `.addFilters` | `.addMatch` |
-| DTO input | `createZodSchemas(table).input.list` (`querySchema`) | `createZodSchemas(table).input.matchList` (`matchQuerySchema`) |
-| Who writes it | Table UI, URL state (`nuqs`) | Services, Repositories, and table hooks that emit a converted QueryMatch |
+## Filter a table {#list-query}
 
-Table UI and URL state stay QueryFilters. Hooks also emit a QueryMatch so a
-Procedure can opt into Match query without a second hook.
-
-Decision record: ADR-0002 (`docs/adr/0002-querymatch-distinct-from-queryfilter.md`).
-
-Opt-in steps for an existing Procedure:
-[Match query migration](/guides/v0.33.0-match-query-migration).
-
-## List query
-
-A QueryFilter is a UI clause:
+To show published posts, send a filter clause as part of the list input:
 
 ```ts
-{
-  columnId: "status",
-  type: "enum",
-  method: "equals",
-  value: "published",
-}
+const publishedPosts = {
+  page: 1,
+  limit: 20,
+  filters: [{ columnId: "status", type: "enum", method: "equals", value: "published" }],
+};
 ```
 
-`greater_than` / `less_than` are inclusive (`gte` / `lte`). Date `after` is
-start of that UTC day. Unknown `columnId` values are skipped. This dialect is
-unchanged.
+List procedures accept `createZodSchemas(table).input.list` and call
+`queryList` or `queryFind`. Scope the request with `.addFilters` or
+`.addContextFilter`. An unknown filter column is skipped.
 
-## Match query
-
-A QueryMatch is a Mongo-style object keyed by column. `{ status: "published" }`
-means `$eq`. Values are a scalar, an operator map, or `$and` / `$or` / `$not`
-groups.
+## Match columns and groups {#match-query}
 
 ```ts
-{
-  status: "published",
-  age: { $gt: 18 },
-  $or: [{ memberId: actor.memberId }, { featured: true }],
-}
+const input = {
+  match: {
+    status: "published",
+    $or: [{ memberId: actor.memberId }, { featured: true }],
+  },
+};
 ```
 
-Field keys AND with each other and with a sibling `$or`. There is no `$nor`.
-Unknown columns, unknown `$` operators, and malformed payloads (for example
-`$in` of a non-array) fail the query with `BAD_REQUEST`. Empty or missing
-`match` is a no-op (same as empty `filters`).
+This selects published rows that also satisfy at least one of the two branches.
+Sibling keys combine with AND. Use `$and` or `$or` with a nonempty array.
+Wrap a group or a field operator in `$not` to negate it. A missing or empty
+`match` imposes no predicates. Unknown columns, operators and malformed
+operands return `BAD_REQUEST`.
 
-### SQL operators
-
-| Operator | Meaning |
-| --- | --- |
-| `$eq` / shorthand `{ field: value }` | Equality. `{ field: null }` and `{ field: { $eq: null } }` → `IS NULL` |
-| `$ne` | Not equal. `{ $ne: null }` → `IS NOT NULL` |
-| `$gt` `$gte` `$lt` `$lte` | Comparisons. `$gt` / `$lt` are **strict**. Dates are instants, not day bounds |
-| `$in` `$nin` | SQL `IN` / `NOT IN`. Empty `$in` matches no rows. Always SQL `IN`, including on json columns |
-| `$exists` | `true` → `IS NOT NULL`, `false` → `IS NULL` |
-| `$like` | SQL `LIKE` with the caller’s `%` / `_` |
-
-### UI operators
-
-These keep today’s QueryFilter SQL so a converted table filter does not change
-rows. `$greater_than` is **not** `$gt`.
-
-| Operator | QueryFilter method | Notes |
-| --- | --- | --- |
-| `$contains` `$starts_with` `$ends_with` | `contains` / `starts_with` / `ends_with` | `LIKE %v%` / `v%` / `%v` |
-| `$greater_than` `$less_than` | `greater_than` / `less_than` | Inclusive (`gte` / `lte`) |
-| `$on` `$before` `$after` `$between` | date methods | UTC day bounds. `$between: [from, to]` |
-| `$oneOf` | `oneOf` | SQL `IN`, except json columns use JSON `LIKE` tokens |
-| `$intersect` | `intersect` | `{ endColumnId, from, to }` on the **start** column |
-| `$isEmpty` `$isNotEmpty` `$is_null` `$is_not_null` | same names | Flags: `{ $isEmpty: true }` (`false` inverts where that already makes sense) |
-
-jsonArray QueryFilter `equals` converts to `$eq` with an array. Apply treats
-that as AND of JSON likes. `$in` on json is still SQL `IN` — usually wrong for
-that column; use `$oneOf` when you want token match.
-
-### Groups and `$not`
-
-```ts
-{ $and: [{ status: "published" }, { age: { $gte: 18 } }] }
-{ $or: [{ status: "draft" }, { memberId: "m1" }] }
-{ $not: { status: "draft" } }
-{ age: { $not: { $gt: 18 } } }
-```
-
-`$and` / `$or` are non-empty arrays of QueryMatches. `$not` wraps a field
-operator map or a whole QueryMatch. Multiple operators on one field AND
-together: `{ age: { $gte: 18, $lte: 65 } }`.
-
-## Converter
-
-`queryFiltersToMatch` in `@m5kdev/commons/modules/schemas/queryMatch` **renames**
-methods (`contains` → `$contains`, `equals` → `$eq`). It does not bake start of
-day or `greater_than` → `$gte`. `matchList` applies UI-operator semantics from
-the Drizzle column.
-
-There is no QueryMatch → QueryFilter converter. `$or` and strict `$gt` have
-nowhere to go.
-
-## Authoring a Match query Procedure
+## Scope a Match procedure {#authoring-a-match-query-procedure}
 
 ```ts
 list = this.procedure("list")
@@ -130,25 +57,30 @@ list = this.procedure("list")
   );
 ```
 
-`.addMatch` runs once per Procedure (same uniqueness as `.addFilters`). The
-resolver receives the usual Procedure args plus `match`, defaulting to `{}`,
-and **returns the whole next QueryMatch**. There is no automatic merge; spread
-order is yours. Resolver `ServerError`s fail the Procedure.
+The resolver returns the complete next predicate. In the example the service
+sets the member id after spreading the request, so the caller cannot override
+ownership. Use `input.matchList` and `matchList` or `matchFind` for this path.
+Both repository contracts support transactions, soft deletion and global search.
 
-`.addContextFilter` stays List query only. Scope Match query with `.addMatch`.
+## Operator reference
 
-`matchList` / `matchFind` take the same options as `queryList` / `queryFind`
-(`conditions`, column pick, `globalSearchColumns`, `showDeleted`, `tx`). Soft
-delete and `q` behave the same.
+| Need | Match operator and behavior |
+| --- | --- |
+| Equality or inequality | A scalar or `$eq`, or `$ne`. Null compares as SQL `IS NULL` or `IS NOT NULL`. |
+| Ordered comparison | `$gt`, `$gte`, `$lt`, `$lte`. Dates are instants. Multiple operators on a field combine with AND. |
+| Membership in a list of scalar values | `$in`, `$nin` use SQL IN and NOT IN. Empty `$in` matches no rows. |
+| Presence | `$exists: true` selects non-null fields. |
+| Pattern | `$like` accepts caller-supplied SQL wildcards. `$contains`, `$starts_with` and `$ends_with` express UI text filters. |
+| UI number or date filters | `$greater_than` and `$less_than` include the boundary. `$on`, `$before`, `$after` and `$between` use UTC day bounds. |
+| Array or JSONB membership | `$eq` with a string array requires all values. `$oneOf` matches any supplied string, using native array overlap or JSONB containment. |
+| Range overlap | `$intersect: { endColumnId, from, to }` on the start column. |
+| Empty or null fields | `$isEmpty`, `$isNotEmpty`, `$is_null`, `$is_not_null` use boolean flags. |
 
-## Table hooks
+## Connect the table {#table-hooks}
 
-`useQueryWithParams` (and therefore `useNuqsTable`) still merges
-`additionalFilters` as QueryFilters for URL and table widgets. It also sets
-`match: queryFiltersToMatch(mergedFilters)`.
-
-The hook payload is a **superset**. List Zod (`querySchema` / `input.list`)
-strips `match`. Match Zod (`matchQuerySchema` / `input.matchList`) strips
-`filters`. The Procedure you wired decides which stack runs.
-
-Do not put QueryMatch in the URL.
+The [table hooks](../modules/table/index.md) keep QueryFilters in URL state.
+They merge additional filters and use `queryFiltersToMatch` to derive a
+`match` object. The procedure's Zod schema strips the unused predicate field.
+The converter preserves UI semantics. For example, `greater_than` becomes
+`$greater_than`, which includes the boundary. There is no reverse conversion
+for nested groups and strict comparisons.

@@ -1,22 +1,17 @@
 ---
-sidebar_position: 2
+sidebar_label: Expo screen
 ---
 
-# Guest Support in Expo
+# Add guest Support to Expo
 
-`SupportChat` is a reusable native screen for an operator-enabled [guest Support
-product](./index.md#guest-support-without-a-local-user). It needs no Auth, tRPC,
-TanStack Query, Router or web UI provider. It does not create a local User or sign
-in against the external product. Existing signed-in clients continue to use the
-[User API](./standalone-clients.md#sign-in-and-call-the-api).
+Mount SupportChat in a native screen to let customers return to their private conversations on this device. The backend operator must first [enable a guest product](./index.md#guest-support-without-a-local-user).
 
-## Add the screen
+## Mount the screen {#add-the-screen}
 
-Install `@m5kdev/expo` and its matching framework release. Use the dedicated
-component subpath, which imports only React, React Native and the shared Support
-contracts. This avoids loading the notification integration or web frontend.
-React 19 is supported; retain the Expo-compatible React/React Native versions in
-the consuming app.
+Install `@m5kdev/expo` at the matching framework version. The example uses
+`expo-secure-store` to implement the storage adapter. Supply the API origin,
+product key and a stable scope for the active local account. Pass the screen’s
+focus state so polling pauses when the customer leaves.
 
 ```tsx
 import {
@@ -89,7 +84,7 @@ See [Expo SecureStore persistence and backup rules](https://docs.expo.dev/versio
 Messages and files are stored by the support service; only the private access
 credential is retained on this device. Do not copy it into synchronized storage.
 
-## Customer flow and synchronization
+## Follow a conversation {#customer-flow-and-synchronization}
 
 The screen lists retained Cases and offers **New conversation**, message history,
 **Older messages**, **Latest messages**, **More conversations**, replies and
@@ -124,7 +119,7 @@ storage adapter controls reinstall persistence, as described above. Once guest
 access expires, public replies and automation stop for that history; staff retain
 authorized access to its existing records.
 
-## Attachments and external links
+## Handle attachments and links {#attachments-and-external-links}
 
 Supply `pickAttachments` to show **Attach files** after the first message creates
 a Case. The pending draft may contain at most five files in total, each at most
@@ -169,7 +164,7 @@ handling, system handoff notices and the configured human reply expectation are
 visible in the conversation. Translation originals remain available when the
 published wording differs.
 
-## Labels and verification
+## Localize and test the screen {#labels-and-verification}
 
 `labels` accepts overrides for every visible and accessibility label. Import
 `SupportLabels` from the component path or infer it from `SupportChatProps`; pass
@@ -182,7 +177,7 @@ signature accepts a URL and `RequestInit` and returns `ok`, `status`, and an asy
 `json()` result. Production normally uses native `fetch`. Never pass production
 telemetry or model integrations into a synthetic client test.
 
-## FAQ
+## Troubleshoot the screen {#faq}
 
 ### Why is the screen empty on another device?
 

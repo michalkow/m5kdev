@@ -1,51 +1,32 @@
 ---
-sidebar_position: 9
+sidebar_label: Recurrence
 ---
 
-# Recurrence module
+# Recurring schedules
 
-The recurrence module stores recurring schedules and their rules so apps can
-model "repeat every…" behavior (e.g. recurring content, reminders, reports) with
-a shared contract.
+Store what repeats and the rules that describe when it repeats. Use a Workflow job to act on a due occurrence.
 
-## Package map
+## Register Recurrence
 
-| Package | What it owns |
+Add `new RecurrenceModule()` from
+`@m5kdev/backend/modules/recurrence/recurrence.module` to the module array of
+an app with Auth. Include the Recurrence tables in the app schema and migrate.
+The default tRPC namespace is `recurrence`. Pass `namespace` or `grants` to the
+constructor to customize the name or permissions.
+
+## Create and edit a schedule
+
+Send `name`, `kind`, `enabled`, `metadata` and `recurrenceRules` to
+`recurrence.create`. The result contains `{ recurrence, rules }`. Keep the
+schedule id when editing its name or enabled state, and a rule id when changing
+one occurrence pattern.
+
+| Procedure | Result |
 | --- | --- |
-| `@m5kdev/commons` | Recurrence create/update/delete schemas and rule schemas. |
-| `@m5kdev/backend` | `RecurrenceModule`: `recurrence` and `recurrence_rules` tables, repository, permissioned service procedures, tRPC router. |
+| `recurrence.list` | An organization-scoped page of schedules in `{ rows, total }` |
+| `recurrence.findById` | The matching schedule or `null` |
+| `recurrence.update`, `recurrence.updateRule` | The edited schedule or rule |
+| `recurrence.delete`, `recurrence.deleteRule` | The deleted id |
 
-## Registration
-
-```ts
-import { createBackendApp } from "@m5kdev/backend/app";
-import { RecurrenceModule } from "@m5kdev/backend/modules/recurrence/recurrence.module";
-
-createBackendApp(config, [new RecurrenceModule({ namespace: "recurrence" })]);
-```
-
-Options: `namespace` (tRPC namespace, default `recurrence`) and `grants`
-(default `defaultRecurrenceGrants`).
-
-## Data model
-
-- `recurrence` — the recurring entity: what repeats, for which owner/resource.
-- `recurrence_rules` — one or more rules describing when it repeats.
-
-## Service and tRPC surface
-
-`RecurrenceService` is a `BasePermissionService`; every operation is exposed as
-a service procedure and mirrored 1:1 in the tRPC router:
-
-| Procedure | Description |
-| --- | --- |
-| `recurrence.list` | List recurrences (organization scope, shared query contract) |
-| `recurrence.create` | Create a recurrence with rules |
-| `recurrence.findById` | Read one recurrence |
-| `recurrence.update` | Update recurrence fields |
-| `recurrence.updateRule` | Update a rule |
-| `recurrence.delete` | Delete a recurrence |
-| `recurrence.deleteRule` | Delete a rule |
-
-Executing scheduled occurrences is app-level behavior — combine this module with
-the [workflow module](/modules/workflow) (cron) to act on due recurrences.
+The module stores schedules and rules. Your [Workflow](../workflow/index.md)
+owns execution, such as sending a reminder when the schedule is due.

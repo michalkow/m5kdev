@@ -1,17 +1,18 @@
 # @m5kdev/web-ui
 
-Shared UI component library for the m5 monorepo: HeroUI, Radix UI primitives, and Tailwind CSS. Used by apps in `apps/` and by `@m5kdev/frontend`.
+Build shared web screens with HeroUI, Tailwind and m5kdev’s React hooks.
+Mount the app shell once, then add the route components for your features.
 
-## Usage
+| Task | Guide |
+| --- | --- |
+| Connect the router and providers | [App shell](../../apps/docs/docs/modules/app/index.md) |
+| Add sign-in and organization screens | [Auth routes](../../apps/docs/docs/modules/auth/index.md) |
+| Keep table filters in the URL | [Tables](../../apps/docs/docs/modules/table/index.md) |
+| Choose between a shared React hook and a browser component | [Package reference](../../apps/docs/docs/packages/index.md) |
 
-From the repo root:
+Use the exported subpaths for feature components and hooks. Browser-specific
+adapters such as `useNuqsTable` live in Web UI. Platform-neutral hooks used
+by web and Expo live in `@m5kdev/frontend`.
 
-- **Lint:** `pnpm exec turbo lint --filter=@m5kdev/web-ui`
-- **Type-check:** `pnpm exec turbo check-types --filter=@m5kdev/web-ui`
-
-Import components and modules via the package `exports` (e.g. `@m5kdev/web-ui/components/ui/button`, `@m5kdev/web-ui/modules/auth/components/*`). See `package.json` `exports` for available entry points.
-
-## Structure
-
-- `src/components/ui/` – Base UI components (shadcn-style).
-- `src/modules/` – Feature modules (auth, billing, table, charts, app) with components and types.
+From the framework root, run `pnpm --filter @m5kdev/web-ui check-types`
+or `pnpm --filter @m5kdev/web-ui lint`.

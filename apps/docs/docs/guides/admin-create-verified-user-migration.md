@@ -2,16 +2,9 @@
 sidebar_position: 4
 ---
 
-# Admin create verified user migration
+# Create a verified user from the admin panel
 
-Users created from the admin panel can be marked as email-verified at creation
-time. The backend only applies this when **both** conditions are met:
-
-1. The request includes the shared opt-in header.
-2. The authenticated session user has `role === "admin"`.
-
-This avoids inferring intent from the Better Auth route path and keeps the
-behavior explicit to admin-panel flows.
+Send the shared opt-in header when an administrator creates a user who should already be email-verified. The backend checks both that header and the authenticated platform admin role. Other signup flows keep their normal verification behavior.
 
 ## What changed in the stack
 

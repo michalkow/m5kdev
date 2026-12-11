@@ -1,50 +1,21 @@
-import { fileURLToPath } from "node:url";
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import type * as Preset from "@docusaurus/preset-classic";
-import type { Config, Plugin } from "@docusaurus/types";
+import type { Config } from "@docusaurus/types";
 import { themes as prismThemes } from "prism-react-renderer";
-
-const resolveWeakLoaderPath = fileURLToPath(
-  new URL("./loaders/resolveWeakLoader.cjs", import.meta.url)
-);
-const clientModulesLoaderPath = fileURLToPath(
-  new URL("./loaders/clientModulesLoader.cjs", import.meta.url)
-);
-
-function docusaurusBuildCompatibility(): Plugin {
-  return {
-    name: "docusaurus-build-compatibility",
-    configureWebpack() {
-      return {
-        module: {
-          rules: [
-            {
-              enforce: "pre",
-              test: /[\\/]\.docusaurus[\\/]registry\.js$/,
-              loader: resolveWeakLoaderPath,
-            },
-            {
-              enforce: "pre",
-              test: /[\\/]\.docusaurus[\\/]client-modules\.js$/,
-              loader: clientModulesLoaderPath,
-            },
-          ],
-        },
-      };
-    },
-  };
-}
 
 const config: Config = {
   title: "m5kdev",
-  tagline: "Module-first documentation for the m5kdev stack",
+  tagline: "Build web and Expo apps with m5kdev",
   url: process.env.DOCUSAURUS_URL ?? "https://m5kdev.local",
   baseUrl: process.env.DOCUSAURUS_BASE_URL ?? "/",
   organizationName: "michalkow",
   projectName: "m5kdev",
   onBrokenLinks: "throw",
+  onBrokenAnchors: "throw",
   markdown: {
     hooks: {
-      onBrokenMarkdownLinks: "warn",
+      onBrokenMarkdownLinks: "throw",
     },
   },
   trailingSlash: false,
@@ -64,6 +35,7 @@ const config: Config = {
       {
         docs: {
           routeBasePath: "/",
+          exclude: ["**/AGENTS.md"],
           sidebarPath: "./sidebars.ts",
           editUrl: "https://github.com/michalkow/m5kdev/tree/main/apps/docs/",
         },
@@ -75,7 +47,21 @@ const config: Config = {
     ],
   ],
 
-  plugins: [docusaurusBuildCompatibility],
+  plugins: [
+    () => ({
+      name: "verify-rendered-docs",
+      postBuild({ outDir }) {
+        // Docusaurus can emit its error boundary as HTML after a failed route import.
+        for (const page of readdirSync(outDir, { recursive: true, encoding: "utf8" })) {
+          if (!page.endsWith(".html") || page === "404.html") continue;
+          const html = readFileSync(join(outDir, page), "utf8");
+          if (!/<article[\s>]/.test(html)) {
+            throw new Error(`Missing rendered documentation article in ${page}`);
+          }
+        }
+      },
+    }),
+  ],
 
   themeConfig: {
     navbar: {
@@ -101,7 +87,7 @@ const config: Config = {
           title: "Docs",
           items: [
             {
-              label: "Guides",
+              label: "Create an app",
               to: "/guides/getting-started",
             },
             {
@@ -109,8 +95,8 @@ const config: Config = {
               to: "/modules",
             },
             {
-              label: "Packages",
-              to: "/packages",
+              label: "Upgrades",
+              to: "/upgrades",
             },
           ],
         },
