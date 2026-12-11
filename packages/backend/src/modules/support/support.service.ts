@@ -2258,31 +2258,49 @@ export class SupportService extends BasePermissionService<
     );
     // Permission loss still transfers responsibility, but must not publish a reply.
     if (reason === "support-permission-changed") return;
+    await this.publishHandoffNotice({ current, handedOff, reason, tx });
+  }
+  private async publishHandoffNotice({
+    current,
+    handedOff,
+    reason,
+    tx,
+  }: {
+    readonly current: SupportCaseRow;
+    readonly handedOff: SupportCaseRow;
+    readonly reason: string;
+    readonly tx: SupportTransaction;
+  }): Promise<SupportCaseRow> {
     const settings = await this.readSettings(tx);
     if (settings.isErr()) throw settings.error;
     const locale = current.supportLocale ?? current.detectedLocale ?? current.uiLocale;
-    const normalize = (value: string) => value.replaceAll("_", "-").toLowerCase();
+    const normalize = (value: string): string => value.replaceAll("_", "-").toLowerCase();
+    const personRequested = reason === "person-requested";
+    const defaults: Readonly<Record<string, string>> = personRequested
+      ? {
+          en: "A member of our team will contact you here as soon as possible.",
+          pl: "Ktoś z naszego zespołu skontaktuje się z Tobą tutaj tak szybko, jak to możliwe.",
+        }
+      : DEFAULT_SUPPORT_AI_HANDOFF_MESSAGES;
     const messages = new Map(
-      Object.entries(settings.value.aiHandoffMessages).map(([key, body]) => [
-        normalize(key),
-        { locale: key.replaceAll("_", "-"), body },
-      ])
+      Object.entries(personRequested ? defaults : settings.value.aiHandoffMessages).map(
+        ([key, body]) => [normalize(key), { locale: key.replaceAll("_", "-"), body }]
+      )
     );
     const selected = [locale, normalize(locale).split("-")[0], settings.value.fallbackLocale]
       .map((key) => messages.get(normalize(key)))
       .find((message) => message !== undefined);
     const language = normalize(locale).split("-")[0];
     const authoredLocale =
-      selected?.locale ??
-      (Object.hasOwn(DEFAULT_SUPPORT_AI_HANDOFF_MESSAGES, language) ? language : "en");
-    const body = selected?.body ?? DEFAULT_SUPPORT_AI_HANDOFF_MESSAGES[authoredLocale];
+      selected?.locale ?? (Object.hasOwn(defaults, language) ? language : "en");
+    const body = selected?.body ?? defaults[authoredLocale];
     const now = new Date();
     await this.repository.support.append(
       {
         caseId: current.id,
         sequence: current.lastSequence + 1,
         authorKind: "system",
-        source: "ai",
+        source: personRequested ? "system" : "ai",
         body,
         publishedBody: body,
         authoredLocale,
@@ -2307,6 +2325,12 @@ export class SupportService extends BasePermissionService<
       },
       tx
     );
+    return {
+      ...handedOff,
+      lastSequence: current.lastSequence + 1,
+      version: handedOff.version + 1,
+      updatedAt: now,
+    };
   }
   readonly requestHuman = this.procedure<unknown, SupportContext>("requestHuman")
     .input(supportSchemas.input.read, true)
@@ -2319,7 +2343,7 @@ export class SupportService extends BasePermissionService<
         const current = await this.repository.support.lockCase(input.id, tx);
         if (!current) throw this.error("NOT_FOUND", "Support Case not found").error;
         if (current.handling === "human") return current;
-        return this.repository.support.record(
+        const handedOff = await this.repository.support.record(
           current,
           { handling: "human", handlingEpoch: current.handlingEpoch + 1, waitingOn: "support" },
           "handoff.requested",
@@ -2331,6 +2355,7 @@ export class SupportService extends BasePermissionService<
           { reason: "person-requested", cycle: current.cycle },
           tx
         );
+        return this.publishHandoffNotice({ current, handedOff, reason: "person-requested", tx });
       });
       if (result.isOk()) await this.notify(input.id, state.case.userId, state.identity.userId);
       return result.map((row) =>

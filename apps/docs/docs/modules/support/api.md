@@ -55,3 +55,14 @@ a conflict. Desk metrics and publication settings have their own permissions.
 | `support.withdrawDocumentation` | `POST /documentation/withdraw` |
 | `support.getCaseMetrics` | `GET /cases/:id/metrics` |
 | `support.overview` | `GET /overview` |
+
+
+### Request human help
+
+Call `support.requestHuman({ id })` or `POST /cases/:id/human` with authorized
+Case access. The result is the updated Case. When it changes AI handling to
+human handling, the same transaction stores one public system confirmation and
+leaves the Case open, waiting on support. Concurrent requests and retries for a
+human-handled Case return its state without publishing another confirmation.
+Disable the customer action when `handling === "human"`; reload or sync messages
+to show the confirmation. The notice is not counted as a human response.

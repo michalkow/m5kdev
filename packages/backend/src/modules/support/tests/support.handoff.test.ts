@@ -228,3 +228,112 @@ it.each([
     await pool.end();
   }
 });
+
+it.each([
+  { locale: "en", expected: "A member of our team will contact you here as soon as possible." },
+  {
+    locale: "pl-PL",
+    expected: "Ktoś z naszego zespołu skontaktuje się z Tobą tutaj tak szybko, jak to możliwe.",
+  },
+])(
+  "confirms a person's explicit request once in $locale, including concurrent retries",
+  async ({ locale, expected }): Promise<void> => {
+    const pool = createTestPool();
+    const schema = { users, tags, taggings, ...tables };
+    await prepareExperienceTables(pool, schema);
+    const orm = drizzle(pool, { schema });
+    const support = new SupportService(
+      { support: new SupportRepository({ orm, schema }) },
+      {},
+      undefined,
+      {
+        locales: ["en", "pl", "pl-PL"],
+        assistant: {
+          id: "synthetic",
+          answer: async () => ({ supported: false, text: "", citations: [] }),
+        },
+        documentation: { applicationVersion: "release", allowedOrigins: ["https://help.local"] },
+      }
+    );
+    try {
+      await orm.insert(users).values([
+        { id: "user", name: "Customer", email: "customer@fixture.test", emailVerified: true },
+        {
+          id: "staff",
+          name: "Staff",
+          email: "staff@fixture.test",
+          emailVerified: true,
+          role: "admin",
+        },
+      ]);
+      (
+        await support.saveSettings(
+          {
+            expectedVersion: 0,
+            nativeLocales: ["en"],
+            fallbackLocale: "en",
+            translation: { enabled: false },
+            ai: {
+              enabled: true,
+              budget: {
+                monthlyCalls: 5,
+                dailyUserCalls: 5,
+                concurrency: 1,
+                attempts: 1,
+                timeoutMs: 1000,
+                maxInputCharacters: 10000,
+                maxOutputCharacters: 10000,
+              },
+            },
+          },
+          staff
+        )
+      )._unsafeUnwrap();
+      const request = (
+        await support.createCase(
+          { clientId: "explicit", body: "Please help", uiLocale: locale },
+          customer
+        )
+      )._unsafeUnwrap();
+      const before = (await support.sync({ id: request.id }, customer))._unsafeUnwrap();
+      const responses = await Promise.all([
+        support.requestHuman({ id: request.id }, customer),
+        support.requestHuman({ id: request.id }, customer),
+      ]);
+      const view = (await support.getCase({ id: request.id }, customer))._unsafeUnwrap();
+      expect(view.case).toMatchObject({ handling: "human", status: "open", waitingOn: "support" });
+      expect(view.messages).toHaveLength(2);
+      expect(view.messages[1]).toMatchObject({
+        authorKind: "system",
+        visibility: "public",
+        body: expected,
+        publishedBody: expected,
+        source: "system",
+        aiProvenance: null,
+      });
+      for (const response of responses)
+        expect(response._unsafeUnwrap()).toMatchObject({
+          version: view.case.version,
+          lastSequence: view.case.lastSequence,
+        });
+      const changes = (
+        await support.sync({ id: request.id, cursor: before.cursor }, customer)
+      )._unsafeUnwrap();
+      expect(changes.messages).toEqual([view.messages[1]]);
+      const events = await orm.select().from(tables.supportEvents);
+      expect(events.filter((event) => event.type === "handoff.requested")).toHaveLength(1);
+      expect(events.find((event) => event.type === "handoff.requested")).toMatchObject({
+        actorKind: "user",
+        actorUserId: "user",
+      });
+      const metrics = (await support.getCaseMetrics({ id: request.id }, staff))._unsafeUnwrap();
+      expect(metrics.firstResponseMs).toBeNull();
+      (await support.processWork())._unsafeUnwrap();
+      expect(
+        (await support.getCase({ id: request.id }, customer))._unsafeUnwrap().messages
+      ).toHaveLength(2);
+    } finally {
+      await pool.end();
+    }
+  }
+);

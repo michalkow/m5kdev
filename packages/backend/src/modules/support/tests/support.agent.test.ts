@@ -212,14 +212,15 @@ it.each([
       ) {
         expect(additionalRequestAfterInvalidation).toBe(false);
         expect(view.case.handling).toBe("human");
-        const noticeCount = scenario.invalidate === "takeover" ? 0 : 1;
-        expect(view.messages).toHaveLength(1 + noticeCount);
-        if (noticeCount)
-          expect(view.messages[1]).toMatchObject({
-            authorKind: "system",
-            body: "Nie mogę pomóc w tej sprawie. Członek naszego zespołu wsparcia skontaktuje się z Tobą tutaj.",
-            citations: [],
-          });
+        expect(view.messages).toHaveLength(2);
+        expect(view.messages[1]).toMatchObject({
+          authorKind: "system",
+          body:
+            scenario.invalidate === "takeover"
+              ? "Ktoś z naszego zespołu skontaktuje się z Tobą tutaj tak szybko, jak to możliwe."
+              : "Nie mogę pomóc w tej sprawie. Członek naszego zespołu wsparcia skontaktuje się z Tobą tutaj.",
+          citations: [],
+        });
         (
           await support.sendMessage(
             { id: request.id, clientId: "nudge", body: "Pomożesz mi?" },
@@ -229,7 +230,7 @@ it.each([
         (await support.processWork())._unsafeUnwrap();
         expect(
           (await support.getCase({ id: request.id }, ctx("user")))._unsafeUnwrap().messages
-        ).toHaveLength(2 + noticeCount);
+        ).toHaveLength(3);
       } else {
         expect(view.case.handling).toBe("ai");
         expect(view.messages[1]).toMatchObject({

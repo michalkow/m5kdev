@@ -439,6 +439,16 @@ it("answers guests exclusively from their product guides and preserves human tak
   if (taken.isErr()) throw taken.error;
   expect(taken.value.handling).toBe("human");
   expect(taken.value.waitingOn).toBe("support");
+  const confirmed = (await service.getCase({ id: opened.value.id }, ctx))._unsafeUnwrap();
+  expect(confirmed.messages.filter((message) => message.authorKind === "system")).toEqual([
+    expect.objectContaining({
+      body: "A member of our team will contact you here as soon as possible.",
+    }),
+  ]);
+  (await service.requestHuman({ id: opened.value.id }, ctx))._unsafeUnwrap();
+  expect(
+    (await service.getCase({ id: opened.value.id }, ctx))._unsafeUnwrap().messages
+  ).toHaveLength(3);
   await service.sendMessage(
     { id: opened.value.id, clientId: "guest-after-takeover", body: "Another question" },
     ctx

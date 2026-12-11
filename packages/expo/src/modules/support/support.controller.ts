@@ -757,11 +757,13 @@ export class SupportController {
     const id = this.state.selectedId;
     if (!id) return;
     await this.operate(async () => {
-      await this.request({
+      const accepted = await this.request({
         path: `/cases/${encodeURIComponent(id)}/human`,
         body: {},
         schema: supportClientCaseSchema,
       });
+      if (this.state.transcript)
+        this.change({ transcript: { ...this.state.transcript, case: accepted } });
       const transcript = await this.request({
         path: `/cases/${encodeURIComponent(id)}`,
         schema: supportClientTranscriptSchema,
