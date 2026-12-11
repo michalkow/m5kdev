@@ -6,6 +6,76 @@ sidebar_label: Auth
 
 Use Auth for sign-in, invitations, organization selection and account recovery. The web starter already registers Email and Auth and mounts their account routes.
 
+## Offer an invited workplace before creating another Organization
+
+When someone signs up without an invitation link but has a live invitation for
+their email, Auth creates the User and defers creating an owner Organization.
+After email verification and sign-in, the shared protected-route and billing
+wrappers show **Join** followed by the Organization name as the primary action. **Create a new
+organization** is secondary and explains separate subscription billing when the
+app has a commercial catalog. Multiple invitations are shown individually.
+
+Custom protected shells should mount the same gate inside the Auth and tRPC
+providers and before their paywall:
+
+```tsx
+import { AuthOrganizationRequired } from "@m5kdev/web-ui/modules/auth/components/AuthOrganizationRequired";
+
+<AuthOrganizationRequired>
+  <Application />
+</AuthOrganizationRequired>
+```
+
+The gate reads `auth.getOrganizationSignupOptions` as the authenticated, verified
+User. It never accepts an arbitrary email to discover invitations. The result
+contains existing Organizations, live invitations with signed acceptance URLs,
+and whether new Organizations require a subscription. Joining follows the normal
+invitation acceptance flow. Creating calls `auth.createSignupOrganization` with
+`{ name }`; this is available only to a verified User without a live Membership.
+It preserves signup currency and trial-price intent, runs Organization creation
+hooks, and activates the new owner seat. A repeated request returns the already
+created Organization rather than creating another. Normal signup without live
+invitations and explicit invitation-link signup keep their existing behavior.
+
+For deferred signup, initialize a newly chosen Organization through
+`AuthModule`'s `afterCreateOrganization` hook. The Better Auth `afterCreateUser`
+hook requires a Membership and is not called while Organization choice is pending.
+Joining an existing invitation preserves its Member id and role and does not run
+new-Organization initialization. Platform administration remains accessible without
+an Organization. No schema migration is required.
+
+### Organization choice API
+
+Both procedures require an authenticated User whose stored email is verified.
+They use that User's email, never an email supplied by the caller.
+
+| Procedure | Input | Result |
+| --- | --- | --- |
+| `auth.getOrganizationSignupOptions` | None | `{ organizations, invitations, billingRequired }` |
+| `auth.createSignupOrganization` | `{ name }`: trimmed nonempty name, at most 200 characters | The created Organization, or the existing live Organization on a repeated request |
+
+`organizations` contains the same simple Organization objects returned by
+`auth.listUserOrganizations`. `invitations` contains
+`{ id, organizationId, name, role, url }` objects: `role` comes from the existing
+Member seat and `url` is a signed acceptance link on the current product website.
+Only pending, unexpired invitations for open Organizations and live, unlinked
+Member seats are returned. `billingRequired` is true when the registered Billing
+service has commercial catalog currencies; a dormant empty catalog returns false.
+Organization creation returns the same full Organization shape as
+`auth.createOrganization`, including its `id`, `name`, `slug`, ownership hierarchy,
+locale, currency, settings, and timestamps.
+
+Missing authentication is rejected; an unverified email returns `FORBIDDEN`.
+A missing or Closed User returns `NOT_FOUND`. Invalid name input or currency
+returns `BAD_REQUEST`. An invalid product context or missing flow-signing setup
+prevents invitation discovery. Database or initialization-hook failures return an
+error without activating the new Organization. Retry after correcting the failure:
+creation and its setup hook run in one transaction, so a failed hook rolls back
+the new Organization, owner seat, and writes made through its supplied `orm`.
+Hooks must use that supplied ORM for database work and keep external side effects
+out of the transaction. Commercial billing setup runs after the transaction and
+retains Billing's existing paywall and retry behavior.
+
 ## Invite someone to an organization
 
 1. A signed-in member with permission creates an invitation through Auth.

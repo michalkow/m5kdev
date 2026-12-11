@@ -51,6 +51,28 @@ managers choose **Generate invitation link** in the pending member's row. The
 complete link appears in a field; choose **Copy** as a separate action. If your
 browser blocks clipboard access, select and copy the complete visible address.
 
+## Choose an invited organisation after sign-up
+
+If you sign up without opening your invitation link, verify your email and sign
+in with the invited address. Before opening the product, **Choose your
+organization** lists your current invitations. Choose **Join** beside the
+organisation you recognise. This is the primary action and connects your sign-in
+to the organisation's existing membership; it does not create another organisation.
+If you have more than one invitation, check each organisation's name first.
+
+**Create a new organization** is a secondary option for starting your own separate
+workplace. Enter its name and confirm. When the product charges for organisations,
+the screen explains that the new workplace requires its own subscription. Trials and charges follow the product's plan; creating an organisation does not
+change the invited organisation's billing. Your
+existing invitation remains available; creating a separate organisation does not
+accept or cancel it.
+
+If an invitation has expired or was cancelled, ask a manager for a fresh invitation
+link. If invitations cannot load, choose **Try again**, or **Sign out** to use a
+different account. The choice screen does not show invitations until your email
+address has been verified. If you already belong to an organisation but none is
+selected, choose **Open** beside its name.
+
 ## Update organisation settings
 
 Select the organisation in the sidebar, then open `/organization/preferences` on

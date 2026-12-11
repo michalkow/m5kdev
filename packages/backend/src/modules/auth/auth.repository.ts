@@ -16,12 +16,15 @@ import {
 import { oauthAccessTokens, oauthRefreshTokens } from "./auth.oauth.db";
 import {
   attachUserToInvitedMember as attachUserToInvitedMemberRow,
+  listPendingOrganizationInvitations,
+  type PendingOrganizationInvitation,
   softDeleteOrganizationMember,
 } from "./auth.utils";
 
 const schema = { ...auth };
 type Schema = typeof schema;
 type Orm = NodePgDatabase<Schema>;
+type AuthTransaction = Parameters<Parameters<Orm["transaction"]>[0]>[0];
 type UserRow = typeof auth.users.$inferSelect;
 type OrganizationRow = typeof auth.organizations.$inferSelect;
 type MemberRow = typeof auth.members.$inferSelect;
@@ -429,7 +432,7 @@ export class AuthOrganizationRepository extends BaseTableRepository<
       locale?: string | null;
       currency?: string | null;
     },
-    tx?: Orm
+    tx?: Orm | AuthTransaction
   ): ServerResultAsync<{ organization: OrganizationRow; member: MemberRow }> {
     const db = tx ?? this.orm;
     return await this.throwableQuery(() =>
@@ -472,6 +475,55 @@ export class AuthOrganizationRepository extends BaseTableRepository<
         if (!member) throw new Error("Failed to create member");
 
         return { organization, member };
+      })
+    );
+  }
+
+  createSignupOrganization(
+    input: {
+      userId: string;
+      name: string;
+      locale?: string;
+      currency?: string;
+    },
+    transaction?: AuthTransaction
+  ): ServerResultAsync<{
+    organization: OrganizationRow;
+    member: MemberRow;
+    created: boolean;
+  }> {
+    return this.throwableQuery(() =>
+      (transaction ?? this.orm).transaction(async (tx) => {
+        // Serialize retries and concurrent submissions for this User only.
+        const [user] = await tx
+          .select({ id: this.schema.users.id })
+          .from(this.schema.users)
+          .where(eq(this.schema.users.id, input.userId))
+          .for("update");
+        if (!user) throw new Error("User not found");
+        const [existing] = await tx
+          .select({ organization: this.schema.organizations, member: this.schema.members })
+          .from(this.schema.members)
+          .innerJoin(
+            this.schema.organizations,
+            eq(this.schema.organizations.id, this.schema.members.organizationId)
+          )
+          .where(
+            and(
+              eq(this.schema.members.userId, input.userId),
+              isNull(this.schema.members.deletedAt),
+              isNull(this.schema.organizations.closedAt)
+            )
+          )
+          .orderBy(this.schema.members.createdAt)
+          .limit(1);
+        if (existing) return { ...existing, created: false };
+        const created = await this.createOrganization(
+          { ...input, parentId: null, role: "owner" },
+          tx
+        );
+        if (created.isErr()) throw created.error;
+        return { ...created.value, created: true };
       })
     );
   }
@@ -1150,6 +1202,10 @@ export class AuthInvitationRepository extends BaseTableRepository<
   Record<string, never>,
   Schema["invitations"]
 > {
+  listPendingForEmail(email: string): ServerResultAsync<PendingOrganizationInvitation[]> {
+    return this.throwableQuery(() => listPendingOrganizationInvitations({ orm: this.orm, email }));
+  }
+
   async findPendingByMemberId(
     memberId: string
   ): ServerResultAsync<typeof auth.invitations.$inferSelect | null> {

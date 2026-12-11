@@ -12,13 +12,14 @@ import { ExperienceRegistry, type ExperienceRequest } from "../../../experience"
 import { ExperienceFlowSigner, type LegacyExperienceFlowPolicy } from "../../../experience-flows";
 import { experienceConfig, prepareExperienceTables } from "../../../test/experience.fixtures";
 import { createTestPool } from "../../../test/postgresql";
+import type { BillingService } from "../../billing/billing.service";
 import { EmailModule } from "../../email/email.module";
 import type { EmailService } from "../../email/email.service";
 import * as schema from "../auth.db";
 import { defaultAuthGrants } from "../auth.grants";
 import { createBetterAuth } from "../auth.lib";
 import { AuthModule } from "../auth.module";
-import { AuthService } from "../auth.service";
+import { AuthService, type AuthServiceHooks } from "../auth.service";
 
 jest.mock("@m5kdev/commons/utils/trpc", () => ({
   transformer: { serialize: (v: unknown) => v, deserialize: (v: unknown) => v },
@@ -37,6 +38,8 @@ async function fixture(
     socialEmail?: string;
     legacy?: boolean;
     legacyPolicy?: LegacyExperienceFlowPolicy;
+    waitlist?: boolean;
+    hooks?: AuthServiceHooks;
   } = {}
 ) {
   const client = createTestPool();
@@ -123,7 +126,7 @@ async function fixture(
         waitlistUserInvite: template,
         systemWaitlistNotification: template,
       }),
-      new AuthModule(),
+      new AuthModule(defaultAuthGrants, options.hooks),
     ] as const
   );
   const auth = built.modules.auth.services.auth as AuthService;
@@ -172,7 +175,7 @@ async function fixture(
     experienceFlows: new ExperienceFlowSigner(registry, SECRET, {
       legacyPolicy: options.legacyPolicy,
     }),
-    config: { waitlist: true },
+    config: { waitlist: options.waitlist ?? true },
     options: {
       secret: SECRET,
       rateLimit: { enabled: false },
@@ -212,6 +215,268 @@ async function fixture(
 }
 
 describe("Experience-bound invitations", () => {
+  it("rolls back failed Organization initialization before a retry can activate it", async () => {
+    let attempts = 0;
+    const f = await fixture({
+      waitlist: false,
+      hooks: {
+        afterCreateOrganization: async ({ orm, organization }) => {
+          attempts += 1;
+          await orm
+            .update(schema.organizations)
+            .set({ preferences: { initialized: true } })
+            .where(eq(schema.organizations.id, organization.id));
+          if (attempts === 1) throw new Error("Setup failed once");
+        },
+      },
+    });
+    try {
+      const invitation = await f.auth.inviteOrganizationMember(
+        { email: "retry@example.test", role: "member" },
+        f.ownerContext("radar")
+      );
+      if (invitation.isErr()) throw invitation.error;
+      const signup = await f.betterAuth.api.signUpEmail({
+        headers: new Headers({ host: "radar.example.test", origin: "https://radar.example.test" }),
+        body: { name: "Retry", email: "retry@example.test", password: "Valid-Password-123" },
+      });
+      await f.orm
+        .update(schema.users)
+        .set({ emailVerified: true })
+        .where(eq(schema.users.id, signup.user.id));
+      const context = {
+        experience: f.registry.get("radar"),
+        actor: createServiceActor({ userId: signup.user.id, userRole: "user" }),
+      };
+      expect(
+        (await f.auth.createSignupOrganization({ name: "Retry workplace" }, context)).isErr()
+      ).toBe(true);
+      expect(await f.orm.select().from(schema.organizations)).toHaveLength(1);
+      expect(
+        await f.orm.select().from(schema.members).where(eq(schema.members.userId, signup.user.id))
+      ).toHaveLength(0);
+      const retry = await f.auth.createSignupOrganization({ name: "Retry workplace" }, context);
+      if (retry.isErr()) throw retry.error;
+      expect(attempts).toBe(2);
+      const [organization] = await f.orm
+        .select()
+        .from(schema.organizations)
+        .where(eq(schema.organizations.id, retry.value.id));
+      expect(organization.preferences).toEqual({ initialized: true });
+      expect(await f.orm.select().from(schema.organizations)).toHaveLength(2);
+    } finally {
+      await f.close();
+    }
+  });
+  it("defers the owner Organization when ordinary signup has a pending invited seat", async () => {
+    const f = await fixture({ waitlist: false });
+    try {
+      const invited = await f.auth.inviteOrganizationMember(
+        { email: "invited-signup@example.test", role: "member" },
+        f.ownerContext("radar")
+      );
+      if (invited.isErr()) throw invited.error;
+      const signup = await f.betterAuth.api.signUpEmail({
+        headers: new Headers({ host: "radar.example.test", origin: "https://radar.example.test" }),
+        body: {
+          name: "Invitee",
+          email: "invited-signup@example.test",
+          password: "Valid-Password-123",
+        },
+      });
+      expect(signup.user.email).toBe("invited-signup@example.test");
+      expect(await f.orm.select().from(schema.organizations)).toHaveLength(1);
+      expect(
+        await f.orm.select().from(schema.members).where(eq(schema.members.userId, signup.user.id))
+      ).toHaveLength(0);
+      const [seat] = await f.orm
+        .select()
+        .from(schema.members)
+        .where(eq(schema.members.id, invited.value.member.id));
+      expect(seat.userId).toBeNull();
+      const [invitation] = await f.orm
+        .select()
+        .from(schema.invitations)
+        .where(eq(schema.invitations.id, invited.value.invitation.id));
+      expect(invitation.status).toBe("pending");
+
+      const context = {
+        experience: f.registry.get("radar"),
+        actor: createServiceActor({ userId: signup.user.id, userRole: "user" }),
+      };
+      // Knowing an email or holding an unverified Session must not disclose invitations.
+      const unverified = await f.auth.getOrganizationSignupOptions(undefined, context);
+      expect(unverified.isErr()).toBe(true);
+      expect((await f.auth.createSignupOrganization({ name: "Unverified" }, context)).isErr()).toBe(
+        true
+      );
+      await f.orm
+        .update(schema.users)
+        .set({ emailVerified: true })
+        .where(eq(schema.users.id, signup.user.id));
+      const options = await f.auth.getOrganizationSignupOptions(undefined, context);
+      if (options.isErr()) throw options.error;
+      expect(options.value.organizations).toEqual([]);
+      expect(options.value.invitations).toHaveLength(1);
+      expect(options.value.invitations[0]).toMatchObject({
+        organizationId: "organization",
+        name: "Shared Organization",
+        role: "member",
+      });
+      const link = new URL(options.value.invitations[0].url);
+      expect(link.origin).toBe("https://radar.example.test");
+      const joined = await f.auth.acceptOrganizationInvitation(
+        {
+          id: options.value.invitations[0].id,
+          experienceFlow: link.searchParams.get("experienceFlow") ?? undefined,
+        },
+        context
+      );
+      if (joined.isErr()) throw joined.error;
+      expect(joined.value.memberId).toBe(seat.id);
+      expect(await f.orm.select().from(schema.organizations)).toHaveLength(1);
+    } finally {
+      await f.close();
+    }
+  });
+
+  it("creates one separate owner Organization on concurrent explicit requests and keeps the invitation", async () => {
+    const f = await fixture({ waitlist: false });
+    try {
+      const issued = await f.auth.inviteOrganizationMember(
+        { email: "separate@example.test", role: "member" },
+        f.ownerContext("radar")
+      );
+      if (issued.isErr()) throw issued.error;
+      const signup = await f.betterAuth.api.signUpEmail({
+        headers: new Headers({
+          host: "radar.example.test",
+          origin: "https://radar.example.test",
+          "user-currency": "pln",
+          "user-price-id": "signup-trial-price",
+        }),
+        body: { name: "Separate", email: "separate@example.test", password: "Valid-Password-123" },
+      });
+      await f.orm.insert(schema.sessions).values({
+        id: "signup-session",
+        token: "local-signup-token",
+        userId: signup.user.id,
+        expiresAt: new Date(Date.now() + 60_000),
+      });
+      await f.orm
+        .update(schema.users)
+        .set({ emailVerified: true })
+        .where(eq(schema.users.id, signup.user.id));
+      const context = {
+        experience: f.registry.get("radar"),
+        actor: createServiceActor({ userId: signup.user.id, userRole: "user" }),
+      };
+      const billing: Pick<BillingService, "catalogCurrencies" | "createOrganizationHook"> = {
+        catalogCurrencies: () => ({ defaultCurrency: "usd", currencies: [] }),
+        createOrganizationHook: jest.fn(),
+      };
+      // Only catalog inspection is allowed for this dormant Billing boundary.
+      f.auth.service.billing = billing as BillingService;
+      const options = await f.auth.getOrganizationSignupOptions(undefined, context);
+      if (options.isErr()) throw options.error;
+      expect(options.value.billingRequired).toBe(false);
+      const results = await Promise.all([
+        f.auth.createSignupOrganization({ name: "My workplace" }, context),
+        f.auth.createSignupOrganization({ name: "My workplace" }, context),
+      ]);
+      const ids = results.map((result) => {
+        if (result.isErr()) throw result.error;
+        return result.value.id;
+      });
+      expect(ids[0]).toBe(ids[1]);
+      expect(billing.createOrganizationHook).not.toHaveBeenCalled();
+      expect(await f.orm.select().from(schema.organizations)).toHaveLength(2);
+      const [owner] = await f.orm
+        .select()
+        .from(schema.members)
+        .where(eq(schema.members.userId, signup.user.id));
+      expect(owner).toMatchObject({ organizationId: ids[0], role: "owner" });
+      const [invitation] = await f.orm
+        .select()
+        .from(schema.invitations)
+        .where(eq(schema.invitations.id, issued.value.invitation.id));
+      expect(invitation.status).toBe("pending");
+      const [user] = await f.orm
+        .select()
+        .from(schema.users)
+        .where(eq(schema.users.id, signup.user.id));
+      expect(user.metadata?.organizationSignup).toEqual({
+        currency: "pln",
+        trialPriceId: "signup-trial-price",
+      });
+      const sessions = await f.orm
+        .select()
+        .from(schema.sessions)
+        .where(eq(schema.sessions.userId, signup.user.id));
+      expect(sessions).toHaveLength(1);
+      expect(sessions[0]).toMatchObject({
+        activeOrganizationId: ids[0],
+        activeOrganizationMemberId: owner.id,
+        activeOrganizationRole: "owner",
+        activeOrganizationType: "organization",
+      });
+    } finally {
+      await f.close();
+    }
+  });
+
+  it.each(["expired", "canceled", "deleted-seat", "closed-organization"])(
+    "keeps ordinary signup when the only invitation is %s",
+    async (state) => {
+      const f = await fixture({ waitlist: false });
+      try {
+        const issued = await f.auth.inviteOrganizationMember(
+          { email: "inactive@example.test", role: "member" },
+          f.ownerContext("radar")
+        );
+        if (issued.isErr()) throw issued.error;
+        if (state === "expired")
+          await f.orm
+            .update(schema.invitations)
+            .set({ expiresAt: new Date(0) })
+            .where(eq(schema.invitations.id, issued.value.invitation.id));
+        if (state === "canceled")
+          await f.orm
+            .update(schema.invitations)
+            .set({ status: "canceled" })
+            .where(eq(schema.invitations.id, issued.value.invitation.id));
+        if (state === "deleted-seat")
+          await f.orm
+            .update(schema.members)
+            .set({ deletedAt: new Date() })
+            .where(eq(schema.members.id, issued.value.member.id));
+        if (state === "closed-organization")
+          await f.orm
+            .update(schema.organizations)
+            .set({ closedAt: new Date() })
+            .where(eq(schema.organizations.id, "organization"));
+        const signup = await f.betterAuth.api.signUpEmail({
+          headers: new Headers({
+            host: "radar.example.test",
+            origin: "https://radar.example.test",
+          }),
+          body: {
+            name: "New owner",
+            email: "inactive@example.test",
+            password: "Valid-Password-123",
+          },
+        });
+        expect(await f.orm.select().from(schema.organizations)).toHaveLength(2);
+        const [member] = await f.orm
+          .select()
+          .from(schema.members)
+          .where(eq(schema.members.userId, signup.user.id));
+        expect(member.role).toBe("owner");
+      } finally {
+        await f.close();
+      }
+    }
+  );
   it("issues concurrent A/B invitation emails with their own signed canonical acceptance links", async () => {
     const f = await fixture();
     try {
@@ -1465,15 +1730,17 @@ describe("Experience-bound invitations", () => {
     }
   );
   it.each([
-    { sharedApi: false, basePath: "/api/auth" },
-    { sharedApi: true, basePath: "/api/auth" },
-    { sharedApi: true, basePath: "/identity" },
+    { sharedApi: false, basePath: "/api/auth", discoverInvitation: false },
+    { sharedApi: true, basePath: "/api/auth", discoverInvitation: false },
+    { sharedApi: true, basePath: "/identity", discoverInvitation: false },
+    { sharedApi: false, basePath: "/api/auth", discoverInvitation: true },
   ])(
     "completes omitted-callback OAuth on canonical web root using configured auth path %j",
     async (config) => {
       const f = await fixture({
         ...config,
         socialEmail: "default-callback@example.test",
+        waitlist: !config.discoverInvitation,
       });
       const tokenBodies: URLSearchParams[] = [];
       const transport = jest.spyOn(globalThis, "fetch").mockImplementation(async (url, options) => {
@@ -1512,10 +1779,12 @@ describe("Experience-bound invitations", () => {
             body: JSON.stringify({
               provider: "google",
               requestSignUp: true,
-              additionalData: {
-                organizationInvitationCode: issued.value.invitation.id,
-                experienceFlow: proof,
-              },
+              additionalData: config.discoverInvitation
+                ? {}
+                : {
+                    organizationInvitationCode: issued.value.invitation.id,
+                    experienceFlow: proof,
+                  },
             }),
           })
         );
@@ -1537,6 +1806,26 @@ describe("Experience-bound invitations", () => {
         expect(done.status).toBe(302);
         expect(done.headers.get("location")).toBe("https://horeka.example.test/");
         expect(tokenBodies[0].get("redirect_uri")).toBe(`${api}${config.basePath}/callback/google`);
+        expect(await f.orm.select().from(schema.organizations)).toHaveLength(1);
+        const [seat] = await f.orm
+          .select()
+          .from(schema.members)
+          .where(eq(schema.members.id, issued.value.member.id));
+        if (config.discoverInvitation) {
+          expect(seat.userId).toBeNull();
+          const [user] = await f.orm
+            .select()
+            .from(schema.users)
+            .where(eq(schema.users.email, "default-callback@example.test"));
+          const options = await f.auth.getOrganizationSignupOptions(undefined, {
+            experience: f.registry.get("horeka"),
+            actor: createServiceActor({ userId: user.id, userRole: "user" }),
+          });
+          if (options.isErr()) throw options.error;
+          expect(options.value.invitations).toHaveLength(1);
+        } else {
+          expect(seat.userId).not.toBeNull();
+        }
       } finally {
         transport.mockRestore();
         await f.close();
