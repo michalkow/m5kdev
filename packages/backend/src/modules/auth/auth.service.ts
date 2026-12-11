@@ -50,6 +50,7 @@ import {
   closeUserSchemas,
   invitationSchemas,
   organizationSchemas,
+  organizationSignupSchemas,
   waitlistSchemas,
 } from "./auth.dto";
 import type {
@@ -823,6 +824,109 @@ export class AuthService extends BasePermissionService<
     }
     return ok();
   }
+
+  getOrganizationSignupOptions = this.procedure("getOrganizationSignupOptions")
+    .output(organizationSignupSchemas.options)
+    .requireAuth("user")
+    .handle(async ({ ctx }) => {
+      const user = await this.verifiedOrganizationSignupUser(ctx.actor.userId);
+      if (user.isErr()) return err(user.error);
+      const experience = this.selectExperience(ctx);
+      if (experience.isErr()) return err(experience.error);
+      const organizations = await this.repository.organization.listUserOrganizations(user.value.id);
+      if (organizations.isErr()) return err(organizations.error);
+      const invitations = await this.repository.invitation.listPendingForEmail(user.value.email);
+      if (invitations.isErr()) return err(invitations.error);
+      const rows = invitations.value.map((invitation) => ({
+        id: invitation.id,
+        organizationId: invitation.organizationId,
+        name: invitation.name,
+        role: invitation.role,
+        url: issueAuthFlow({
+          ...this.presentation,
+          experience: experience.value,
+          purpose: "organization-invitation",
+          token: invitation.id,
+          path: `/organization/accept-invitation?id=${encodeURIComponent(invitation.id)}`,
+          expiresAt: invitation.expiresAt,
+          webOrigin: this.appUrls?.web,
+        }).url,
+      }));
+      return ok({
+        organizations: organizations.value,
+        invitations: rows,
+        billingRequired: (this.getBillingService()?.catalogCurrencies().currencies.length ?? 0) > 0,
+      });
+    });
+
+  private async verifiedOrganizationSignupUser(userId: string): ServerResultAsync<User> {
+    const user = await this.repository.user.findById(userId);
+    if (user.isErr()) return err(user.error);
+    if (!user.value || user.value.closedAt) return this.error("NOT_FOUND", "User not found");
+    if (!user.value.emailVerified)
+      return this.error("FORBIDDEN", "Verify your email before choosing an Organization");
+    return ok(user.value);
+  }
+
+  createSignupOrganization = this.procedure("createSignupOrganization")
+    .input(organizationSignupSchemas.input)
+    .output(organizationSchemas.output.single)
+    .requireAuth("user")
+    .handle(async ({ input, ctx }) => {
+      const user = await this.verifiedOrganizationSignupUser(ctx.actor.userId);
+      if (user.isErr()) return err(user.error);
+      const billing = this.getBillingService();
+      const intent = organizationSignupSchemas.intent.safeParse(
+        user.value.metadata?.organizationSignup
+      );
+      const signup = intent.success ? intent.data : {};
+      const catalog = billing?.catalogCurrencies();
+      const currency = catalog
+        ? resolveOrganizationCurrency({
+            requested: signup.currency,
+            ownedCurrencies: [],
+            defaultCurrency: catalog.defaultCurrency,
+            allowedCurrencies: catalog.currencies,
+          })
+        : undefined;
+      if (currency && !currency.ok)
+        return this.error("BAD_REQUEST", "Unknown organization currency");
+      const locale = user.value.locale ?? this.resolveDefaultLocale();
+      const created = await this.repository.organization.createSignupOrganization({
+        userId: user.value.id,
+        name: input.name,
+        locale,
+        ...(currency?.ok ? { currency: currency.currency } : {}),
+      });
+      if (created.isErr()) return err(created.error);
+      const { organization, member } = created.value;
+      if (created.value.created) {
+        const initialized = await this.onCreateOrganization({
+          organization,
+          member,
+          user: user.value,
+          locale,
+        });
+        if (initialized.isErr()) return err(initialized.error);
+        await billing?.createOrganizationHook({
+          organizationId: organization.id,
+          memberId: member.id,
+          email: user.value.email,
+          name: user.value.name,
+          trialPriceId: signup.trialPriceId,
+        });
+      }
+      const activated = await this.repository.organization.activateOrganizationSession({
+        sessionId: ctx.session?.id,
+        userId: user.value.id,
+        organizationId: organization.id,
+        memberId: member.id,
+        role: member.role,
+        organizationType: organization.type,
+      });
+      if (activated.isErr()) return err(activated.error);
+      return ok(organization);
+    });
 
   createOrganization = this.procedure("createOrganization")
     .input(organizationSchemas.input.create)

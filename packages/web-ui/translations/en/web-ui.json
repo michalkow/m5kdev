@@ -741,5 +741,20 @@
     },
     "product": "Product",
     "unverifiedContact": "Unverified guest contact"
-  }
+  },
+  "auth.organizationSignup.title": "Choose your organization",
+  "auth.organizationSignup.description": "Join a workplace you were invited to, or create a separate organization.",
+  "auth.organizationSignup.verifyEmail": "Verify your email address and sign in again to see your invitations.",
+  "auth.organizationSignup.loading": "Loading your organizations and invitations…",
+  "auth.organizationSignup.loadError": "We could not load your invitations. Try again.",
+  "auth.organizationSignup.retry": "Try again",
+  "auth.organizationSignup.actionError": "We could not open your organization. Try again; your invitation or organization is kept.",
+  "auth.organizationSignup.open": "Open {{organizationName}}",
+  "auth.organizationSignup.invited": "You have been invited to {{organizationName}}.",
+  "auth.organizationSignup.join": "Join {{organizationName}}",
+  "auth.organizationSignup.billing": "A new organization is separate from your invitation and requires its own subscription. Trials and charges follow this product’s plan.",
+  "auth.organizationSignup.create": "Create a new organization",
+  "auth.organizationSignup.name": "Organization name",
+  "auth.organizationSignup.back": "Back to invitations",
+  "auth.organizationSignup.signOut": "Sign out"
 }

@@ -1,4 +1,4 @@
-import { and, desc, eq, gte, isNull } from "drizzle-orm";
+import { and, desc, eq, gt, gte, isNull, sql } from "drizzle-orm";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import { v4 as uuidv4 } from "uuid";
 import * as auth from "./auth.db";
@@ -6,6 +6,55 @@ import * as auth from "./auth.db";
 const schema = { ...auth };
 type Schema = typeof schema;
 export type Orm = NodePgDatabase<Schema>;
+
+export interface PendingOrganizationInvitation {
+  readonly id: string;
+  readonly organizationId: string;
+  readonly name: string;
+  readonly role: string;
+  readonly createdAt: Date;
+  readonly expiresAt: Date;
+}
+
+export async function listPendingOrganizationInvitations({
+  orm,
+  email,
+}: {
+  orm: Orm;
+  email: string;
+}): Promise<PendingOrganizationInvitation[]> {
+  const normalizedEmail = email.trim().toLowerCase();
+  return orm
+    .select({
+      id: schema.invitations.id,
+      organizationId: schema.invitations.organizationId,
+      name: schema.organizations.name,
+      role: schema.members.role,
+      createdAt: schema.invitations.createdAt,
+      expiresAt: schema.invitations.expiresAt,
+    })
+    .from(schema.invitations)
+    .innerJoin(
+      schema.members,
+      and(
+        eq(schema.members.id, schema.invitations.memberId),
+        eq(schema.members.organizationId, schema.invitations.organizationId)
+      )
+    )
+    .innerJoin(schema.organizations, eq(schema.organizations.id, schema.invitations.organizationId))
+    .where(
+      and(
+        sql`lower(${schema.invitations.email}) = ${normalizedEmail}`,
+        sql`lower(${schema.members.email}) = ${normalizedEmail}`,
+        eq(schema.invitations.status, "pending"),
+        gt(schema.invitations.expiresAt, new Date()),
+        isNull(schema.members.userId),
+        isNull(schema.members.deletedAt),
+        isNull(schema.organizations.closedAt)
+      )
+    )
+    .orderBy(desc(schema.invitations.createdAt));
+}
 
 export async function getNewOrganization<O extends Orm, S extends Schema>(
   orm: O,

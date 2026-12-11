@@ -741,5 +741,20 @@
     },
     "product": "Produkt",
     "unverifiedContact": "Niezweryfikowane dane kontaktowe gościa"
-  }
+  },
+  "auth.organizationSignup.title": "Wybierz organizację",
+  "auth.organizationSignup.description": "Dołącz do organizacji, do której Cię zaproszono, lub utwórz osobną.",
+  "auth.organizationSignup.verifyEmail": "Potwierdź swój adres e-mail i zaloguj się ponownie, aby zobaczyć zaproszenia.",
+  "auth.organizationSignup.loading": "Wczytywanie organizacji i zaproszeń…",
+  "auth.organizationSignup.loadError": "Nie udało się wczytać zaproszeń. Spróbuj ponownie.",
+  "auth.organizationSignup.retry": "Spróbuj ponownie",
+  "auth.organizationSignup.actionError": "Nie udało się otworzyć organizacji. Spróbuj ponownie — zaproszenie lub organizacja są zachowane.",
+  "auth.organizationSignup.open": "Otwórz {{organizationName}}",
+  "auth.organizationSignup.invited": "Masz zaproszenie do organizacji {{organizationName}}.",
+  "auth.organizationSignup.join": "Dołącz do {{organizationName}}",
+  "auth.organizationSignup.billing": "Nowa organizacja jest niezależna od zaproszenia i wymaga osobnej subskrypcji. Okres próbny i opłaty zależą od planu tego produktu.",
+  "auth.organizationSignup.create": "Utwórz nową organizację",
+  "auth.organizationSignup.name": "Nazwa organizacji",
+  "auth.organizationSignup.back": "Wróć do zaproszeń",
+  "auth.organizationSignup.signOut": "Wyloguj się"
 }
