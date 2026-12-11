@@ -1,5 +1,16 @@
 # @m5kdev/experience-reference
 
+## 0.0.9
+
+### Patch Changes
+
+- Updated dependencies [594367e]
+- Updated dependencies [a58a6c3]
+  - @m5kdev/backend@0.50.1
+  - @m5kdev/web-ui@0.50.1
+  - @m5kdev/frontend@0.50.1
+  - @m5kdev/commons@0.50.1
+
 ## 0.0.8
 
 ### Patch Changes

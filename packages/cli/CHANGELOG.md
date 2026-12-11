@@ -1,5 +1,15 @@
 # create-m5kdev
 
+## 0.50.1
+
+### Patch Changes
+
+- a58a6c3: Generated apps now instruct contributors to design public APIs from usage examples and update the affected documentation even when implementing directly.
+
+  The Backend and Web UI package guides now point developers to setup examples, module APIs and upgrade instructions.
+
+- f300a79: Allow update and doctor to inspect apps/shared/.env.development when apps/shared/.env is absent, including database URL validation and diagnostic paths.
+
 ## 0.50.0
 
 ### Minor Changes
