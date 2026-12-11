@@ -108,6 +108,15 @@ detected language or UI locale, trying the exact locale, base language, app
 fallback and built-in Polish or English. A system notice does not count as a
 staff response or invite a rating.
 
+A requester can transfer an AI-handled Case to staff with
+`support.requestHuman({ id })` (or `POST /cases/:id/human`). The transaction
+changes handling to `human` and publishes one public system confirmation:
+“A member of our team will contact you here as soon as possible.” Polish Cases
+receive the Polish confirmation. Repeated or concurrent requests for an already
+human-handled Case do not add another notice. This confirmation does not count
+as a staff response; it does not promise a response time. Clients disable the
+human-request action when the returned Case has `handling: "human"`.
+
 A public staff reply or explicit human request takes over immediately. After
 a published AI answer, the requester can reply OK or Okay to the latest
 resolution offer. Translate the invitation with `support.resolutionInvitation`
