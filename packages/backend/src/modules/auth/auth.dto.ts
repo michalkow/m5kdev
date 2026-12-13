@@ -192,6 +192,24 @@ export type OrganizationSchemas = ReturnType<typeof createOrganizationSchemas>;
 
 export const organizationSchemas = createOrganizationSchemas(DEFAULT_AUTH_ROLES);
 
+export const organizationSignupSchemas = {
+  input: z.object({ name: z.string().trim().min(1).max(200) }),
+  intent: z.object({ trialPriceId: z.string().optional(), currency: z.string().optional() }),
+  options: z.object({
+    organizations: organizationSchemas.output.simple.array(),
+    invitations: z.array(
+      z.object({
+        id: z.string(),
+        organizationId: z.string(),
+        name: z.string(),
+        role: z.string(),
+        url: z.string(),
+      })
+    ),
+    billingRequired: z.boolean(),
+  }),
+};
+
 export const waitlistSchema = createSelectSchema(waitlist);
 export const accountClaimSchema = createSelectSchema(accountClaims);
 

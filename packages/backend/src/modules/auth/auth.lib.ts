@@ -60,6 +60,7 @@ import {
   createOrganizationWithOwner,
   getActiveOrganization,
   getNewOrganization,
+  listPendingOrganizationInvitations,
   OrganizationCurrencyError,
   syncActiveMemberProfiles,
   WaitlistCodeNotFound,
@@ -1283,40 +1284,65 @@ export function createBetterAuth<
               const requestedCurrency =
                 (trialPriceId ? billingService?.trialPriceCurrency(trialPriceId) : undefined) ??
                 ctx?.headers?.get(USER_CURRENCY_HEADER.toLowerCase());
-              const catalog = billingService?.catalogCurrencies();
-              let membership: { organizationId: string; memberId: string };
-              try {
-                membership = await createOrganizationWithOwner(
-                  orm,
-                  schema,
-                  user,
-                  userLocale,
-                  catalog
-                    ? {
-                        requested: requestedCurrency,
-                        defaultCurrency: catalog.defaultCurrency,
-                        allowedCurrencies: catalog.currencies,
-                      }
-                    : undefined
-                );
-              } catch (error) {
-                if (error instanceof OrganizationCurrencyError) {
-                  throw new APIError("BAD_REQUEST", { message: error.message });
+              // Authenticate the email before disclosing invitations or letting the User
+              // choose a new paid Organization. Do not provision an accidental owner seat.
+              const pending =
+                !isProvisionedAccountEmail(user.email) && !shouldVerifyEmailForAdminCreate(ctx)
+                  ? await listPendingOrganizationInvitations({ orm, email: user.email })
+                  : [];
+              if (pending.length > 0) {
+                const [storedUser] = await orm
+                  .select({ metadata: schema.users.metadata })
+                  .from(schema.users)
+                  .where(eq(schema.users.id, user.id));
+                await orm
+                  .update(schema.users)
+                  .set({
+                    metadata: {
+                      ...storedUser?.metadata,
+                      organizationSignup: {
+                        ...(trialPriceId ? { trialPriceId } : {}),
+                        ...(requestedCurrency ? { currency: requestedCurrency } : {}),
+                      },
+                    },
+                  })
+                  .where(eq(schema.users.id, user.id));
+              } else {
+                const catalog = billingService?.catalogCurrencies();
+                let membership: { organizationId: string; memberId: string };
+                try {
+                  membership = await createOrganizationWithOwner(
+                    orm,
+                    schema,
+                    user,
+                    userLocale,
+                    catalog
+                      ? {
+                          requested: requestedCurrency,
+                          defaultCurrency: catalog.defaultCurrency,
+                          allowedCurrencies: catalog.currencies,
+                        }
+                      : undefined
+                  );
+                } catch (error) {
+                  if (error instanceof OrganizationCurrencyError) {
+                    throw new APIError("BAD_REQUEST", { message: error.message });
+                  }
+                  throw error;
                 }
-                throw error;
-              }
-              if (hooks?.afterCreateUser) {
-                const i18nCtx = createUserHookI18nContext(user, i18n);
-                await hooks.afterCreateUser(user, membership, i18nCtx);
-              }
-              if (!isProvisionedAccountEmail(user.email)) {
-                await billingService?.createOrganizationHook({
-                  organizationId: membership.organizationId,
-                  memberId: membership.memberId,
-                  email: user.email,
-                  name: typeof user.name === "string" ? user.name : undefined,
-                  trialPriceId,
-                });
+                if (hooks?.afterCreateUser) {
+                  const i18nCtx = createUserHookI18nContext(user, i18n);
+                  await hooks.afterCreateUser(user, membership, i18nCtx);
+                }
+                if (!isProvisionedAccountEmail(user.email)) {
+                  await billingService?.createOrganizationHook({
+                    organizationId: membership.organizationId,
+                    memberId: membership.memberId,
+                    email: user.email,
+                    name: typeof user.name === "string" ? user.name : undefined,
+                    trialPriceId,
+                  });
+                }
               }
             }
             posthogCapture({

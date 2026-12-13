@@ -67,9 +67,11 @@ environments. Follow the [release-specific steps](../upgrades.md) for your versi
 the files or settings exist and the operation still needs exercising.
 **Blocked** identifies a failed check or missing prerequisite and its next step.
 Template application and postflight verification have separate results.
-Doctor inspects `apps/shared/.env` first and falls back to
-`apps/shared/.env.development` for configuration diagnostics. This selection
-does not change the environment used by commands run by `--full`.
+For a server-backed app, `doctor` and the `update` preflight and verification
+checks inspect `apps/shared/.env` first. When that file is absent they use
+`apps/shared/.env.development`. If both exist, `.env` is the diagnostic path.
+Database URL checks name the selected file and do not print its values. This
+selection does not change the environment used by commands run by `doctor --full`.
 
 ## Public product help
 

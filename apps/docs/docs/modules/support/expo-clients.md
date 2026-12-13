@@ -199,3 +199,13 @@ before sending; the component does not pretend credentials were saved.
 The host has not supplied a picker, the first Case has not been created, or a
 pending send is preserving its exact files for retry. Send an initial text message
 first and finish the pending operation before changing attachments.
+
+
+### Why is Talk to a person disabled?
+
+The Case already has human handling, a request is running, or the screen is
+inactive. A successful human request publishes a system confirmation in the
+transcript and disables this action, including after reopening the Case.
+A failed request remains retryable. If refreshing messages fails after the
+server accepted the request, human handling stays visible and the action stays
+disabled; retry the refresh to load the confirmation.

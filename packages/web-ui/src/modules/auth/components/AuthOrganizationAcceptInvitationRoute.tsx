@@ -157,9 +157,12 @@ export function AuthOrganizationAcceptInvitationRoute({
           }
         }
 
-        registerSession(() => {
-          void onInvalidateScopedQueries?.();
-        });
+        await registerSession(
+          () => {
+            void onInvalidateScopedQueries?.();
+          },
+          { disableCookieCache: true }
+        );
 
         setPhase("success");
         toast.success(t("web-ui:organization.invitation.accepted"));

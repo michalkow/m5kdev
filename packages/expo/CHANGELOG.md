@@ -1,5 +1,15 @@
 # @m5kdev/expo
 
+## 0.50.1
+
+### Patch Changes
+
+- 594367e: Confirm explicit requests for human support with one persistent, localized system message, including concurrent retries.
+
+  Disable the mobile human-request action once the Case has human handling, retaining accepted state if refreshing its transcript fails.
+  - @m5kdev/frontend@0.50.1
+  - @m5kdev/commons@0.50.1
+
 ## 0.50.0
 
 ### Patch Changes

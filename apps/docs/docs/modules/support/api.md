@@ -31,7 +31,7 @@ the latest message actually displayed. [Walk through a client session](./standal
 | `support.markRead` | `POST /cases/:id/read` | `{ id, throughSequence, messageIds }` for up to 100 displayed messages. Returns `{ sequence }`. |
 | `support.initiateAttachment` | `POST /cases/:id/uploads` | `{ id, originalName, contentType, sizeBytes }`. PUT the bytes to the returned `url` and keep `fileId` for the message. |
 | `support.downloadAttachment` | `POST /cases/:id/download` | `{ id, fileId }`. Returns `{ url, expiresAt }` for this attachment. |
-| `support.requestHuman` | `POST /cases/:id/human` | `{ id }`. Returns the updated Case. |
+| `support.requestHuman` | `POST /cases/:id/human` | `{ id }`. Returns the updated Case. [Handoff confirmation](#request-human-help) |
 | `support.rate` | `POST /cases/:id/feedback` | `{ id, cycle, score }` using the current feedback cycle and −1, 0 or 1. Returns `{ cycle, score }`. |
 | `support.getAvailability` | `GET /availability` | `{}`. Returns opening hours, `openNow`, reply expectations, languages and feedback availability. |
 | `support.getUnreadCount` | `GET /unread` | `{}`. Returns `{ count }`. |
@@ -41,6 +41,16 @@ Use `beforeSequence` for older messages and the change cursor for
 [updates after reconnecting](./standalone-clients.md#receive-reconnect-and-render).
 List filters include `experienceId`, `product`, `status`, `waitingOn`,
 `priority`, `assignedUserId`, `tagId` and `active`.
+
+### Request human help
+
+Call `support.requestHuman({ id })` or `POST /cases/:id/human` with authorized
+Case access. The result is the updated Case. When it changes AI handling to
+human handling, the same transaction stores one public system confirmation and
+leaves the Case open, waiting on support. Concurrent requests and retries for a
+human-handled Case return its state without publishing another confirmation.
+Disable the customer action when `handling === "human"`; reload or sync messages
+to show the confirmation. The notice is not counted as a human response.
 
 ## Staff and administration
 

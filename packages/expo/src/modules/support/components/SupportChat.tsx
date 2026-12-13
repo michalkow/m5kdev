@@ -203,7 +203,11 @@ function SupportChatSession(props: SupportChatProps): ReactElement {
               <Text>
                 {state.transcript.case.handling === "ai" ? labels.aiHandling : labels.humanHandling}
               </Text>
-              {action(labels.human, () => void controller.human())}
+              {action(
+                labels.human,
+                () => void controller.human(),
+                disabled || state.transcript.case.handling === "human"
+              )}
             </View>
           ) : (
             <Text style={styles.hint}>{labels.deviceLocal}</Text>

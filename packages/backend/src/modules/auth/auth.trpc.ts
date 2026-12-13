@@ -8,6 +8,7 @@ import {
   organizationSchemas as defaultOrganizationSchemas,
   invitationSchemas,
   type OrganizationSchemas,
+  organizationSignupSchemas,
   settingsSchemas,
   waitlistSchemas,
 } from "./auth.dto";
@@ -25,6 +26,17 @@ export function createAuthTRPC(
   organizationSchemas: OrganizationSchemas = defaultOrganizationSchemas
 ) {
   return router({
+    getOrganizationSignupOptions: procedure
+      .output(organizationSignupSchemas.options)
+      .query(async ({ ctx }) =>
+        handleTRPCResult(await authService.getOrganizationSignupOptions(undefined, ctx))
+      ),
+    createSignupOrganization: procedure
+      .input(organizationSignupSchemas.input)
+      .output(organizationSchemas.output.single)
+      .mutation(async ({ input, ctx }) =>
+        handleTRPCResult(await authService.createSignupOrganization(input, ctx))
+      ),
     getUserWaitlistCount: procedure.output(z.number()).query(async ({ ctx }) => {
       return handleTRPCResult(await authService.getUserWaitlistCount(undefined, ctx));
     }),

@@ -5,6 +5,7 @@ import { EntitlementProvider } from "@m5kdev/frontend/modules/billing/components
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
+import { AuthOrganizationRequired } from "../../auth/components/AuthOrganizationRequired";
 import { AuthOrganizationSelect } from "../../auth/components/AuthOrganizationSelect";
 import { AuthUtilityImpersonationBanner } from "../../auth/components/AuthUtilityImpersonationBanner";
 import { useBillingActions } from "../hooks/useBillingActions";
@@ -24,30 +25,32 @@ export function BillingPaywallProvider({
 }: BillingPaywallProviderProps): ReactNode {
   const { t } = useTranslation("web-ui");
   return (
-    <BillingProvider
-      loader={loader}
-      skipPlanCheck={skipPlanCheck}
-      errorPage={
-        <>
-          <BillingPaywallChrome />
-          <p role="alert">{t("billing.loadError")}</p>
-        </>
-      }
-      planPage={
-        <>
-          <BillingPaywallChrome />
-          {planPage}
-        </>
-      }
-      paymentMethodPage={
-        <>
-          <BillingPaywallChrome />
-          <BillingAddPaymentMethodPage />
-        </>
-      }
-    >
-      <EntitlementProvider>{children}</EntitlementProvider>
-    </BillingProvider>
+    <AuthOrganizationRequired>
+      <BillingProvider
+        loader={loader}
+        skipPlanCheck={skipPlanCheck}
+        errorPage={
+          <>
+            <BillingPaywallChrome />
+            <p role="alert">{t("billing.loadError")}</p>
+          </>
+        }
+        planPage={
+          <>
+            <BillingPaywallChrome />
+            {planPage}
+          </>
+        }
+        paymentMethodPage={
+          <>
+            <BillingPaywallChrome />
+            <BillingAddPaymentMethodPage />
+          </>
+        }
+      >
+        <EntitlementProvider>{children}</EntitlementProvider>
+      </BillingProvider>
+    </AuthOrganizationRequired>
   );
 }
 

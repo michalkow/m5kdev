@@ -161,16 +161,24 @@ test("starts a private conversation without providers and retains its token befo
 });
 
 test("restores device-local history, replies in that Case and asks for a person", async () => {
+  let handling: "ai" | "human" = "ai";
   const h = harness({
     stored: session,
-    respond: (path, init) =>
-      path.startsWith("/cases?")
-        ? { items: [{ ...record, requesterName: "Sam", preview: "Inventory help" }], cursor: null }
-        : path.endsWith("/messages")
-          ? { ...message, id: "msg-two", sequence: 2, body: JSON.parse(String(init.body)).body }
-          : path.endsWith("/human")
-            ? record
-            : undefined,
+    respond: (path, init): unknown => {
+      if (path.endsWith("/human")) {
+        handling = "human";
+        return { ...record, handling };
+      }
+      if (path === "/cases/case-one") return { ...transcript, case: { ...record, handling } };
+      if (path.endsWith("/messages"))
+        return { ...message, id: "msg-two", sequence: 2, body: JSON.parse(String(init.body)).body };
+      if (path.startsWith("/cases?"))
+        return {
+          items: [{ ...record, requesterName: "Sam", preview: "Inventory help" }],
+          cursor: null,
+        };
+      return undefined;
+    },
   });
   await act(async () => root.render(<SupportChat {...h.props} />));
   expect(h.calls.map((value) => value.path)).toEqual(["/cases?limit=30", "/availability"]);
@@ -183,6 +191,9 @@ test("restores device-local history, replies in that Case and asks for a person"
   expect(h.calls.some((value) => value.path === "/sessions" || value.path === "/cases")).toBe(
     false
   );
+  expect(button("Talk to a person").disabled).toBe(false);
+  await click("Talk to a person");
+  expect(button("Talk to a person").disabled).toBe(true);
   await click("Talk to a person");
   expect(h.calls.filter((value) => value.path.endsWith("/human"))).toHaveLength(1);
   await click("Conversations");
@@ -876,4 +887,12 @@ test("keeps a bare URL citation tappable and synchronizes AppState after subscri
   await click("Citation");
   await click("Read guide");
   expect(openUrl).toHaveBeenCalledWith("https://guides.test/help");
+});
+
+test("keeps human requests disabled for restored human Cases", async () => {
+  const h = harness();
+  await act(async () => root.render(<SupportChat {...h.props} />));
+  await type("Inventory help");
+  await click("Send");
+  expect(button("Talk to a person").disabled).toBe(true);
 });
