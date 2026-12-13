@@ -53,6 +53,17 @@ context's `stage` distinguishes malformed safe output (`safe`) from a value
 that passed the provider schema but failed the downstream invariant (`strict`).
 [Structured generation example](./index.md#write-a-prompt)
 
+## Chat HTTP routes
+
+Both routes require a signed-in user. Use the registered Agent id in the
+path. For a conversation with Memory, keep the same Thread id across turns.
+[Connect a chat screen](./agents.md#connect-a-chat-screen)
+
+| Route | Request | Response |
+| --- | --- | --- |
+| `GET /ai/chat/:agentId/threads/:threadId` | Agent and Thread ids in the path. | `{ messages, memory }`. Without Memory, expect an empty list and `memory: false`. |
+| `POST /ai/chat/:agentId` | JSON `{ messages, threadId? }` with AI SDK UI messages including their parts. | A UI message stream. A missing messages array returns HTTP 400. |
+
 ## Embeddings and storage
 
 | Call | Input | Success value |

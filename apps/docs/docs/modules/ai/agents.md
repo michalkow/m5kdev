@@ -103,10 +103,10 @@ export function NotesChat({ threadId }: { threadId: string }) {
 }
 ```
 
-| When | Authenticated request | What the screen receives |
-| --- | --- | --- |
-| Open an existing conversation | `GET /ai/chat/notes/threads/:threadId` | `{ messages, memory }`. An Agent without Memory returns an empty list and `memory: false`. |
-| Send a turn | `POST /ai/chat/notes` with `{ messages, threadId }` | A UI message stream. Send AI SDK UI messages, including their parts. |
+When a reader opens the conversation, `AiConversation` loads the saved
+messages for `notes` and the supplied Thread id. Sending a message starts a
+stream in that same conversation. If you build your own client, follow the
+[chat HTTP routes](./api.md#chat-http-routes).
 
 A disconnected client cancels its foreground stream. Reload the Thread to read
 persisted history. The component drops a failed draft by default. Use

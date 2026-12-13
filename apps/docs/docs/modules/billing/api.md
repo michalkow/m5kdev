@@ -1,3 +1,7 @@
+---
+sidebar_label: API reference
+---
+
 # Billing API reference
 
 Use the HTTP routes for hosted browser flows and incoming Stripe events. Use tRPC for app screens. The server-side service also exposes operations for trusted app code.
@@ -33,32 +37,51 @@ an unexpected verification failure still returns HTTP 500 and is reported.
 
 ## tRPC procedures {#trpc-procedures}
 
-Organization-scoped.
+### Organization queries and mutations
 
-| Procedure | Description |
-| --- | --- |
-| `billing.startCheckout` | Owner browser mutation taking catalog `priceId` and optional local `returnPath`, returning `{ url }`; supports a configured shared API Origin |
-| `billing.startCheckout` / `billing.startPortal` | Authenticated browser POST starts with domain inputs and validated Experience/Origin |
-| `billing.getActiveSubscription` | Current accessible Subscription or `null`. Includes `ownerMustAddPaymentMethod` for the Owner after a consumed cardless Trial when the catalog requires a card, the switch is off, status is `trialing`, and there is no default payment method |
-| `billing.getEntitlements` | Organization Entitlement snapshot (allowed Capability keys and per-key reasons). Query identity includes Organization id |
-| `billing.getTrialPriceId` | Trial Price picked at sign-up (from Stripe Customer metadata) or `null` |
-| `billing.listInvoices` | Stripe invoices for the Organization Customer |
+Use the active organization. Checkout and Portal require the owner and
+validate the browser origin and Experience. Navigate to the returned URL.
+[Configure browser returns](./checkout.md)
 
-AdminActor (`adminProcedure`). Input includes `organizationId` because the
-AdminActor is not in that Organization.
+| Procedure | Input | Result |
+| --- | --- | --- |
+| `billing.startCheckout` | Mutation with catalog `priceId` and optional local `returnPath`. | `{ url }` for Stripe Checkout. |
+| `billing.startPortal` | Mutation with `{ returnPath? }`. | `{ url }` for the Billing Portal. |
+| `billing.getOrganizationAccess` | Current organization and Experience. | Effective access including `source`, `hasAccess`, `bundles` and `allowedCapabilities`. The source kind is `test_plan`, `legacy_exemption`, `subscription` or `none`. |
+| `billing.getActiveSubscription` | Current organization. | Accessible subscription or `null`. If `ownerMustAddPaymentMethod` is true, prompt the owner to open the Portal. |
+| `billing.getEntitlements` | Current organization. Include its id in the query key. | Snapshot of allowed capabilities and per-key reasons. |
+| `billing.getTrialPriceId` | Current organization. | Price selected at sign-up from Stripe Customer metadata, or `null`. |
+| `billing.listInvoices` | Current organization. | Stripe invoices for the organization's customer. |
 
-| Procedure | Description |
-| --- | --- |
-| `billing.listAdminOrganizationBilling` | Catalog `environment` plus Organizations with Stripe Customer, currency, default Trial days, `billingExempt`, `allowCardlessTrial`, Subscription, and Coupon |
-| `billing.listAdminCoupons` | Valid Coupons in the Stripe account |
-| `billing.createAdminCustomer` | Create the Stripe Customer when missing (Owner email) |
-| `billing.setAdminOrganizationCurrency` | Set currency only when it is null (owned-Organization lock applies) |
-| `billing.setAdminBillingExempt` | Deprecated compatibility API. New UI exemptions are disabled; existing ones can be cleared after migration |
-| `billing.setAdminAllowCardlessTrial` | Set `allowCardlessTrial` (Disable credit card check). Card-on catalogs only; starts at most one cardless Trial per Stripe environment |
-| `billing.createAdminSubscription` | Catalog Price plus a Trial (`trialDays`) or a Coupon (`couponId`) when there is no Subscription; no card requires one of them (Coupon at 100%) |
-| `billing.applyAdminCoupon` | Apply or replace the single Coupon on the Subscription |
-| `billing.removeAdminCoupon` | Clear the Coupon (never cancels) |
-| `billing.cancelAdminSubscription` | Cancel immediately or at period end |
+### Admin queries {#admin-queries}
+
+These require a platform admin. For one organization pass its id explicitly.
+[Inspect product access](./access.md#internal-test-plans-and-product-access)
+
+| Procedure | Input | Result |
+| --- | --- | --- |
+| `billing.getAdminProductAccess` | `{ organizationId }` | Environment, access evaluation, nullable subscription and per-Experience diagnostics. An unknown plan yields `access.state: "error"` with the stored plan name. |
+| `billing.listAdminTestPlans` | None | Array of internal `{ name, bundles }` plans. |
+| `billing.listAdminOrganizationBilling` | [List query](../../guides/list-query-and-match-query.md) | `{ environment, rows, total }` with customer, currency, trial settings, access, subscription and coupon details. |
+| `billing.listAdminCoupons` | None | Valid coupons in the Stripe account. |
+
+### Admin mutations
+
+Include `organizationId` in each input. Except for `setAdminTestPlan`,
+these mutations return a boolean. Cancellation requires the delete grant.
+Other changes require the write grant.
+
+| Procedure | Additional input | Effect |
+| --- | --- | --- |
+| `billing.setAdminTestPlan` | `testPlanName`, or `null` to clear | Returns updated organization access. An unknown name returns `BAD_REQUEST`. The Stripe subscription is unchanged. |
+| `billing.createAdminCustomer` | None | Create a missing Stripe customer using the owner's email. |
+| `billing.setAdminOrganizationCurrency` | `currency` | Set a currency while the current value is null. The ownership lock still applies. |
+| `billing.setAdminBillingExempt` | `billingExempt` | Deprecated. Clear a legacy exemption after verifying its replacement. |
+| `billing.setAdminAllowCardlessTrial` | `allowCardlessTrial` | Allow a trial without a card when the catalog requires one. Starts at most one per Stripe environment. |
+| `billing.createAdminSubscription` | Catalog `priceId` and optionally either `trialDays` (1–730) or `couponId` | Create a subscription. Without a payment method, supply a trial or a 100% coupon. |
+| `billing.applyAdminCoupon` | `couponId` | Apply or replace the subscription's single coupon. |
+| `billing.removeAdminCoupon` | None | Remove the coupon and keep the subscription. |
+| `billing.cancelAdminSubscription` | `when` of `"immediate"` or `"period_end"` | Cancel now or at period end. Returns `false` for an already canceled subscription. |
 
 ## Server-side operations {#service}
 
@@ -76,7 +99,7 @@ AdminActor is not in that Organization.
   includes current-environment `active`, `trialing`, and `past_due`. A sandbox
   ACCESS_STATUS does not grant production (ADR-0024).
 - `evaluate`, `requireAll`, `snapshot` — Organization Entitlements from the
-  the selected Test plan, legacy exemption or qualifying current-environment Subscription. Experience-bound calls apply the product ceiling; neutral calls omit it. Unknown Capability keys error. Jobs call `requireAll` with trusted Experience context when appropriate.
+  selected Test plan, legacy exemption or qualifying current-environment Subscription. Experience-bound calls apply the product ceiling; neutral calls omit it. Unknown Capability keys error. Jobs call `requireAll` with trusted Experience context when appropriate.
 - `adjustBillableSeats` — Seat billing quantity (no-op when Seat billing is off).
 - `cancelOrganizationSubscription` — cancel in Stripe, keep the Customer.
 - AdminActor Billing Module admin (ADR-0022, ADR-0023): list Organizations and Coupons,
@@ -107,3 +130,5 @@ AdminActor is not in that Organization.
   payment method. Requires a reachable selected `trialEnding` template and explicit communication policy in strict mode. Stripe
   fires that event about three days before Trial end. See
   [Billing trial-ending email in 0.34.0](/guides/v0.34.0-billing-trial-ending-email-migration).
+
+[Back to the guide](./index.md)

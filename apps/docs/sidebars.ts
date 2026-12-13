@@ -15,6 +15,15 @@ for (const filename of upgradeFiles) {
   releases.set(label, items);
 }
 
+function moduleSection(id: string, label: string, ...guides: string[]) {
+  return {
+    type: "category" as const,
+    label,
+    link: { type: "doc" as const, id: `modules/${id}/index` },
+    items: [...guides, "api"].map((page) => `modules/${id}/${page}`),
+  };
+}
+
 const sidebars: SidebarsConfig = {
   docsSidebar: [
     "intro",
@@ -40,96 +49,50 @@ const sidebars: SidebarsConfig = {
           type: "category",
           label: "Accounts and communication",
           items: [
-            "modules/auth/index",
-            {
-              type: "category",
-              label: "Billing",
-              link: { type: "doc", id: "modules/billing/index" },
-              items: ["modules/billing/checkout", "modules/billing/access", "modules/billing/api"],
-            },
-            {
-              type: "category",
-              label: "Email",
-              link: { type: "doc", id: "modules/email/index" },
-              items: ["modules/email/experiences"],
-            },
-            "modules/notification/index",
-            {
-              type: "category",
-              label: "Support",
-              link: { type: "doc", id: "modules/support/index" },
-              items: [
-                "modules/support/standalone-clients",
-                "modules/support/expo-clients",
-                "modules/support/assistant",
-                "modules/support/api",
-              ],
-            },
+            moduleSection("auth", "Auth"),
+            moduleSection("billing", "Billing", "checkout", "access"),
+            moduleSection("email", "Email", "experiences"),
+            moduleSection("notification", "Notifications"),
+            moduleSection("support", "Support", "standalone-clients", "expo-clients", "assistant"),
           ],
         },
         {
           type: "category",
           label: "Data and integrations",
           items: [
-            {
-              type: "category",
-              label: "Files",
-              link: { type: "doc", id: "modules/file/index" },
-              items: [
-                "modules/file/flow",
-                "modules/file/frontend",
-                "modules/file/backend",
-                "modules/file/shared",
-                "modules/file/api",
-              ],
-            },
-            {
-              type: "category",
-              label: "AI",
-              link: { type: "doc", id: "modules/ai/index" },
-              items: ["modules/ai/agents", "modules/ai/embeddings", "modules/ai/api"],
-            },
-            "modules/connect/index",
-            "modules/mcp/index",
-            "modules/recurrence/index",
-            "modules/tag/index",
-            {
-              type: "category",
-              label: "Inbound callbacks",
-              link: { type: "doc", id: "modules/webhook/index" },
-              items: ["modules/webhook/api"],
-            },
-            {
-              type: "category",
-              label: "Workflow",
-              link: { type: "doc", id: "modules/workflow/index" },
-              items: ["modules/workflow/jobs", "modules/workflow/api"],
-            },
+            moduleSection("file", "Files", "flow", "frontend", "backend", "shared"),
+            moduleSection("ai", "AI", "agents", "embeddings"),
+            moduleSection("connect", "Connections"),
+            moduleSection("mcp", "MCP tools"),
+            moduleSection("recurrence", "Recurrence"),
+            moduleSection("tag", "Tags"),
+            moduleSection("webhook", "Inbound callbacks"),
+            moduleSection("workflow", "Workflow", "jobs"),
           ],
         },
         {
           type: "category",
           label: "Kernel and clients",
           items: [
-            "modules/base/index",
-            "modules/app/index",
-            "modules/table/index",
-            "modules/schemas/index",
-            "modules/utils/index",
-            "modules/server-events/index",
-            "modules/operations/index",
-            "modules/uploads/index",
+            moduleSection("base", "Module composition"),
+            moduleSection("app", "App shell"),
+            moduleSection("table", "Tables"),
+            moduleSection("schemas", "List schemas"),
+            moduleSection("utils", "Query helpers"),
+            moduleSection("server-events", "Server events"),
+            moduleSection("operations", "Operation status"),
+            moduleSection("uploads", "Temporary storage"),
           ],
         },
         {
           type: "category",
           label: "Optional packages",
           items: [
-            "modules/clay/index",
-            "modules/docx/index",
-            "modules/pdf/index",
-            "modules/social/index",
-            "modules/video/index",
+            moduleSection("clay", "Clay"),
+            moduleSection("docx", "Word documents"),
+            moduleSection("pdf", "PDF"),
+            moduleSection("social", "Social publishing"),
+            moduleSection("video", "Video"),
           ],
         },
       ],

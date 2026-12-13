@@ -31,8 +31,23 @@ const markdown = result.value;
 For an uploaded document, authorize the read and get the bytes from
 [File](../file/backend.md) first.
 
-## Service reference
+## Import a private upload
 
-| Method | Input | Success value |
-| --- | --- | --- |
-| `docx.convertToMarkdown(buffer)` | Node Buffer with .docx bytes. | Markdown text as a string inside a service Result. |
+For an app that stores documents with File, add the Word MIME type to the
+[accepted types](../file/shared.md#allow-another-type). In the service that
+owns the import, authorize access to the uploaded File before reading its bytes.
+
+```ts
+const source = await this.service.file.getObject({ fileId });
+if (source.isErr()) return source;
+const converted = await this.service.docx.convertToMarkdown(source.value.body);
+if (converted.isErr()) return converted;
+const preview = converted.value.slice(0, 500);
+```
+
+Display the preview before replacing the editor contents. A heading or
+list in the document becomes Markdown that the editor can render.
+
+<span id="service-reference" />
+
+[Word document API reference](./api.md)

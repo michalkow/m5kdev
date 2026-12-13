@@ -1,49 +1,56 @@
 # Module reference
 
-Choose the capability you want to add. For a server module, its page names the class to register, its dependencies and the operations your app can call.
+Choose a guide to build a feature. Open its API reference to look up an
+input, return value, default or permission.
 
 ## Core Modules
 
-These ship in `@m5kdev/backend`. Add their instances to your
-[`createBackendApp` module array](../packages/backend.md#register-a-module).
+These modules ship in `@m5kdev/backend`. Add the ones your app needs to the
+[backend module array](../packages/backend.md#register-a-module).
 
-| Module | What you can build | API reference |
+| Guide | Task | API reference |
 | --- | --- | --- |
-| [Auth](/modules/auth) | Sign-in, invitations, organization membership and account settings | [Account procedures](./auth/index.md#trpc-surface) |
-| [Billing](/modules/billing) | A Stripe checkout, subscription settings and plan-based access | [Billing API](./billing/api.md) |
-| [Email](/modules/email) | Branded transactional emails and local previews | [Email methods](./email/index.md#email-service-reference) |
-| [Notifications](/modules/notification) | A member inbox with optional delayed push and email | [Procedures and access](./notification/index.md#trpc-procedures) |
-| [Support](/modules/support) | Private conversations with a support desk, on the web or in native apps | [Case APIs](./support/api.md) |
-| [Files](/modules/file) | Uploads, private downloads and durable file references | [File API](./file/api.md) |
-| [AI](/modules/ai) | Structured generation, agent conversations and usage allowances | [AI methods and options](./ai/api.md) |
-| [Workflow](/modules/workflow) | Background jobs and schedules with persisted status | [Queue and job API](./workflow/api.md) |
-| [Tags](/modules/tag) | Labels shared across resources | [Tag procedures](./tag/index.md#procedures) |
-| [Recurrence](/modules/recurrence) | Recurring schedules and editable rules | [Schedule procedures](./recurrence/index.md#procedure-reference) |
-| [Connection](/modules/connect) | Linked third-party accounts for provider API access | [Connection procedures](./connect/index.md#trpc-procedures) |
-| [Inbound callbacks](/modules/webhook) | A one-time URL for an external service to deliver a result | [Delivery API](./webhook/api.md) |
-| [McpModule](/modules/mcp) | Selected tRPC procedures served as tools to MCP clients | [HTTP endpoint](./mcp/index.md#http) |
+| [Auth](./auth/index.md) | Sign-in, invitations, organization membership and account settings | [Auth API](./auth/api.md) |
+| [Billing](./billing/index.md) | A Stripe checkout, subscription settings and plan-based access | [Billing API](./billing/api.md) |
+| [Email](./email/index.md) | Branded transactional emails and local previews | [Email API](./email/api.md) |
+| [Notifications](./notification/index.md) | A member inbox with optional delayed push and email | [Notifications API](./notification/api.md) |
+| [Support](./support/index.md) | Private conversations with a support desk, on the web or in native apps | [Support API](./support/api.md) |
+| [Files](./file/index.md) | Uploads, private downloads and durable file references | [Files API](./file/api.md) |
+| [AI](./ai/index.md) | Structured generation, agent conversations and usage allowances | [AI API](./ai/api.md) |
+| [Connections](./connect/index.md) | Linked third-party accounts for provider API access | [Connections API](./connect/api.md) |
+| [MCP tools](./mcp/index.md) | Selected tRPC procedures served as tools to MCP clients | [MCP tools API](./mcp/api.md) |
+| [Recurrence](./recurrence/index.md) | Recurring schedules and editable rules | [Recurrence API](./recurrence/api.md) |
+| [Tags](./tag/index.md) | Labels shared across resources | [Tags API](./tag/api.md) |
+| [Inbound callbacks](./webhook/index.md) | A one-time URL for an external service to deliver a result | [Inbound callbacks API](./webhook/api.md) |
+| [Workflow](./workflow/index.md) | Background jobs and schedules with persisted status | [Workflow API](./workflow/api.md) |
 
-## Kernel infrastructure
+## Kernel infrastructure and client APIs {#kernel-infrastructure}
 
-These APIs are available to app code through the Kernel. Import them directly.
+<span id="shared-contracts-and-client-apis" />
 
-| API | Use it to |
-| --- | --- |
-| [Base](./base/index.md) | Define a module, service, repository, actor or permission check |
-| [Query helpers](./utils/index.md) | Apply a validated query to Drizzle |
-| [Server events](./server-events/index.md) | Refresh a connected web client when a background job finishes |
+Import Kernel helpers, shared schemas and client hooks directly. Operation
+status and temporary storage use the APIs of the modules that own the work.
+
+| Guide | Task | API reference |
+| --- | --- | --- |
+| [Module composition](./base/index.md) | Compose modules, authorize a service call and return a Result | [Module composition API](./base/api.md) |
+| [App shell](./app/index.md) | Connect providers, resolve a product domain and apply its theme | [App shell API](./app/api.md) |
+| [Tables](./table/index.md) | Add shareable search, sorting and pagination to a list | [Tables API](./table/api.md) |
+| [List schemas](./schemas/index.md) | Validate a list request or build a nested Match query | [List schemas API](./schemas/api.md) |
+| [Query helpers](./utils/index.md) | Build Drizzle conditions for a custom repository query | [Query helpers API](./utils/api.md) |
+| [Server events](./server-events/index.md) | Refresh connected clients after a worker finishes | [Server events API](./server-events/api.md) |
+| [Operation status](./operations/index.md) | Read the status and result of a queued job | [Operation status API](./operations/api.md) |
+| [Temporary storage](./uploads/index.md) | Move a temporary media file into durable storage | [Temporary storage API](./uploads/api.md) |
 
 ## Optional Backend Modules
 
-[Clay](./clay/index.md), [Docx](./docx/index.md), [PDF](./pdf/index.md),
-[Social](./social/index.md) and [Video](./video/index.md) each ship in their
-own package. Add a matching catalog pin and register the module in the same
-array as a Core Module. [Optional package names](../packages/index.md#optional-backend-modules)
+Add a [catalog pin](../packages/index.md#optional-backend-modules) for the
+package and register its module alongside the Core Modules.
 
-## Shared contracts and client APIs
-
-Use the [app shell](./app/index.md) to connect the router and providers.
-[List schemas](./schemas/index.md) and [table hooks](./table/index.md) connect
-a collection to the screen. For long-running work, see
-[operation status](./operations/index.md). For media processing, see
-[temporary storage](./uploads/index.md).
+| Guide | Task | API reference |
+| --- | --- | --- |
+| [Clay](./clay/index.md) | Enrich a row and wait for the result | [Clay API](./clay/api.md) |
+| [Word documents](./docx/index.md) | Convert a Word document to Markdown | [Word documents API](./docx/api.md) |
+| [PDF](./pdf/index.md) | Extract text from a readable PDF URL | [PDF API](./pdf/api.md) |
+| [Social publishing](./social/index.md) | Publish to a linked provider account | [Social publishing API](./social/api.md) |
+| [Video](./video/index.md) | Trim a clip or export an audio track | [Video API](./video/api.md) |

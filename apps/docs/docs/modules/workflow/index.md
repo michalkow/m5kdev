@@ -124,7 +124,7 @@ Those errors are wrapped as internal workflow failures with their original cause
 and context, plus the queue, job name, job ID and attempt count. Intermediate
 retry attempts only log warnings. Interactive request error handling is unchanged.
 
-## Queue and service reference {#service-api}
+<span id="service-api" />
 
 See the [Workflow API reference](./api.md) for the job builder, trigger return
 values, the shape of a persisted run and server-side queue inspection.

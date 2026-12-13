@@ -10,32 +10,34 @@ Give records a shared vocabulary, then query which tags are attached to a partic
 
 Add `new TagModule()` from `@m5kdev/backend/modules/tag/tag.module` to an app
 with Auth, export the Tag tables in the app schema and migrate locally.
-In the default namespace, call `tag.link` with the id of an existing tag and
-the resource it describes. For example, the input for a post is:
+
+With a signed-in tRPC client and an existing `postId`, create the label once
+and attach it to the post. Reuse its id to label another post.
 
 ```ts
-const link = { tagId, resourceType: "post", resourceId: postId };
+const review = await client.tag.create.mutate({
+  name: "Needs review",
+  color: "#b45309",
+  assignableTo: ["post"],
+});
+const link = { tagId: review.id, resourceType: "post", resourceId: postId };
+const tagging = await client.tag.link.mutate(link);
 ```
 
-The link lives in `taggings`. The definition in `tags` can be reused across
-many posts. Use `assignableTo` to restrict the kinds of resources a tag labels.
+`review.id` identifies the reusable label. `tagging.id` identifies this one
+attachment. A picker can request `client.tag.list.query({ assignableTo: "post" })`
+to show labels intended for posts.
 
-## Procedures
+## Show and remove a label {#procedures}
 
-All calls require a signed-in actor. Pass a tag id to edit its definition.
-Pass a tag id **and** a resource identity to edit an attachment.
+```ts
+const links = await client.tag.listTaggings.query({ resourceType: "post" });
+const postTagIds = links.filter((item) => item.resourceId === postId).map((item) => item.tagId);
+```
 
-| Procedure | Input | Success value |
-| --- | --- | --- |
-| `tag.list` | [List query](../../guides/list-query-and-match-query.md) and optional `assignableTo` resource type. | `{ rows, total }` of tag definitions. |
-| `tag.listTaggings` | `{ resourceType }` to read the visible links for that type. | Array of taggings, each with a tag id and a resource id. |
-| `tag.create` | Required `name` and `color`. Optional `assignableTo` array, `parentId`, `type`, scope ids or a resource to attach. | Created tag. |
-| `tag.update` | `id` and the definition fields to change, such as `name`, `color` or `assignableTo`. | Updated tag. |
-| `tag.link` / `tag.unlink` | `{ tagId, resourceType, resourceId }`. | Link returns the tagging. Unlink returns the tag. |
-| `tag.delete` | `{ id }`. | `{ id }`. |
-
-Service-only helpers: `linkBulk(data[])` links many tags at once and `set(data[])`
-replaces a resource's tags.
+Use those ids to select labels from the picker. When the reader removes the
+label, call `client.tag.unlink.mutate(link)` and refresh the links. The label
+remains available to other posts. [Tag API reference](./api.md)
 
 ## Shared Support tags
 

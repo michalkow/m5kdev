@@ -149,17 +149,13 @@ Do not register admin links at import time. Compose `AuthAdminRouter` at the
 router level, outside `BillingPaywallProvider`, so Admin panel is reachable
 without an ACCESS_STATUS Subscription.
 
-## HTTP routes {#http-routes}
+<span id="http-routes" />
+<span id="trpc-procedures" />
+<span id="service" />
 
-Browser Checkout and Portal routes live under `/stripe`. Configure Stripe to send signed events to `POST /stripe/webhook`. [HTTP route table](./api.md#http-routes)
-
-## tRPC procedures {#trpc-procedures}
-
-Use `billing.startCheckout` and `billing.startPortal` for authenticated browser starts. The admin procedures take an explicit organization id. [Procedures and permissions](./api.md#trpc-procedures)
-
-## Server-side operations {#service}
-
-Use `BillingService` for trial, subscription, invoice and webhook operations from your backend. [Server-side methods](./api.md#service)
+Use the [Billing API reference](./api.md) for
+[Stripe routes](./api.md#http-routes), [procedures and permissions](./api.md#trpc-procedures)
+and [server-side operations](./api.md#service).
 
 ## Environment variables {#environment}
 

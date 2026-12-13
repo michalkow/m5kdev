@@ -28,16 +28,14 @@ the [shared allowlist](./shared.md).
 
 ## Choose an operation {#http}
 
-| Caller | API | Access and result |
-| --- | --- | --- |
-| Organization client | `file.*` | Active organization procedures check read, write or delete grants. |
-| Personal client | `file.user.*` | Same operations scoped to the signed-in user. |
-| Browser with a cookie | `GET /files/:id` | Checks read access, then redirects to a temporary download URL. |
-| Trusted backend service | `putObject(input)`, `getObject({ fileId })` | Write an inventory row or load its bytes. The calling service must authorize access. |
+For a personal upload, use `file.user`. For an organization upload, use
+`file` with the workspace selected. Both follow the same
+[initiate, upload and finalize steps](./flow.md). Save the returned id on
+your record and request a download URL when someone opens it.
 
-Use `list` and `get` for inventory, `initiate` and `finalize` for upload and
-`getDownloadUrl` for a signed download. `update` accepts a display name and
-metadata. Upload new bytes as a new File. [Client example](./flow.md)
+To change the display name or metadata, update the inventory record. To
+replace the bytes, upload a new File. See the [File API reference](./api.md)
+for client inputs, the browser download route and server methods.
 
 ## Write bytes inside a service
 

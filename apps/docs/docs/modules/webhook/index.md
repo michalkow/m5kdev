@@ -7,7 +7,7 @@ sidebar_label: Inbound callbacks
 Use an inbound callback when you start a particular operation and need its
 result. For example, an export provider can accept a request immediately,
 then POST the completed export id to a URL you supply. Each wait creates its
-own database row and URL. Stripe subscription events use [Billing](../billing/index.md#http-routes).
+own database row and URL. Stripe subscription events use [Billing’s Stripe webhook](../billing/api.md#http-routes).
 
 ## Register the receiver
 
@@ -64,7 +64,7 @@ Expect HTTP 200 and `{"message":"Webhook completed"}`. The waiting service
 receives the posted JSON, so the example reads `exp_42`. Repeating the request
 after completion returns 409. Treat the URL as a credential.
 
-## Service reference
+<span id="service-reference" />
 
 See the [Inbound callback API reference](./api.md) for named credentials,
 service signatures, delivery responses and timeout errors.

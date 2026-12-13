@@ -22,7 +22,7 @@ this.service.auth.userEmit({
 
 Use `userEmit` for one user, `batchUserEmit` for a collection of user ids and
 `organizationEmit` for active members. `emitServerEvent` selects the audience
-from the organization id. The methods return immediately. A regular mutation
+from the organization id. Await `organizationEmit` when you need to wait for the membership lookup. A regular mutation
 can update its own screen from its response.
 
 ## Listen in the browser {#frontend}
@@ -56,26 +56,27 @@ A route can register a temporary listener using `useServerEventHandler`.
 The browser sends the session cookie to `GET /events`. Expo screens can
 refetch their queries when the screen becomes active.
 
-## Event fields {#shared-contract}
+## Listen only while a route is open {#shared-contract}
 
-Import from `@m5kdev/commons/modules/base/server-event.schema`:
+Inside a route under `ServerEventProvider`, use the same resource name as
+the emitter. This listener refreshes the current job when its name matches.
 
-- `SERVER_EVENT_SUBSCRIBE_PATH` — `"/events"`
-- `serverEventEnvelopeSchema` / `ServerEventEnvelope`
+```ts
+import { useServerEventHandler } from "@m5kdev/frontend/modules/app/hooks/useServerEventHandler";
 
-Envelope fields:
+useServerEventHandler({
+  resource: "workflow",
+  handler: (event, queryClient) => {
+    if (event.id === jobName) {
+      void queryClient.invalidateQueries(trpc.workflow.read.queryFilter({ jobId }));
+    }
+  },
+});
+```
 
-| Field | Meaning |
-| --- | --- |
-| `resource` | App-defined string (for example `"workflow"`). Handlers key on this. |
-| `id` | Resource id (or a stable job name when that is the signal). |
-| `change` | `"created"` \| `"updated"` \| `"deleted"` |
-| `organizationId` | Tag for the client, **not** the bus audience. `null` always delivers. A set id delivers only when it matches `session.activeOrganizationId`. |
-| `snapshot` | Optional opaque payload. The bus does not enforce Grants on it. |
-
-Kernel `emit` / `batchEmit` publish untyped JSON to UserIds. Auth
-safe-parses the Shared envelope before forwarding. The client safe-parses and
-ignores garbage. There is no replay: a reconnect must invalidate.
+The hook unregisters when the route unmounts. The event id in this example
+is a job name. The read query uses the job id returned by the trigger.
+[Server event API reference](./api.md)
 
 ## Connect the stream through a proxy {#subscribe-route}
 

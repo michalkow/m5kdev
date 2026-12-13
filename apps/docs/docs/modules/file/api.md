@@ -47,3 +47,5 @@ returns `BAD_REQUEST`. If finalization reports that the object is missing,
 the row is marked failed. Check the PUT response, then initiate a fresh upload. An unknown or deleted file returns
 `NOT_FOUND` on lookup. A sealed Support attachment must be opened through
 its Case. [Storage and permissions](./backend.md)
+
+[Back to the guide](./index.md)

@@ -151,11 +151,21 @@ The independent Stripe Subscription remains visible; assignment/removal never cr
 
 Experience product ceilings apply in frontend snapshots and backend service/tRPC capability checks, including full-suite plans. Partial product access remains usable; a product ceiling is not an all-capabilities entry requirement. Alternate brands of one product share the same ceiling. Omitting `productBundles` preserves existing unrestricted consumers. Neutral API/MCP calls retain Organization Entitlements and resource Grants, without a fabricated browser Experience.
 
-| Procedure | Description |
-| --- | --- |
-| `billing.getOrganizationAccess` | Effective organization/product access for the current member context |
-| `billing.listAdminTestPlans` | Admin-only internal catalog, separate from Stripe plans |
-| `billing.setAdminTestPlan` | Admin-only assign/switch/remove with `organizationId` and nullable `testPlanName` |
-| `billing.getAdminProductAccess` | Admin-only source, independent Subscription and per-Experience diagnostics, with no Stripe API calls |
+To diagnose a missing feature in a custom admin screen, use a platform
+admin's tRPC client. Pass the id of the organization you're inspecting.
+
+```ts
+const report = await client.billing.getAdminProductAccess.query({ organizationId });
+if (report.access.state === "error") {
+  const available = await client.billing.listAdminTestPlans.query();
+  console.log("Unknown plan", report.access.testPlanName, "Available plans", available);
+} else {
+  console.log(report.access.value.source, report.experiences);
+}
+```
+
+If the plan is valid, compare the effective source with the affected
+Experience's state. A paid subscription can coexist with a Test plan.
+[Billing admin queries and mutations](./api.md#admin-queries)
 
 Before deploying Billing consumers, include `billingTestPlanAssignments` in their app schema and generate/apply the additive migration through the app's normal database commands. Follow [Test plans and Product access in 0.50.0](/guides/v0.50.0-test-plan-product-access-migration). Legacy deletion is tracked in [#167](https://github.com/michalkow/m5kdev/issues/167) after every app migrates; this release retains compatibility.

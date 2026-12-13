@@ -6,6 +6,8 @@ sidebar_label: App shell
 
 Mount the shared providers once so feature screens use the same product identity, session, router and query client.
 
+[App shell API reference](./api.md) covers configuration, role hooks and bootstrap options.
+
 ## Connect the browser
 
 1. Place `NuqsAdapter` and `BrowserRouter` in the app root. Compose global
@@ -37,7 +39,7 @@ outputs follow the server as they change.
 </AppConfigProvider>
 ```
 
-Read it anywhere with `useAppConfig()`. `useAppRoles()` and `useRoleLabel()`
+Read it anywhere with `useAppConfig()`. `useAppRoles()` and `useRoleLabel(scope)`
 resolve the role config (shared with the backend via
 `createBackendApp({ app: { roles } })`) into assignable role lists and localized
 labels.

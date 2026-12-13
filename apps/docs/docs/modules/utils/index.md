@@ -21,14 +21,23 @@ service procedure and pass the scoped input to the repository.
 
 ## Helpers for custom queries
 
-| Helper | Description |
-| --- | --- |
-| `applyPagination(query, limit?, page?)` | Apply `LIMIT`/`OFFSET` to a Drizzle query |
-| `applySorting(query, table, sort?, order?)` | Apply `ORDER BY` from `sort`/`order` params against table columns |
-| `getConditionsFromFilters(conditions, filters, table)` | List query: QueryFilter[] → `where` (unknown columns skipped) |
-| `getConditionsFromMatch(conditions, match, table)` | Match query: QueryMatch → `where` (`Result`; unknown column / `$op` errors) |
-| `getGlobalSearchCondition(...)` | Build the `q` substring-search condition across searchable columns |
-| `escapeLikeUserInput(value)` | Escape `%`/`_` in user input before `LIKE` queries |
+For a custom Posts query, select only the fields used by a search picker.
+Inside a repository with an organization id supplied by the owning service,
+combine that scope with the search condition before querying.
 
-See [query contracts and operators](../../guides/list-query-and-match-query.md)
-for grouping, null handling and array comparisons.
+```ts
+import { getGlobalSearchCondition } from "@m5kdev/backend/base/getGlobalSearchCondition";
+import { and, eq, isNull } from "drizzle-orm";
+
+const posts = this.table;
+const search = getGlobalSearchCondition(input.q, [posts.title, posts.content]);
+return this.throwableQuery(() =>
+  this.orm.select({ id: posts.id, title: posts.title }).from(posts)
+    .where(and(eq(posts.organizationId, organizationId), isNull(posts.deletedAt), search))
+    .limit(10)
+);
+```
+
+Blank search text still limits results to the organization’s undeleted posts. A search for
+`50%` matches the literal percent sign. Add any other visibility conditions
+your resource requires. [Query helper API reference](./api.md)
