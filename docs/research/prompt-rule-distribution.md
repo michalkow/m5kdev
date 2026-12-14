@@ -124,4 +124,3 @@ To identify the actual cause in each consuming repo, inspect its generated versi
 ## Verification and limits
 
 Inspected source with line-numbered reads, `rg` inventories/searches, `git ls-files`, and the historical commit above. Verified that this checkout lacks repository `.agents/`, current Cursor prompt guidance, prepared CLI templates, and installed workspace dependencies. Existing tests were read, not executed; no scaffold/build was run and no published tarball was inspected. Installed global prompt/service skills were inspected locally but their external repository/release was not fetched. No external web, application inference calls, or database requests were made. Only this research note was added; implementation and distributed instructions were left unchanged.
-

@@ -14,11 +14,12 @@ Define role keys once in shared code, pass them to the server and client and reg
 | `@m5kdev/backend` | `BackendAppMetadata.roles`; `createOrganizationSchemas(roles)` factory in `auth.dto.ts`; `AuthService` validates organization roles; `createAuthTRPC` uses app role schemas. |
 | `@m5kdev/frontend` | `AppConfigProvider.roles`, `useAppRoles`, `useRoleLabel`; `useOrganizationAccess` derives `managerRoles` / `assignableRoles` from config. |
 | `@m5kdev/web-ui` | Admin and organization management UIs read role lists and labels from config instead of hardcoded enums. |
-| App shared + webapp | `roles.constants.ts` and `translations/app.json` become the developer surface for role keys and display labels. |
+| App shared + webapp | `app.constants.ts` and `translations/app.json` become the developer surface for role keys and display labels. |
 
 New apps scaffolded from the minimal CLI template already include `APP_ROLES_CONFIG`,
 `app.json` role labels, and provider/bootstrap wiring. Existing apps follow the
-steps below.
+steps below. If an older app already uses `roles.constants.ts`, reuse its registry.
+When moving it to `app.constants.ts`, update imports in both the server and client.
 
 ## Database migration
 
@@ -39,7 +40,7 @@ translations are updated. Existing rows keep their stored role strings.
 Define roles once in app shared code, mirroring the locale config pattern:
 
 ```ts
-// apps/<app>/shared/src/modules/app/roles.constants.ts
+// apps/<app>/shared/src/modules/app/app.constants.ts
 import { defineAuthRoles } from "@m5kdev/commons/modules/auth/auth.roles";
 
 export const APP_ROLES_CONFIG = defineAuthRoles({
@@ -81,7 +82,7 @@ scope.
 Pass the same config object used by the webapp:
 
 ```ts
-import { APP_ROLES_CONFIG } from "<app-shared>/modules/app/roles.constants";
+import { APP_ROLES_CONFIG } from "<app-shared>/modules/app/app.constants";
 
 createBackendApp({
   app: {
@@ -129,7 +130,7 @@ permission checks to deny access even when the UI allows assignment.
 ## Webapp providers
 
 ```tsx
-import { APP_ROLES_CONFIG } from "<app-shared>/modules/app/roles.constants";
+import { APP_ROLES_CONFIG } from "<app-shared>/modules/app/app.constants";
 
 <AppConfigProvider
   config={{
@@ -207,7 +208,7 @@ Delete or replace these patterns when upgrading:
 | Old pattern | New pattern |
 | --- | --- |
 | `const ORGANIZATION_ROLES = ["member", "admin", "owner"]` | `useAppRoles("organization").roles` |
-| `managerRoles={["admin", "owner"]}` on every route | Omit prop; configure in `roles.constants.ts` |
+| `managerRoles={["admin", "owner"]}` on every route | Omit prop; configure in `app.constants.ts` |
 | Hardcoded role labels in admin/org components | `useRoleLabel("user" \| "organization" \| "team")` |
 | `organizationRoleOptions` with English labels | Org routes: `useAppRoles("organization").assignableRoles` + `useRoleLabel`; admin org management: `organizationRoles.roles` |
 | `AuthOrganizationRole` union type | `string`, or derive from app shared config if you need stricter typing |
@@ -232,12 +233,12 @@ and member flows.
    - Assigning an unknown role (for example `superuser`) returns `BAD_REQUEST`.
    - Permission checks match the grants you defined for `editor`.
 
-See [auth-e2e `roles.constants.ts`](https://github.com/michalkow/m5kdev/blob/main/apps/auth-e2e/shared/src/modules/app/roles.constants.ts) for a working reference.
+See [Starter `app.constants.ts`](https://github.com/michalkow/m5kdev/blob/main/apps/starter/shared/src/modules/app/app.constants.ts) for a working reference.
 
 ## Upgrade checklist
 
 1. Upgrade `@m5kdev/commons`, `@m5kdev/backend`, `@m5kdev/frontend`, and `@m5kdev/web-ui`.
-2. Add `apps/<app>/shared/src/modules/app/roles.constants.ts` (or keep defaults by omitting `roles` everywhere).
+2. Add `apps/<app>/shared/src/modules/app/app.constants.ts` (or keep defaults by omitting `roles` everywhere).
 3. Set `app.roles` in `createBackendApp` config.
 4. Pass `roles` into `AppConfigProvider` in the webapp.
 5. Add `apps/<app>/webapp/translations/app.json` with role label keys.

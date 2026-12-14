@@ -60,7 +60,7 @@ before proposing a new role. Existing exceptions are not precedents.
 - Keep one-use helpers private. Extract reused computations on supplied inputs
   into `.utils.ts`. Keep SQL and locks in repositories, authorization and
   orchestration in services, and external calls in their adapters.
-- Put tests beside the module files or under `tests/` with the same prefix and
+- Put tests beside their source (including prompts) or under `tests/` with the same prefix and
   `.test.ts` ending. Run `pnpm check:modules` from the root. For existing apps
   adopting the rules, use `pnpm check:modules --base origin/main` for new paths.
 
@@ -125,7 +125,7 @@ Do not import services into repositories.
 - Guard action names must exactly match grant action names.
 - Prefer canonical actions: `read`, `write`, `delete`, `publish`.
 - If a service does not actually enforce permissions, use `BaseService` instead of `BasePermissionService`.
-- Define role keys in `apps/*/shared/src/modules/app/roles.constants.ts` and pass `roles` through `createBackendApp` metadata and `AppConfigProvider`. When adding custom roles, extend module grants so permission maps match role keys. See [Custom app roles migration](apps/docs/docs/guides/custom-app-roles-migration.md) in the docs site.
+- Define role keys in `apps/*/shared/src/modules/app/app.constants.ts` and pass `roles` through `createBackendApp` metadata and `AppConfigProvider`. When adding custom roles, extend module grants so permission maps match role keys. See [Custom app roles migration](apps/docs/docs/guides/custom-app-roles-migration.md) in the docs site.
 
 ## Transactions and DB Discipline
 

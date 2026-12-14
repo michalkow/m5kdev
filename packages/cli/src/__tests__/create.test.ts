@@ -46,6 +46,7 @@ describe("scaffoldProject", () => {
       "server/src/modules/posts/posts.publishing.service.ts",
       "server/src/modules/posts/posts.test.ts",
       "server/src/modules/posts/prompts/posts.summary.prompt.ts",
+      "server/src/modules/posts/prompts/posts.summary.prompt.test.ts",
       "server/src/modules/posts/prompts/posts.prompt.utils.ts",
       "server/src/modules/posts/tests/posts.publishing.service.test.ts",
       "shared/src/modules/posts/posts.search.utils.ts",
@@ -61,6 +62,9 @@ describe("scaffoldProject", () => {
       "server/src/modules/posts/post.service.ts",
       "server/src/modules/posts/posts..utils.ts",
       "server/src/modules/posts/prompts/summary.prompt.ts",
+      "server/src/modules/posts/posts.summary.prompt.ts",
+      "server/src/modules/posts/prompts/posts.writer.service.ts",
+      "shared/src/modules/posts/prompts/posts.summary.prompt.test.ts",
       "shared/src/modules/posts/posts.service.ts",
     ];
     for (const file of invalid) await write(file);
@@ -1401,14 +1405,14 @@ describe("scaffoldProject", () => {
       on: Record<string, unknown>;
       jobs: {
         check: {
+          env: { BASE_REF: string };
           steps: { run?: string; with?: Record<string, unknown>; env?: Record<string, string> }[];
         };
       };
     };
     expect(workflow.on).toEqual({ push: { branches: ["**"] } });
     const steps = workflow.jobs.check.steps;
-    const baseExpression = steps.find((step) => step.env?.BASE_REF)?.env?.BASE_REF;
-    if (!baseExpression) throw new Error("Generated migration check has no comparison base");
+    const baseExpression = workflow.jobs.check.env.BASE_REF;
     // This expression uses the JavaScript-compatible boolean/string subset of Actions syntax.
     for (const [ref, created, before, expected] of [
       ["refs/heads/main", false, "previous-main", "previous-main"],

@@ -156,7 +156,7 @@ before proposing a new role. Existing exceptions are not precedents.
 - Keep one-use helpers private. Extract reused computations on supplied inputs
   into `.utils.ts`. Keep SQL and locks in repositories, authorization and
   orchestration in services, and external calls in their adapters.
-- Put tests beside the module files or under `tests/` with the same prefix and
+- Put tests beside their source (including prompts) or under `tests/` with the same prefix and
   `.test.ts` ending. Run `pnpm check:modules` from the root. For existing apps
   adopting the rules, use `pnpm check:modules --base origin/main` for new paths.
 

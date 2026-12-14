@@ -44,35 +44,43 @@ if (values.base !== undefined) {
   for (const file of paths.split("\0")) baseline.add(file);
 }
 
-function validName(file, roles) {
+function validName(file, layer) {
   const [module, ...folders] = file.split("/");
   const name = folders.pop();
   if (!name?.startsWith(`${module}.`) || !name.endsWith(".ts")) return false;
   const parts = name.slice(module.length + 1, -3).split(".");
   if (parts.some((part) => !/^[\w-]+$/.test(part))) return false;
-  const role = parts.pop();
   const folder = folders.join("/");
-  if (role === "test") return folder === "" || folder === "tests";
+  if (parts.at(-1) === "test") {
+    if (folder === "" || folder === "tests") return true;
+    // Colocated prompt tests follow the same naming rules as the factory or helper.
+    parts.pop();
+  }
+  const role = parts.pop();
+  const roles = layer === "server" ? server : shared;
   if (!roles.includes(role) || parts.length > 1) return false;
   if (role === "prompt" || (role === "utils" && parts[0] === "prompt")) {
-    return roles === server && folder === "prompts";
+    return layer === "server" && folder === "prompts";
   }
   return folder === "";
 }
 
-for (const [layer, roles] of Object.entries({ server, shared })) {
+for (const layer of ["server", "shared"]) {
   const root = `${layer}/src/modules`;
-  for (const entry of readdirSync(path.join(apps, root), {
+  const directory = path.join(apps, root);
+  for (const entry of readdirSync(directory, {
     recursive: true,
     withFileTypes: true,
   })) {
     if (entry.isDirectory() || !/\.[cm]?[jt]sx?$/i.test(entry.name)) continue;
     const file = path
-      .relative(path.join(apps, root), path.join(entry.parentPath, entry.name))
+      .relative(directory, path.join(entry.parentPath, entry.name))
       .split(path.sep)
       .join("/");
-    if (baseline.has(`${root}/${file}`) || validName(file, roles)) continue;
-    console.error(`${root}/${file}: expected <module>[.<subject>].<role>.ts (see AGENTS.md)`);
+    if (baseline.has(`${root}/${file}`) || validName(file, layer)) continue;
+    console.error(
+      `${root}/${file}: expected <module>[.<subject>].<role>.ts. See AGENTS.md for roles and prompt folders.`
+    );
     process.exitCode = 1;
   }
 }
