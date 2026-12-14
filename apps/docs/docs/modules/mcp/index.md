@@ -88,6 +88,21 @@ do not add it by hand on each shared Zod schema, and do not add it to
 `userProcedure` or `adminProcedure`. Starter Posts marks only `list-posts` and
 `create-post`; update/publish/delete stay webapp-only unless you opt them in.
 
+To expose a User tool with arguments, declare those fields on the procedure.
+For example, look up a note owned by the signed-in user.
+
+```ts
+read: methods.userProcedure
+  .meta({ mcp: { name: "read-note", description: "Read one of my notes" } })
+  .input(z.object({ noteId: z.string().min(1) }))
+  .query(({ input, ctx }) => notes.read(input.noteId, ctx))
+```
+
+Here `methods` supplies the tRPC builders and `notes` checks ownership.
+The client sees a required `noteId` in `tools/list`. Calling `read-note` with
+`{ "noteId": "n1" }` passes that ID to the procedure without requiring
+an Organization. Admin tools also keep their declared input fields.
+
 ## Resolve the organization {#organizationid-on-org-scoped-tools}
 
 Organization-scoped tools advertise `organizationId` as required in their tool
