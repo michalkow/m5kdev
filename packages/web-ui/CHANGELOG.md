@@ -1,5 +1,16 @@
 # @m5kdev/web-ui
 
+## 0.51.0
+
+### Minor Changes
+
+- bd57ee2: Defer automatic owner Organization creation when signup has a live email invitation, and offer verified Users a primary invitation-join action before shared protected routes and billing paywalls. Creating a separate Organization is an explicit secondary action with subscription guidance, preserved signup billing intent, and duplicate-submission protection.
+
+### Patch Changes
+
+- @m5kdev/frontend@0.51.0
+- @m5kdev/commons@0.51.0
+
 ## 0.50.1
 
 ### Patch Changes

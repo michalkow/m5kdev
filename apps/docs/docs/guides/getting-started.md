@@ -11,7 +11,7 @@ includes Auth, Email, Posts, a landing page and public product help.
 ## 1. Create the project
 
 ```sh
-pnpm dlx create-m5kdev@0.50.0 my-app --yes
+pnpm dlx create-m5kdev@0.51.0 my-app --yes
 cd my-app
 ```
 

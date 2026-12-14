@@ -43,6 +43,8 @@ hook requires a Membership and is not called while Organization choice is pendin
 Joining an existing invitation preserves its Member id and role and does not run
 new-Organization initialization. Platform administration remains accessible without
 an Organization. No schema migration is required.
+Apps upgrading from 0.50.1 follow
+[Offer an invited workplace](../../guides/v0.51.0-invited-workplace-migration.md).
 
 <span id="organization-choice-api" />
 

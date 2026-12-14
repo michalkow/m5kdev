@@ -5,16 +5,21 @@ between that version and your target in ascending order. Each guide identifies
 affected apps, the steps the updater performs and the checks you run yourself.
 
 From a clean app checkout, preview the target release using its exact CLI
-version. For example, to inspect an upgrade to 0.50.0:
+version. For example, to inspect an upgrade to 0.51.0:
 
 ```sh
-pnpm dlx create-m5kdev@0.50.0 update --dry-run
+pnpm dlx create-m5kdev@0.51.0 update --dry-run
 ```
 
 Check the proposed file and catalog changes. Follow the relevant guides before
 starting the upgraded server, particularly when a database migration or backfill
 is required. Finish with the target CLI’s `doctor --full` and the behavior
 checks in each guide. [CLI reference](./packages/cli.md)
+
+## 0.51.0 {#upgrade-0-51-0}
+
+- [Offer an invited workplace before creating an Organization](./guides/v0.51.0-invited-workplace-migration.md)
+- [Conversation prompt paths and module filename checks](./guides/v0.51.0-conversation-prompts-migration.md)
 
 ## 0.50.0 {#upgrade-0-50-0}
 

@@ -1,5 +1,11 @@
 # create-m5kdev
 
+## 0.51.0
+
+### Minor Changes
+
+- c1a5ee1: Guide agents to the AI module and prompt factories before editing server code. Check server and shared module filenames locally with `pnpm check:modules` and check new paths in generated CI. Group Conversation prompts under `prompts/` and share the Mastra configuration with the standalone initializer.
+
 ## 0.50.1
 
 ### Patch Changes

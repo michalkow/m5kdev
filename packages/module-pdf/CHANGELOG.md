@@ -1,5 +1,12 @@
 # @m5kdev/module-pdf
 
+## 0.51.0
+
+### Patch Changes
+
+- Updated dependencies [bd57ee2]
+  - @m5kdev/backend@0.51.0
+
 ## 0.50.1
 
 ### Patch Changes

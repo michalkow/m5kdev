@@ -89,4 +89,6 @@ HeroUI and Tailwind. Web and Expo clients share React hooks and the server's
 
 <a id="upgrade-0-50-0" href="./upgrades#upgrade-0-50-0">0.50.0</a>
 
+<a id="upgrade-0-51-0" href="./upgrades#upgrade-0-51-0">0.51.0</a>
+
 </details>

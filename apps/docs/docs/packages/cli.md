@@ -5,7 +5,7 @@ Use the CLI to create an app or maintain one that already has a managed template
 ## Create a project {#create}
 
 ```sh
-pnpm dlx create-m5kdev@0.50.0 my-app --yes
+pnpm dlx create-m5kdev@0.51.0 my-app --yes
 ```
 
 This creates the default web app and installs dependencies. Use the
@@ -51,7 +51,9 @@ folder and filename conventions. Generated CI checks new paths against
 `origin/main` on branches and against the previous commit on pushes to main.
 The first push creating main checks all paths.
 
-When updating an existing AI app, preview the changes with `update --dry-run`.
+When updating an existing AI app, follow
+[Conversation prompt paths](../guides/v0.51.0-conversation-prompts-migration.md)
+and preview the changes with `update --dry-run`.
 Keep custom Conversation instructions in the factories under
 `apps/server/src/modules/conversation/prompts/`. Both the app and
 `apps/server/mastra.ts` import persistence settings from `conversation.mastra.ts`.
@@ -62,7 +64,7 @@ Review any conflicts on customized files before applying the update.
 
 Run these commands from the app root. Replace the version with your intended release.
 
-| Command after `pnpm dlx create-m5kdev@0.50.0` | Result |
+| Command after `pnpm dlx create-m5kdev@0.51.0` | Result |
 | --- | --- |
 | `init` | Enroll a compatible checkout and record the template baseline in `.m5kdev.json`. |
 | `doctor` | Inspect source, environment configuration, catalog pins, installed packages and executable paths. |
