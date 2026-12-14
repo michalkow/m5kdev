@@ -8,7 +8,7 @@ import {
 } from "@modelcontextprotocol/server";
 import { createDpopReplayStore } from "better-auth/oauth2";
 import type { NextFunction, Request, RequestHandler, Response } from "express";
-import type { Result } from "neverthrow";
+import { ok, type Result } from "neverthrow";
 import { z } from "zod";
 import { captureServerError, type ServerError } from "../../utils/errors";
 import type { BetterAuth } from "../auth/auth.lib";
@@ -119,7 +119,7 @@ export function createMcpExpressHandler(input: {
           tool.name,
           {
             description: tool.description,
-            inputSchema: tool.inputSchema,
+            inputSchema: tool.transportSchema ?? tool.inputSchema,
           },
           async (args) => {
             const result = await invokeMcpTool({
@@ -142,9 +142,9 @@ export function createMcpExpressHandler(input: {
         );
       }
       const listTools = input.listTools;
-      if (listTools) {
+      if (listTools || input.tools.some((tool) => tool.transportSchema)) {
         server.server.setRequestHandler("tools/list", async () => {
-          const listed = await listTools({ userId, oauthClientId });
+          const listed = listTools ? await listTools({ userId, oauthClientId }) : ok(input.tools);
           if (listed.isErr()) {
             captureServerError(listed.error);
             throw new ProtocolError(ProtocolErrorCode.InternalError, "Internal server error");

@@ -17,6 +17,8 @@ export interface McpToolBinding {
   trpcPath: string;
   /** Advertised MCP input shape; org tools require `organizationId`. */
   inputSchema: z.ZodObject<z.ZodRawShape>;
+  /** For collected procedures, leave defaults and transformations to the tRPC parser. */
+  transportSchema?: z.ZodObject<z.ZodRawShape>;
   requiresOrganizationId: boolean;
   requiredCapabilities?: readonly string[];
 }
@@ -118,6 +120,13 @@ export function collectMcpTools(router: AnyRouter): McpToolBinding[] {
       actorScope,
       trpcPath,
       inputSchema,
+      ...(!requiresOrganizationId && Object.keys(rest).length
+        ? {
+            transportSchema: z.object(
+              Object.fromEntries(Object.keys(rest).map((key) => [key, z.unknown().optional()]))
+            ),
+          }
+        : {}),
       requiresOrganizationId,
       requiredCapabilities: meta.requiredCapabilities,
     });

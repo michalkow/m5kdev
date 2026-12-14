@@ -101,7 +101,10 @@ read: methods.userProcedure
 Here `methods` supplies the tRPC builders and `notes` checks ownership.
 The client sees a required `noteId` in `tools/list`. Calling `read-note` with
 `{ "noteId": "n1" }` passes that ID to the procedure without requiring
-an Organization. Admin tools also keep their declared input fields.
+an Organization. Admin tools also keep their declared input fields. For both
+scopes, the HTTP adapter passes declared arguments to tRPC so input validation,
+defaults and transformations run once. A custom invoker that replaces tRPC
+must validate the arguments itself.
 
 ## Resolve the organization {#organizationid-on-org-scoped-tools}
 
