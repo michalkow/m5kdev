@@ -24,6 +24,64 @@ describe("scaffoldProject", () => {
     await fs.rm(tempRoot, { recursive: true, force: true });
   });
 
+  it("checks module prefixes and roles in the generated server and shared trees", async () => {
+    const { targetDirectory } = await scaffoldProject({
+      targetDirectory: "module-app",
+      appName: "Module App",
+      platform: "web",
+      modules: ["workflows"],
+      force: false,
+      yes: true,
+      skipInstall: true,
+      skipGit: true,
+    });
+    const write = async (file: string) => {
+      const target = path.join(targetDirectory, "apps", file);
+      await fs.mkdir(path.dirname(target), { recursive: true });
+      await fs.writeFile(target, "");
+    };
+    const check = (...args: string[]) =>
+      spawnSync("pnpm", ["check:modules", ...args], { cwd: targetDirectory, encoding: "utf8" });
+    for (const file of [
+      "server/src/modules/posts/posts.publishing.service.ts",
+      "server/src/modules/posts/posts.test.ts",
+      "server/src/modules/posts/prompts/posts.summary.prompt.ts",
+      "server/src/modules/posts/prompts/posts.prompt.utils.ts",
+      "server/src/modules/posts/tests/posts.publishing.service.test.ts",
+      "shared/src/modules/posts/posts.search.utils.ts",
+      "server/src/modules/posts/README.md",
+      "webapp/src/modules/posts/Posts.tsx",
+    ])
+      await write(file);
+    expect(check().status).toBe(0);
+
+    const invalid = [
+      "server/src/modules/posts/posts.claim.ts",
+      "server/src/modules/posts/posts.ts",
+      "server/src/modules/posts/post.service.ts",
+      "server/src/modules/posts/posts..utils.ts",
+      "server/src/modules/posts/prompts/summary.prompt.ts",
+      "shared/src/modules/posts/posts.service.ts",
+    ];
+    for (const file of invalid) await write(file);
+    const result = check();
+    expect(result.status).toBe(1);
+    for (const file of invalid) expect(result.stderr).toContain(file);
+
+    // Adoption can leave existing paths intact while catching new untracked files.
+    const git = (...args: string[]) =>
+      spawnSync("git", args, { cwd: targetDirectory, encoding: "utf8" });
+    expect(git("init").status).toBe(0);
+    expect(git("add", "apps/server/src/modules", "apps/shared/src/modules").status).toBe(0);
+    const base = git("write-tree").stdout.trim();
+    expect(check("--base", base).status).toBe(0);
+    await write("server/src/modules/posts/posts.writer.ts");
+    const added = check("--base", base);
+    expect(added.status).toBe(1);
+    expect(added.stderr).toContain("posts.writer.ts");
+    expect(added.stderr).not.toContain("posts.claim.ts");
+  });
+
   it("scaffolds native AI Memory with its reviewed prompt and safe schema guidance", async () => {
     const app = await scaffoldProject({
       targetDirectory: "ai-app",
@@ -36,19 +94,25 @@ describe("scaffoldProject", () => {
       skipGit: true,
     });
     const read = (file: string) => fs.readFile(path.join(app.targetDirectory, file), "utf8");
-    expect(await read("apps/server/src/modules/conversation/conversation.prompt.ts")).toContain(
+    const conversation = "apps/server/src/modules/conversation";
+    expect(await read(`${conversation}/prompts/conversation.prompt.ts`)).toContain(
       "defineAgentPrompt"
     );
-    expect(await read("apps/server/src/modules/conversation/conversation.mastra.ts")).toContain(
-      "managedMemoryOptions"
-    );
+    const mastra = await read(`${conversation}/conversation.mastra.ts`);
+    expect(mastra).toContain("managedMemoryOptions");
+    expect(mastra).toContain("export const conversationPersistence");
+    expect(await read("apps/server/mastra.ts")).toContain("conversation.mastra");
+    expect(spawnSync("pnpm", ["check:modules"], { cwd: app.targetDirectory }).status).toBe(0);
     expect(await read("apps/server/src/schema.ts")).toContain("aiAllowanceOverrides");
     expect(await read("apps/server/src/schema.ts")).toContain("billingTestPlanAssignments");
     expect(await read("AGENTS.md")).toContain("strictSchema");
     expect(
       JSON.parse(await read("apps/server/package.json")).scripts["ai:extract-links"]
-    ).toContain("extract-links.ts");
-    expect(await read("apps/server/src/modules/conversation/extract-links.prompt.ts")).toContain(
+    ).toContain("src/extract-links.ts");
+    expect(await read("apps/server/src/extract-links.ts")).toContain(
+      "conversation.extract-links.prompt"
+    );
+    expect(await read(`${conversation}/prompts/conversation.extract-links.prompt.ts`)).toContain(
       "createGeneratePromptParams"
     );
     expect(await read("apps/server/src/app.ts")).toContain("AI_ENFORCE_ALLOWANCES");
@@ -163,6 +227,13 @@ describe("scaffoldProject", () => {
       if (platform !== "landing") {
         expect(agents).toContain("rule-module-service");
         expect(agents).toContain("rule-module-prompt");
+        expect(agents).toContain("<module>.<subject>.<role>.ts");
+        expect(agents).toContain("pnpm check:modules");
+        expect(agents).toContain("posts/prompts/posts.summary.prompt.ts");
+        expect(agents).toMatch(/rule-module-prompt[^\n]*before[^\n]*service/i);
+        expect(agents).toContain("AIService");
+        expect(agents).toContain("createGeneratePromptParams");
+        expect(agents).toContain("defineAgentPrompt");
         expect(agents).toContain("rule-server-event-emit");
         expect(agents).toContain("without asking for confirmation");
         expect(agents).toContain("BasePermissionService");
@@ -181,6 +252,8 @@ describe("scaffoldProject", () => {
         }
       } else {
         expect(agents).not.toContain("rule-module-service");
+        expect(agents).not.toContain("check:modules");
+        expect(JSON.parse(await read("package.json")).scripts["check:modules"]).toBeUndefined();
         expect(agents).not.toContain("apps/server");
         expect(agents).not.toMatch(/database/i);
         await expect(read("docs/agents/database-migrations.md")).rejects.toMatchObject({
@@ -784,6 +857,9 @@ describe("scaffoldProject", () => {
     );
     expect(offPackage.scripts["ai:extract-links"]).toBeUndefined();
     await expect(
+      fs.stat(path.join(off.targetDirectory, "apps/server/src/extract-links.ts"))
+    ).rejects.toMatchObject({ code: "ENOENT" });
+    await expect(
       fs.stat(path.join(off.targetDirectory, "apps/docs/docs/ai-usage-api.md"))
     ).rejects.toMatchObject({ code: "ENOENT" });
     expect(offEnv).not.toContain("m5k:");
@@ -1349,6 +1425,7 @@ describe("scaffoldProject", () => {
     const runs = steps.map((step) => step.run ?? "").join("\n");
     expect(steps.find((step) => step.with?.["fetch-depth"] === 0)).toBeTruthy();
     expect(runs).toContain("pnpm test");
+    expect(runs).toContain('pnpm check:modules --base "$BASE_REF"');
     expect(runs).toContain("drizzle-kit check");
     expect(runs).toContain("drizzle:generate");
     expect(runs).toContain(
@@ -1367,6 +1444,7 @@ describe("scaffoldProject", () => {
     );
     expect(parse(landingWorkflow).on).toEqual({ push: { branches: ["**"] } });
     expect(landingWorkflow).not.toContain("drizzle");
+    expect(landingWorkflow).not.toContain("check:modules");
     expect(landingWorkflow).not.toContain("m5k:");
   });
 

@@ -1,11 +1,23 @@
 import { createManagedAgent, managedMemoryOptions } from "@m5kdev/backend/modules/ai/ai.mastra";
-import type { createMemoryPersistence } from "@m5kdev/backend/modules/ai/ai.persistence";
+import type {
+  createMemoryPersistence,
+  MemoryPersistenceConfig,
+} from "@m5kdev/backend/modules/ai/ai.persistence";
 import type { ManagedModels } from "@m5kdev/backend/modules/ai/ai.runtime";
 import { Mastra } from "@mastra/core";
 import { Memory } from "@mastra/memory";
+
+// App-owned Agent identity and instructions
+
 import { STARTER_ASSISTANT_AGENT_ID } from "@starter-app/shared/modules/conversation/conversation.constants";
-import { conversationPersistence } from "./conversation.persistence";
-import { createConversationPrompt } from "./conversation.prompt";
+import { createConversationPrompt } from "./prompts/conversation.prompt";
+
+// The standalone mastra:init command imports these settings without starting the app.
+export const conversationPersistence = {
+  id: "starter-mastra",
+  embedding: { model: "openai/text-embedding-3-small", dimension: 1536, metric: "cosine" },
+  additionalIndex: "mastra_embeddings",
+} as const satisfies MemoryPersistenceConfig;
 
 export function createConversationMastra(
   models: ManagedModels,

@@ -17,6 +17,7 @@
       "!**/.react-router",
       "!**/.m5kdev.json",
       "!**/.e2e",
+      "!**/drizzle-postgresql/meta",
       "!**/drizzle/meta"
     ]
   },

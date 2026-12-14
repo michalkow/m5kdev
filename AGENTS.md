@@ -39,25 +39,64 @@ build the docs. Follow the [framework writing guide](apps/docs/docs/guides/modul
 
 ## Module Structure
 
-For server modules:
+These filename rules cover Starter's `apps/starter/{server,shared}/src/modules/`.
+They do not rename Kernel internals or app entry points.
 
-- Shared contracts live in `apps/*/shared/src/modules/<module>/` (`.constants.ts`, `.schema.ts`).
-- Server implementation lives in `apps/*/server/src/modules/<module>/`:
-  - `<module>.db.ts`
-  - `<module>.dto.ts` (optional)
-  - `<module>.repository.ts`
-  - `<module>.service.ts`
-  - `<module>.trpc.ts` and/or `<module>.router.ts`
-  - `<module>.mcp.ts` (if the module contributes MCP calls)
-  - `<module>.grants.ts` (if permissioned)
-  - `<module>.jobs.ts` (if queued workflows)
-  - `<module>/tests/*.test.ts` (module tests)
+Choose the responsibility before creating a file. Keep each module together
+under `src/modules/<module>/`. Use `<module>.<role>.ts` or
+`<module>.<subject>.<role>.ts`. Match the folder name exactly, including in
+subfolders. Split a large layer by subject, e.g. `posts.publishing.service.ts`.
+Use only the roles below. If none fits, explain the missing responsibility
+before proposing a new role. Existing exceptions are not precedents.
+
+- Shared and server allow `constants` (fixed values), `schema` (runtime contracts),
+  `types` (interfaces and types) and `utils`. Share contracts only when both sides
+  need them. Server schemas cover private records, receipts and job payloads.
+- Server also allows `module` (composition), `db` (tables and views), `dto`
+  (API validation), `repository`, `service`, `grants`, `trpc`, `router` (HTTP),
+  `middleware`, `jobs`, `tools` (Agent tools), `providers` (external adapters),
+  `config` (configuration), `mastra` (Agent and persistence setup) and `prompt`.
+  Expose MCP calls through tRPC metadata.
+- Keep one-use helpers private. Extract reused computations on supplied inputs
+  into `.utils.ts`. Keep SQL and locks in repositories, authorization and
+  orchestration in services, and external calls in their adapters.
+- Put tests beside the module files or under `tests/` with the same prefix and
+  `.test.ts` ending. Run `pnpm check:modules` from the root. For existing apps
+  adopting the rules, use `pnpm check:modules --base origin/main` for new paths.
+
+### Route AI work before choosing files
+
+Use `rule-module-prompt` before editing a service, job, tool or Agent for any
+LLM task, including extraction, classification, summaries and streaming. Also
+use the owning layer's skill. Follow these rules even if skills are missing
+or their examples target an older API.
+
+- Register `AIModule` in the app root. Execute through the injected `AIService`
+  (`generateText`, `generateObject`, `agentGenerate`, `agentObject`, `agentStream`).
+  Never embed prompt text in a service or call a provider SDK to bypass AIService.
+  Supply trusted attribution separately at execution.
+- Put one synchronous `create<UseCase>Prompt` factory per file in the module's
+  `prompts/` folder, e.g. `posts/prompts/posts.summary.prompt.ts`. Use
+  `createGeneratePromptParams` for direct generation and `defineAgentPrompt`
+  for Agent instructions. Keep wording, Memory additions, task or ordered models,
+  settings, schemas and repair budget together. Only prompt factories import
+  shared wording from `prompts/<module>.prompt.utils.ts`.
+- For structured output, pass an explicit permissive `safeSchema` to generation.
+  Add a local `strictSchema` only for an essential downstream invariant, e.g.
+  `z.string()` on the wire and `z.url()` before using a link. Provider support for
+  length and format constraints varies. Keep repairs opt-in.
+
+Use the applicable skills by task before editing. For table changes use
+`rule-module-db`, API validation `rule-module-dto`, shared contracts
+`rule-module-schema`, queries `rule-module-repository`, business logic
+`rule-module-service`, permissions `rule-module-grants`, transport
+`rule-module-trpc`, and wiring `rule-module-module`.
 
 ## Layer Boundaries (Strict)
 
 - Repository: persistence/query logic only.
 - Service: business logic + orchestration only.
-- Transport (`.trpc.ts`, `.router.ts`, `.mcp.ts`): input/auth/response wiring only; delegate to service.
+- Transport (`.trpc.ts`, `.router.ts`): input/auth/response wiring only; delegate to service.
 - Jobs: worker glue that calls services.
 
 Do not import services into repositories.
@@ -117,7 +156,7 @@ Do not import services into repositories.
 
 ## Do Not
 
-- Do not put business logic in `.trpc.ts`, `.router.ts`, or `.mcp.ts`.
+- Do not put business logic in `.trpc.ts` or `.router.ts`.
 - Do not perform cross-layer shortcuts (e.g., repository calling service).
 - Do not use action aliases not present in grants (example: checking `"update"` when grants define only `"write"`).
 - Do not hide module wiring in import-time side effects.
@@ -250,10 +289,3 @@ tests, scripts, CI and background workers.
 - Report measured or estimated usage, reused work and remaining headroom, with
   metering delays stated. Distinguish provider-enforced protections from agent
   instructions.
-
-
-## AI prompts and operations
-
-Put each use case in a synchronous `create<UseCase>Prompt` factory in a `.prompt.ts` file. Keep app-authored instructions, task or ordered models, generation settings and repair budget together. Use `createGeneratePromptParams` for direct generation and `defineAgentPrompt` for native Agent instructions, including any observer/reflector additions. Supply trusted attribution separately at execution.
-
-For structured output, pass an explicit permissive `safeSchema` to generation. Add a local `strictSchema` only for an essential downstream invariant. A required URL can be generated with `z.string()` and checked locally with `z.url()`. Provider support for length and format constraints varies. Keep repairs opt-in and distinguish safe structure errors from strict validation failures.
