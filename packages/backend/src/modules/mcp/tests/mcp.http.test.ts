@@ -61,14 +61,14 @@ const createMcpHandlerMock = jest.fn(
   })
 );
 
-const mockRegisteredTools: { name: string; description: string }[] = [];
+const mockRegisteredTools: { name: string; description: string; inputSchema: z.ZodObject }[] = [];
 
 jest.mock("@modelcontextprotocol/server", () => ({
   createMcpHandler: (...args: unknown[]) => createMcpHandlerMock(...args),
   McpServer: class {
     readonly server = { setRequestHandler: jest.fn() };
-    registerTool(name: string, params: { description: string }): void {
-      mockRegisteredTools.push({ name, description: params.description });
+    registerTool(name: string, params: { description: string; inputSchema: z.ZodObject }): void {
+      mockRegisteredTools.push({ name, ...params });
     }
   },
 }));
@@ -269,6 +269,12 @@ describe("McpModule HTTP", () => {
         };
       },
     });
+    const pingInput = z.object({
+      label: z
+        .string()
+        .default("x")
+        .transform((label) => `${label}!`),
+    });
     const userCalls = defineBackendModule({
       id: "ping-mcp",
       trpc(ctx) {
@@ -276,7 +282,8 @@ describe("McpModule HTTP", () => {
           ping: ctx.trpc.router({
             check: ctx.trpc.userProcedure
               .meta({ mcp: { name: "ping", description: "Ping" } })
-              .query(() => "pong"),
+              .input(pingInput)
+              .query(({ input }) => input.label),
           }),
         };
       },
@@ -304,6 +311,11 @@ describe("McpModule HTTP", () => {
       LIST_ORGANIZATIONS_MCP_CALL,
       "ping",
     ]);
+    const sdk = mockRegisteredTools.find((tool) => tool.name === "ping")?.inputSchema;
+    expect(sdk).toBeDefined();
+    expect(pingInput.parse(sdk?.parse({}))).toEqual({ label: "x!" });
+    expect(pingInput.parse(sdk?.parse({ label: "hello" }))).toEqual({ label: "hello!" });
+    expect(() => pingInput.parse(sdk?.parse({ label: 1 }))).toThrow();
   });
 
   it("fails boot when two procedures share a flat MCP tool name", () => {

@@ -17,14 +17,12 @@ export function mcpToolInputSchema(
   entry: Pick<McpCatalogEntry, "requiresOrganizationId">,
   definition?: { inputSchema: ZodType }
 ): z.ZodObject<z.ZodRawShape> {
-  if (!entry.requiresOrganizationId) {
-    return z.object({});
-  }
   const domainSchema = definition?.inputSchema;
   const domainShape =
     domainSchema && typeof domainSchema === "object" && "shape" in domainSchema
       ? (domainSchema as z.ZodObject<z.ZodRawShape>).shape
       : {};
+  if (!entry.requiresOrganizationId) return z.object(domainShape);
   return z.object({
     organizationId: z.string().min(1),
     ...domainShape,

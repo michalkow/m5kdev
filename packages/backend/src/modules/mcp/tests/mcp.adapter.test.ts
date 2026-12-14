@@ -76,6 +76,27 @@ describe("collectMcpTools", () => {
     expect(tools.get("status")?.requiresOrganizationId).toBe(false);
   });
 
+  it("preserves User and Admin arguments without adding Organization scope", () => {
+    const methods = createTRPCMethods();
+    const router = methods.router({
+      read: methods.userProcedure
+        .meta({ mcp: { name: "read-note", description: "Read one of my notes" } })
+        .input(z.object({ noteId: z.string().min(1) }))
+        .query(({ input }) => input.noteId),
+      inspect: methods.adminProcedure
+        .meta({ mcp: { name: "inspect-note", description: "Inspect a note" } })
+        .input(z.object({ noteId: z.string().min(1) }))
+        .query(({ input }) => input.noteId),
+    });
+    const tools = collectMcpTools(router);
+    expect(tools).toHaveLength(2);
+    for (const { inputSchema } of tools) {
+      expect(inputSchema.safeParse({}).success).toBe(false);
+      expect(inputSchema.parse({ noteId: "n1" })).toEqual({ noteId: "n1" });
+      expect(z.toJSONSchema(inputSchema, { io: "input" }).required).toEqual(["noteId"]);
+    }
+  });
+
   it("fails when two procedures share a flat tool name", () => {
     const methods = createTRPCMethods();
     const router = methods.router({
