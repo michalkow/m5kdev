@@ -10,6 +10,10 @@ permissions:
 jobs:
   check:
     runs-on: ubuntu-latest
+    # m5k:server:start
+    env:
+      BASE_REF: ${{ github.ref == 'refs/heads/main' && !github.event.created && github.event.before || 'origin/main' }}
+    # m5k:server:end
     steps:
       - uses: actions/checkout@v4
         with:
@@ -23,6 +27,15 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      # m5k:server:start
+      - name: Check new module filenames
+        run: |
+          if [[ "$GITHUB_REF" == refs/heads/main && "${{ github.event.created }}" == true ]]; then
+            pnpm check:modules
+          else
+            pnpm check:modules --base "$BASE_REF"
+          fi
+      # m5k:server:end
       - run: pnpm lint
       - run: pnpm check-types
       - run: pnpm test
@@ -38,7 +51,5 @@ jobs:
           pnpm --filter ./apps/server exec drizzle-kit check
           pnpm --filter ./apps/server drizzle:generate
       - name: Check migration history is frozen
-        env:
-          BASE_REF: ${{ github.ref == 'refs/heads/main' && !github.event.created && github.event.before || 'origin/main' }}
         run: pnpm exec m5kdev-migration-check --folder apps/server/drizzle-postgresql --base "$BASE_REF"
       # m5k:server:end

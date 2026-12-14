@@ -1,9 +1,12 @@
 import { createZodSchemas } from "@m5kdev/backend/modules/base/base.dto";
+import { z } from "zod";
+
+// Shared form inputs and local table definitions
+
 import {
   postCreateInputSchema,
   postUpdateInputSchema,
 } from "@starter-app/shared/modules/posts/posts.schema";
-import { z } from "zod";
 import { posts } from "./posts.db";
 
 const { output, input } = createZodSchemas(posts);

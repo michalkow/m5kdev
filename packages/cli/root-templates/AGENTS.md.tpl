@@ -136,6 +136,52 @@ Production database.
 - Clients infer server types from `AppRouter` (`inferRouterOutputs`); shared contracts do not mirror server row/output types.
 - Roles live in `apps/shared/src/modules/app/` and pass through `createBackendApp` metadata and the frontend config provider. Extend module grants when adding roles.
 
+### Server and shared filenames
+
+Choose the responsibility before creating a file. Keep each module together
+under `src/modules/<module>/`. Use `<module>.<role>.ts` or
+`<module>.<subject>.<role>.ts`. Match the folder name exactly, including in
+subfolders. Split a large layer by subject, e.g. `posts.publishing.service.ts`.
+Use only the roles below. If none fits, explain the missing responsibility
+before proposing a new role. Existing exceptions are not precedents.
+
+- Shared and server allow `constants` (fixed values), `schema` (runtime contracts),
+  `types` (interfaces and types) and `utils`. Share contracts only when both sides
+  need them. Server schemas cover private records, receipts and job payloads.
+- Server also allows `module` (composition), `db` (tables and views), `dto`
+  (API validation), `repository`, `service`, `grants`, `trpc`, `router` (HTTP),
+  `middleware`, `jobs`, `tools` (Agent tools), `providers` (external adapters),
+  `config` (configuration), `mastra` (Agent and persistence setup) and `prompt`.
+  Expose MCP calls through tRPC metadata.
+- Keep one-use helpers private. Extract reused computations on supplied inputs
+  into `.utils.ts`. Keep SQL and locks in repositories, authorization and
+  orchestration in services, and external calls in their adapters.
+- Put tests beside their source (including prompts) or under `tests/` with the same prefix and
+  `.test.ts` ending. Run `pnpm check:modules` from the root. For existing apps
+  adopting the rules, use `pnpm check:modules --base origin/main` for new paths.
+
+### Route AI work before choosing files
+
+Use `rule-module-prompt` before editing a service, job, tool or Agent for any
+LLM task, including extraction, classification, summaries and streaming. Also
+use the owning layer's skill. Follow these rules even if skills are missing
+or their examples target an older API.
+
+- Register `AIModule` in the app root. Execute through the injected `AIService`
+  (`generateText`, `generateObject`, `agentGenerate`, `agentObject`, `agentStream`).
+  Never embed prompt text in a service or call a provider SDK to bypass AIService.
+  Supply trusted attribution separately at execution.
+- Put one synchronous `create<UseCase>Prompt` factory per file in the module's
+  `prompts/` folder, e.g. `posts/prompts/posts.summary.prompt.ts`. Use
+  `createGeneratePromptParams` for direct generation and `defineAgentPrompt`
+  for Agent instructions. Keep wording, Memory additions, task or ordered models,
+  settings, schemas and repair budget together. Only prompt factories import
+  shared wording from `prompts/<module>.prompt.utils.ts`.
+- For structured output, pass an explicit permissive `safeSchema` to generation.
+  Add a local `strictSchema` only for an essential downstream invariant, e.g.
+  `z.string()` on the wire and `z.url()` before using a link. Provider support for
+  length and format constraints varies. Keep repairs opt-in.
+
 ## Database migrations
 
 Generate migrations with `drizzle:generate` and apply them to the local or
@@ -213,18 +259,18 @@ commit the generated `.changeset/*.md` file with the code.
 
 ## Agent skills
 
-Assume the required skills from https://github.com/michalkow/skills are globally
-installed. Use the applicable skill before editing; the scaffold supplies
-repository context rather than installing local copies of skills or editor rules.
+Choose all applicable skills by task before deciding which files to edit.
+Use globally installed skills from https://github.com/michalkow/skills when
+available. If a skill is missing, follow the local rules and examples.
 // m5k:server:start
 
-| Skill | Use when editing |
+| Skill | Task |
 | --- | --- |
 | `rule-module-db` | Drizzle tables (`*.db.ts`) |
 | `rule-module-dto` | DTO schemas (`*.dto.ts`) |
 | `rule-module-repository` | Persistence/query logic (`*.repository.ts`) |
-| `rule-module-service` | Business logic (`*.service.ts`) |
-| `rule-module-prompt` | AI prompt factories (`*.prompt.ts`) |
+| `rule-module-service` | Business logic and orchestration (`*.service.ts`). For LLM work also use `rule-module-prompt` |
+| `rule-module-prompt` | Any LLM operation, including work starting in services and jobs |
 | `rule-module-trpc` | tRPC transports (`*.trpc.ts`) |
 | `rule-module-grants` | Permission grants and checks (`*.grants.ts`) |
 | `rule-module-module` | Module composition (`*.module.ts`) |
@@ -250,10 +296,3 @@ Default role labels: `needs-triage`, `needs-info`, `ready-for-agent`, `ready-for
 ### Domain docs
 
 Single-context: one root `GLOSSARY.md` and `docs/adr/`. See `docs/agents/domain.md`.
-
-
-## AI prompts and operations
-
-Put each use case in a synchronous `create<UseCase>Prompt` factory in a `.prompt.ts` file. Keep app-authored instructions, task or ordered models, generation settings and repair budget together. Use `createGeneratePromptParams` for direct generation and `defineAgentPrompt` for native Agent instructions, including any observer/reflector additions. Supply trusted attribution separately at execution.
-
-For structured output, pass an explicit permissive `safeSchema` to generation. Add a local `strictSchema` only for an essential downstream invariant. A required URL can be generated with `z.string()` and checked locally with `z.url()`. Provider support for length and format constraints varies. Keep repairs opt-in and distinguish safe structure errors from strict validation failures.

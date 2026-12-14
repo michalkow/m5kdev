@@ -40,7 +40,7 @@ Run `pnpm --filter ./apps/server mastra:init` after migrations and before seed o
 
 ### Use AI from the app
 
-Set `OPENROUTER_API_KEY` in `apps/shared/.env`. In apps with the web client, sign in and open **Conversation** to stream a reply from the native Mastra Agent. Review its instructions and Memory policy in `apps/server/src/modules/conversation/conversation.prompt.ts`. The server binds semantic recall, observation and reflection to metered models.
+Set `OPENROUTER_API_KEY` in `apps/shared/.env`. In apps with the web client, sign in and open **Conversation** to stream a reply from the native Mastra Agent. Review its instructions and Memory policy in `apps/server/src/modules/conversation/prompts/conversation.prompt.ts`. The server binds semantic recall, observation and reflection to metered models.
 
 To try direct structured generation, run:
 

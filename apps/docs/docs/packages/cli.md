@@ -43,6 +43,21 @@ help. Select individual modules in the interactive prompt:
 
 Install [optional backend packages](./index.md#optional-backend-modules) separately.
 
+### Check module filenames
+
+In a server-backed Starter, run `pnpm check:modules` after adding a module file.
+See [Name a module file](../modules/base/index.md#name-a-module-file) for the
+folder and filename conventions. Generated CI checks new paths against
+`origin/main` on branches and against the previous commit on pushes to main.
+The first push creating main checks all paths.
+
+When updating an existing AI app, preview the changes with `update --dry-run`.
+Keep custom Conversation instructions in the factories under
+`apps/server/src/modules/conversation/prompts/`. Both the app and
+`apps/server/mastra.ts` import persistence settings from `conversation.mastra.ts`.
+The `ai:extract-links` command now runs `apps/server/src/extract-links.ts`.
+Review any conflicts on customized files before applying the update.
+
 ## Check or update an app
 
 Run these commands from the app root. Replace the version with your intended release.

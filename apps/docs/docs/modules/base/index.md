@@ -6,6 +6,25 @@ sidebar_label: Module composition
 
 Extend BaseModule to compose repositories, services and a router. Import the supporting types from `@m5kdev/backend/base/*`. Register the concrete module with the Kernel.
 
+## Name a module file
+
+When Posts needs a second service for publishing, add
+`apps/server/src/modules/posts/posts.publishing.service.ts`. The first part
+matches the module folder. The optional middle part describes the subject.
+The final part tells readers which layer owns the code. Keep one-use helpers
+private and put reusable computations over supplied values in `posts.utils.ts`.
+Keep queries in a repository and permission decisions in a service.
+
+For AI work, start with a [prompt factory](../ai/index.md#write-a-prompt)
+such as `posts/prompts/posts.summary.prompt.ts`. Pass its result to the
+injected AIService from the service that owns the operation.
+
+Server-backed Starters list the roles in the root `AGENTS.md`. Run
+`pnpm check:modules` at the project root to check server and shared filenames,
+including untracked files. A failure lists the paths to fix. Use
+`pnpm check:modules --base origin/main` to check only paths absent from that
+revision when adopting the convention in an existing app.
+
 ## Define the public operation
 
 For example, the Posts list requires an active organization, filters by its id

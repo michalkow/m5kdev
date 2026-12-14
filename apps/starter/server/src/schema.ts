@@ -43,7 +43,6 @@ export {
 export { workflows } from "@m5kdev/backend/modules/workflow/workflow.db";
 // m5k:workflows:end
 export { posts } from "./modules/posts/posts.db";
-
 // m5k:tags:start
 export { tags, taggings } from "@m5kdev/backend/modules/tag/tag.db";
 // m5k:tags:end

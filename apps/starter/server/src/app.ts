@@ -51,8 +51,10 @@ import { NOTIFICATION_KINDS } from "@starter-app/shared/modules/notification/not
 import { DOCUMENTATION_HOST } from "../../documentation";
 // m5k:docs-server:end
 // m5k:ai:start
-import { createConversationMastra } from "./modules/conversation/conversation.mastra";
-import { conversationPersistence } from "./modules/conversation/conversation.persistence";
+import {
+  conversationPersistence,
+  createConversationMastra,
+} from "./modules/conversation/conversation.mastra";
 // m5k:ai:end
 // m5k:workflows:start
 import { DemoWorkflowModule } from "./modules/demo-workflow/demo-workflow.module";
@@ -161,7 +163,10 @@ export const builtBackendApp = createBackendApp(
     // m5k:mcp:end
     // m5k:ai:start
     new AIModule({
-      libs: { mastra: (models) => createConversationMastra(models, conversationMemory), openrouter },
+      libs: {
+        mastra: (models) => createConversationMastra(models, conversationMemory),
+        openrouter,
+      },
       options: {
         // With enforcement enabled, administrators can set User and Organization limits.
         allowances: process.env.AI_ENFORCE_ALLOWANCES === "true" ? {} : undefined,

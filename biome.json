@@ -15,6 +15,7 @@
       "!!**/storybook-static",
       "!**/.auth-e2e",
       "!**/.e2e",
+      "!**/drizzle-postgresql/meta",
       "!**/drizzle/meta",
       "!**/test-results",
       "!**/playwright-report",

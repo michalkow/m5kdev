@@ -62,7 +62,8 @@ describe("McpModule docs", () => {
       join(__dirname, "../../../../apps/docs/docs/packages/cli.md"),
       "utf8"
     );
-    expect(modulesIndex).toMatch(/\[McpModule\]\(\/modules\/mcp\)/);
+    const coreModules = modulesIndex.split("## Core Modules")[1]?.split("\n## ")[0];
+    expect(coreModules).toContain("](./mcp/index.md)");
     expect(modulesIndex).not.toMatch(/trpc-mcp/);
     expect(cliDocs).toMatch(/`mcp`/);
     expect(cliDocs).toMatch(/default off/i);
