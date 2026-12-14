@@ -10,6 +10,7 @@ export interface PromptValues {
   appName?: string;
   appDescription?: string;
   platform?: AppPlatform;
+  localDeploy?: boolean;
   docsHosting?: DocumentationHosting;
   testHarness?: boolean;
   /** Optional Backend Module feature ids (billing, workflows, …). `--yes` defaults to none. */
@@ -33,7 +34,13 @@ export interface TemplateContext {
   betterAuthSecret: string;
 }
 
-export type TemplateFeatureKind = "platform" | "harness" | "module" | "environment" | "hosting";
+export type TemplateFeatureKind =
+  | "platform"
+  | "harness"
+  | "module"
+  | "environment"
+  | "hosting"
+  | "deployment";
 
 export interface TemplateFeatureConfig {
   paths: readonly string[];

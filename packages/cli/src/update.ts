@@ -44,6 +44,7 @@ export interface UpdateCommandOptions {
   modules?: string[];
   /** Add optional Deployment environments (staging, canary) to the app. */
   environments?: OptionalEnvironment[];
+  localDeploy?: boolean;
   baseProvider?: BaseTemplateProvider;
   /** Test seam; published commands always use the embedded production registry. */
   registry?: readonly MigrationDefinition[];
@@ -111,8 +112,16 @@ async function resolveUpgradeState(options: {
   testHarness?: boolean;
   modules?: string[];
   environments?: OptionalEnvironment[];
+  localDeploy?: boolean;
 }): Promise<ManagedState> {
-  return withEnvironments(await resolvePlatformUpgrade(options), options.environments);
+  const state = withEnvironments(await resolvePlatformUpgrade(options), options.environments);
+  if (options.localDeploy === undefined) return state;
+  if (options.localDeploy && !hasProductStack(state.template.features))
+    throw new Error("--local-deploy requires a product app.");
+  const features = new Set(state.template.features);
+  if (options.localDeploy) features.add("local-deploy");
+  else features.delete("local-deploy");
+  return { ...state, template: { ...state.template, features: [...features].sort() } };
 }
 
 async function resolvePlatformUpgrade(options: {
@@ -473,10 +482,12 @@ export async function updateManagedRepo(options: UpdateCommandOptions): Promise<
     testHarness: options.testHarness,
     modules: options.modules,
     environments: options.environments,
+    localDeploy: options.localDeploy,
   });
   if (!options.dryRun) await (options.assertClean ?? assertCleanGit)(options.repoRoot);
 
   const reconciliation = await reconcileTemplates({
+    baseState: state,
     repoRoot: options.repoRoot,
     state: upgradedState,
     targetTemplateRoot: templateRoot,

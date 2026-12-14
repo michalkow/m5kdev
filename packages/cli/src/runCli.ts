@@ -24,6 +24,8 @@ const BOOLEAN_FLAGS = new Set([
   "dry-run",
   "json",
   "full",
+  "local-deploy",
+  "github-actions",
 ]);
 
 export async function runCli(argv: readonly string[]): Promise<void> {
@@ -65,6 +67,7 @@ async function runCreate(parsed: ParsedCli): Promise<void> {
   validateOptions(parsed, [
     "name",
     "docs-host",
+    "local-deploy",
     "description",
     "platform",
     "environments",
@@ -130,6 +133,8 @@ async function runUpdate(parsed: ParsedCli): Promise<void> {
     "json",
     "platform",
     "environments",
+    "local-deploy",
+    "github-actions",
     "yes",
   ]);
   const environmentsOption = getStringOption(parsed.options, "environments");
@@ -138,7 +143,15 @@ async function runUpdate(parsed: ParsedCli): Promise<void> {
   if (platformOption && !platform) {
     throw new Error(`Invalid --platform "${platformOption}". Use web, expo, or both.`);
   }
+  if (parsed.options["local-deploy"] && parsed.options["github-actions"]) {
+    throw new Error("Choose either --local-deploy or --github-actions.");
+  }
   const result = await updateManagedRepo({
+    localDeploy: parsed.options["local-deploy"]
+      ? true
+      : parsed.options["github-actions"]
+        ? false
+        : undefined,
     repoRoot: process.cwd(),
     dryRun: Boolean(parsed.options["dry-run"]),
     skipInstall: Boolean(parsed.options["skip-install"]),
@@ -260,6 +273,7 @@ function toCreateCommandOptions(parsed: ParsedCli): CreateCommandOptions {
   const environmentsOption = getStringOption(parsed.options, "environments");
   return {
     targetDirectory: parsed.directory,
+    localDeploy: Boolean(parsed.options["local-deploy"]),
     docsHosting: docsHostingOption ? parseDocumentationHosting(docsHostingOption) : undefined,
     appName: getStringOption(parsed.options, "name"),
     appDescription: getStringOption(parsed.options, "description"),
@@ -300,6 +314,7 @@ function printHelp(command?: string): void {
     console.log("  --name <value>           Set the app name");
     console.log("  --description <value>    Set the app description");
     console.log("  --platform <value>       web (default), expo, both, or landing");
+    console.log("  --local-deploy           Use local product releases and omit GitHub Actions");
     console.log("  --docs-host <value>      landing (default), server, or standalone");
     console.log("  --with-test-harness      Include the e2e test harness");
     console.log(
@@ -321,6 +336,10 @@ function printHelp(command?: string): void {
   } else if (command === "update") {
     console.log("  --dry-run                Build the complete plan without writes");
     console.log("  --platform <value>       landing-only escape hatch: web, expo, or both");
+    console.log(
+      "  --local-deploy           Switch to local releases and remove generated workflows"
+    );
+    console.log("  --github-actions         Restore generated GitHub Actions workflows");
     console.log("  --environments <value>   Add Deployment environments: staging, canary, or both");
     console.log("  --yes                    Skip module and e2e prompts for --platform");
     console.log("  --skip-install           Apply sources without pnpm install");

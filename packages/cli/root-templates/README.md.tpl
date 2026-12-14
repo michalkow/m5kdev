@@ -167,10 +167,17 @@ cp apps/shared/.env.production.example apps/shared/.env.production
 # fill in URLs, BETTER_AUTH_SECRET, REDIS_URL, …
 
 fly apps create {{APP_SLUG}}-production
+// m5k:github-actions:start
 pnpm app:secrets:production
 pnpm app:deploy:production
 # Development: the same with .env.development, {{APP_SLUG}}-development, and
 # app:secrets:development / app:deploy:development
+// m5k:github-actions:end
+// m5k:local-deploy:start
+# Complete docs/deployment.md setup before releasing from the remote branch.
+pnpm app:release production
+// m5k:local-deploy:end
+
 // m5k:server:end
 fly apps create {{APP_SLUG}}-landing
 pnpm landing:secrets
@@ -213,6 +220,7 @@ are server secrets, not image layers. The product Fly configs (one per environme
 PostgreSQL is hosted outside the Fly machine, so do not create a volume.
 // m5k:server:end
 
+// m5k:github-actions:start
 ## GitHub Actions deployment
 
 Pushes to `main` deploy only the affected Fly app:
@@ -277,3 +285,13 @@ After changing a GitHub secret, manually run the affected workflow to apply it.
 The deploy workflow's migrate job applies pending migrations before each deploy.
 Optional Mastra initialization remains an explicit operator step.
 // m5k:server:end
+// m5k:github-actions:end
+// m5k:local-deploy:start
+## Local product releases
+
+Run `pnpm app:release:doctor` to validate your local files, then
+`pnpm app:release` for Development or `pnpm app:release:full` to promote
+through Production. See [local setup and recovery](docs/deployment.md).
+No generated GitHub Actions workflows are installed. Run checks locally.
+Use the separate Landing and documentation commands for independent targets.
+// m5k:local-deploy:end

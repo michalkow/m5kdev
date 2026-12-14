@@ -4,6 +4,9 @@ sidebar_label: Deploy to Fly.io
 
 # Deploy a generated app to Fly.io
 
+This guide assumes the default GitHub Actions setup. For an app without Actions,
+see [Local releases](./local-releases.md).
+
 Deploy the product server and its web client together. Landing and public product help can ship together or independently, depending on the host selected when you created the app.
 
 ## Choose the deployment target {#what-ships}

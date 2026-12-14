@@ -207,10 +207,22 @@ authorize destructive resets of data that has not been declared disposable.
 
 ## Deployment environments
 
+// m5k:github-actions:start
 Development (`main`) and Production (`production`) deploy from GitHub Actions
 on merge. Feature PRs target `main` only; read `APP_ENV`, never `NODE_ENV`, to
 decide environment-specific behavior. Production migrations run through the
 deploy workflow, with the explicit user instruction required above.
+// m5k:github-actions:end
+// m5k:local-deploy:start
+For a requested local release use `pnpm app:release` for Development,
+`pnpm app:release <environment>` for one target or `pnpm app:release:full`
+for promotion through Production. Inspect `pnpm app:release:status` on
+failure. Diagnose and fix recoverable errors within the requested scope,
+verify the fix and resume with `pnpm app:release:resume`. After a source
+fix lands on main start a fresh release. Preserve required reviews and
+deployment holds. Local releases never migrate databases.
+// m5k:local-deploy:end
+
 Read `docs/agents/environments.md` before changing configuration, jobs, or
 deploy files; human setup is in `docs/deployment.md`.
 // m5k:server:end

@@ -194,6 +194,24 @@ EMPTY=
     expect(spawnSyncMock).not.toHaveBeenCalled();
   });
 
+  it("stages local release secrets and tags the deployed image for verification", async () => {
+    const env = path.join(tempRoot, ".env.development");
+    await fs.promises.writeFile(env, "APP_ENV=development\n");
+    const previous = process.env.M5KDEV_RELEASE_IMAGE_LABEL;
+    try {
+      process.env.M5KDEV_RELEASE_IMAGE_LABEL = "m5k-test";
+      runFlySecrets({ config: "fly.toml", env });
+      runFlyDeploy({ config: "fly.toml", dockerfile: "Dockerfile", env });
+      expect(spawnSyncMock.mock.calls[0]?.[1]).toContain("--stage");
+      expect(spawnSyncMock.mock.calls[1]?.[1]).toEqual(
+        expect.arrayContaining(["--image-label", "m5k-test"])
+      );
+    } finally {
+      if (previous === undefined) delete process.env.M5KDEV_RELEASE_IMAGE_LABEL;
+      else process.env.M5KDEV_RELEASE_IMAGE_LABEL = previous;
+    }
+  });
+
   it("propagates a non-zero fly exit status", async () => {
     const envPath = path.join(tempRoot, ".env.production");
     await fs.promises.writeFile(envPath, "A=1\n");

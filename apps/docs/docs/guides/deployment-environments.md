@@ -4,6 +4,9 @@ sidebar_label: Release environments
 
 # Promote a release
 
+This guide assumes the default GitHub Actions setup. For an app without Actions,
+see [Local releases](./local-releases.md).
+
 Each product environment builds from a Git branch. Start in Development, test the change and promote the same tree through the environments your app uses.
 
 | Environment | Branch | Database | Schedulers |

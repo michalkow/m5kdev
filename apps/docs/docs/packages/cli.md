@@ -16,6 +16,7 @@ This creates the default web app and installs dependencies. Use the
 | `--platform web\|expo\|both\|landing` | Select web, native, both clients or a landing-only site. Expo also includes the server. |
 | `--name`, `--description` | Supply the app identity up front. |
 | `--docs-host landing\|server\|standalone` | Choose where public product help is served. A landing-only project can choose Landing or standalone. |
+| `--local-deploy` | [Release a product locally](../guides/local-releases.md) and omit generated Actions workflows. Use `update --github-actions` to restore them. |
 | `--environments staging,canary` | Add optional deployment environments to a server-backed app. |
 | `--with-test-harness` | Include the end-to-end harness in a server-backed app. |
 | `--yes` | Accept defaults. With no platform specified this gives you web and its always-on features. |

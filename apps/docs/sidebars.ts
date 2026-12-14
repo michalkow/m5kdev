@@ -37,6 +37,7 @@ const sidebars: SidebarsConfig = {
         "guides/list-query-and-match-query",
         "guides/fly-deploy",
         "guides/deployment-environments",
+        "guides/local-releases",
         "guides/module-documentation",
       ],
     },
