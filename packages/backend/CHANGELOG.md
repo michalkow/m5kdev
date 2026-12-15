@@ -1,5 +1,14 @@
 # @m5kdev/backend
 
+## 0.51.1
+
+### Patch Changes
+
+- 0fd885c: Choose local Fly releases for a product app without generated GitHub Actions workflows. Deploy one environment or promote through Production with worktree-aware environment discovery, bounded retries, image and health verification, and resumable progress.
+- e186232: Preserve User and Admin tool arguments in MCP discovery and HTTP calls so required fields reach the tRPC procedure.
+  - @m5kdev/commons@0.51.1
+  - @m5kdev/config@0.51.1
+
 ## 0.51.0
 
 ### Minor Changes

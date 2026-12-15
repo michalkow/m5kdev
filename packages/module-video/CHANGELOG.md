@@ -1,5 +1,13 @@
 # @m5kdev/module-video
 
+## 0.51.1
+
+### Patch Changes
+
+- Updated dependencies [0fd885c]
+- Updated dependencies [e186232]
+  - @m5kdev/backend@0.51.1
+
 ## 0.51.0
 
 ### Patch Changes

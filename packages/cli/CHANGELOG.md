@@ -1,5 +1,11 @@
 # create-m5kdev
 
+## 0.51.1
+
+### Patch Changes
+
+- 0fd885c: Choose local Fly releases for a product app without generated GitHub Actions workflows. Deploy one environment or promote through Production with worktree-aware environment discovery, bounded retries, image and health verification, and resumable progress.
+
 ## 0.51.0
 
 ### Minor Changes

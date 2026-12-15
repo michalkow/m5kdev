@@ -1,5 +1,11 @@
 # @m5kdev/frontend
 
+## 0.51.1
+
+### Patch Changes
+
+- @m5kdev/commons@0.51.1
+
 ## 0.51.0
 
 ### Patch Changes
