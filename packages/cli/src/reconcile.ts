@@ -104,6 +104,7 @@ export async function reconcileTemplates(options: {
   state: ManagedState;
   targetTemplateRoot: string;
   targetVersion: string;
+  baseState?: ManagedState;
   baseProvider?: BaseTemplateProvider;
 }): Promise<ReconcileResult> {
   const changes = new ChangeSet(options.repoRoot);
@@ -345,7 +346,7 @@ export async function reconcileTemplates(options: {
       baseRoot = await (options.baseProvider ?? npmBaseTemplateProvider).getTemplateRoot(
         options.state.template.version
       );
-      const base = await renderForState(baseRoot.root, options.state);
+      const base = await renderForState(baseRoot.root, options.baseState ?? options.state);
       const baseFiles = new Map(base.files.map((file) => [file.relativePath, file]));
       for (const candidate of mergeCandidates) {
         const baseFile = baseFiles.get(candidate.basePath);

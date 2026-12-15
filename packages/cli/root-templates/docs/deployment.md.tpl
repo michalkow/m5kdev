@@ -1,8 +1,14 @@
 # Deployment environments
 
+// m5k:github-actions:start
 {{APP_NAME}} runs in these Deployment environments. Each one follows a Git
 branch, and GitHub Actions deploys it when a pull request merges into that
 branch.
+// m5k:github-actions:end
+// m5k:local-deploy:start
+{{APP_NAME}} deploys locally. GitHub hosts promotion PRs. No generated
+workflow runs on push or merge. Each environment follows a branch.
+// m5k:local-deploy:end
 
 | Environment | Branch | Fly app | Database | Schedulers |
 | --- | --- | --- | --- | --- |
@@ -27,6 +33,7 @@ Feature PRs target `main`. Code moves along the promotion chain one
 // m5k:env-canary:end
 1. `production`
 
+// m5k:github-actions:start
 Every deploy runs in this order (`.github/workflows/deploy-app.yml`):
 
 1. **resolve**: maps the branch to its environment. On a release branch it also
@@ -38,6 +45,23 @@ Every deploy runs in this order (`.github/workflows/deploy-app.yml`):
 
 Migrations run only in step 2. Never add a Fly release command or a migration
 step to the Dockerfile.
+// m5k:github-actions:end
+// m5k:local-deploy:start
+Run the following commands at the repository root after setup.
+
+```sh
+pnpm app:release:doctor
+pnpm app:release               # Development from origin/main
+pnpm app:release:full          # through Production, including promotion PRs
+pnpm app:release production    # current remote production branch only
+pnpm app:release:status
+pnpm app:release:resume
+```
+
+Local releases never migrate a database. Make sure the target schema is
+compatible before promoting. Use a separate approved migration process for
+hosted databases. Canary shares the Production database when configured.
+// m5k:local-deploy:end
 
 ## One-time setup
 
@@ -79,12 +103,18 @@ Each app has its own config: `apps/shared/fly.development.toml` and
 Neon. Health checks call `GET /healthz`. It returns 200 only when the app can
 reach its database.
 
+// m5k:github-actions:start
 Create one deploy token per app:
 
 ```sh
 fly tokens create deploy --app {{APP_SLUG}}-development
 fly tokens create deploy --app {{APP_SLUG}}-production
 ```
+// m5k:github-actions:end
+// m5k:local-deploy:start
+Install the Fly and GitHub CLIs and authenticate with `fly auth login` and
+`gh auth login`. Use a github.com remote named `origin` for full releases.
+// m5k:local-deploy:end
 
 ### 4. Env files
 
@@ -100,6 +130,7 @@ environment's database URLs, `REDIS_URL`, its public `VITE_APP_URL` and
 `VITE_SERVER_URL`, and a separate `BETTER_AUTH_SECRET`. Outside `local`, the
 server refuses to boot when any of these is missing.
 
+// m5k:github-actions:start
 ### 5. GitHub environments and secrets
 
 In **Settings → Environments**, create `development` and `production`. Add
@@ -139,6 +170,15 @@ and `[{{APP_SLUG}}]: Published landing v<apps/landing/package.json version>`.
 3. In **Settings → General → Pull Requests**, allow merge commits. Merge
    Promotion PRs with a **merge commit**; never squash or rebase them. Feature
    PRs into `main` may squash.
+// m5k:github-actions:end
+// m5k:local-deploy:start
+### 5. Branches and protection
+
+Push the local deployment configuration, lockfile and Fly configs on `main`.
+Create the release branches from their predecessors and allow merge commits.
+Protect them against direct pushes. Keep required reviews and any checks you
+run externally. The generated Actions checks are absent in local mode.
+// m5k:local-deploy:end
 
 // m5k:env-staging:start
 ### Staging
@@ -155,10 +195,15 @@ Staging rehearses a release on its own copy of Production data.
    `fly tokens create deploy --app {{APP_SLUG}}-staging`.
 4. `cp apps/shared/.env.staging.example apps/shared/.env.staging`, using the
    Staging branch's URLs.
+// m5k:github-actions:start
 5. Create the GitHub environment `staging` with the same three secrets. Allow
    only the `staging` branch to deploy to it.
 6. Create and protect the `staging` branch, and require the **Promotion PR**
    check on it.
+// m5k:github-actions:end
+// m5k:local-deploy:start
+5. Create and protect the `staging` branch.
+// m5k:local-deploy:end
 
 Schedulers run on Staging, so test recurring jobs here.
 // m5k:env-staging:end
@@ -168,8 +213,14 @@ Schedulers run on Staging, so test recurring jobs here.
 Canary runs the next release against the **Production database** before
 Production gets it.
 
+// m5k:github-actions:start
 - Canary's deploy migrates the Production database. Production's own deploy
   then finds nothing pending.
+// m5k:github-actions:end
+// m5k:local-deploy:start
+- Confirm Production schema compatibility before deploying Canary.
+// m5k:local-deploy:end
+
 - Its workers run and write real Production data. Its schedulers stay off
   (`APP_ENV=canary`), so recurring jobs run only once, from Production.
 - Use test accounts. Anything you do on Canary changes Production data.
@@ -184,15 +235,22 @@ Production gets it.
 2. `cp apps/shared/.env.canary.example apps/shared/.env.canary`, using
    **Production's** database URLs. Give Canary its own `VITE_APP_URL` and
    `VITE_SERVER_URL`.
+// m5k:github-actions:start
 3. Create the GitHub environment `canary` with the same three secrets. Its
    `DATABASE_DIRECT_URL` is Production's. Allow only the `canary` branch to
    deploy to it, and consider required reviewers, since it migrates Production.
 4. Create and protect the `canary` branch, and require the **Promotion PR**
    check on it.
+// m5k:github-actions:end
+// m5k:local-deploy:start
+3. Create and protect the `canary` branch.
+// m5k:local-deploy:end
+
 // m5k:env-canary:end
 
 ## Releasing
 
+// m5k:github-actions:start
 1. Merge feature PRs into `main`. Development migrates and deploys.
 2. Test on Development.
 3. Open a Promotion PR into the next branch in the chain. The **Promotion PR**
@@ -212,6 +270,20 @@ because the deploy migrates before the new code starts and a rollback
 redeploys older code. Read `docs/agents/database-migrations.md` before
 changing a table: expand in one release and contract (drop or rename) in a
 later one.
+// m5k:github-actions:end
+// m5k:local-deploy:start
+Use `pnpm app:release:full` once the intended commits reach `main`.
+The runner fetches the remote branch into a temporary checkout. It prefers
+the calling checkout's ignored env file, then the primary checkout's file.
+Set `M5KDEV_ENV_PRODUCTION` or the corresponding uppercase environment name
+to override that path explicitly. Never commit credentials.
+
+The runner stages secrets, deploys and verifies the expected image and
+health before each promotion. It reuses existing promotion PRs. If interrupted,
+use `pnpm app:release:status`, resolve the reported problem and run
+`pnpm app:release:resume`. A changed source commit or env file requires
+a new release. No local release runs a migration or rolls back a database.
+// m5k:local-deploy:end
 
 ## Rebuilding Development
 
@@ -242,10 +314,16 @@ why every migration must stay compatible with the previous release.
 
 ## Manual deploys
 
+// m5k:github-actions:start
 `pnpm app:deploy:<environment>` and `pnpm app:secrets:<environment>` still
 work from a clean checkout of that environment's branch. A manual deploy
 **does not migrate**. Run the **Deploy app** workflow instead whenever you
 can.
+// m5k:github-actions:end
+// m5k:local-deploy:start
+Use `pnpm app:release <environment>` for one configured environment.
+The underlying secrets and deployment commands remain available separately.
+// m5k:local-deploy:end
 
 // m5k:webapp:start
 ## PostHog errors and source maps

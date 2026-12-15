@@ -70,6 +70,8 @@ const EXCLUDED = [
 const FEATURE_MANIFEST = {
   schemaVersion: 1,
   features: {
+    "local-deploy": { kind: "deployment", paths: ["scripts/app-release.mjs"] },
+    "github-actions": { kind: "deployment", paths: [".github/workflows/"] },
     "docs-landing": { kind: "hosting", paths: [] },
     "docs-server": { kind: "hosting", paths: [] },
     "docs-standalone": {

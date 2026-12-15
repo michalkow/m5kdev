@@ -27,13 +27,13 @@ human setup lives in `docs/deployment.md`.
   environment must fail at boot instead of falling back.
 - Migrations: generate with `drizzle:generate`, apply only to the local or
   Development database, and keep them backward-compatible with Production. See
-  `docs/agents/database-migrations.md`. The deploy workflow migrates
-  deployed environments; there is no other path to the Production database.
+  `docs/agents/database-migrations.md`. Local releases never migrate a database.
+  Only a configured deploy workflow can migrate the Production database.
 - Recurring jobs (Workflow crons) run only where schedulers are on. Do not
   build features that depend on a cron in an environment that has them off.
 // m5k:env-canary:start
 - Canary writes real Production data: its workers run against the Production
-  database, and its deploy migrates it. Jobs must be safe there, and Canary
+  database. Jobs must be safe there, and Canary
   never registers schedulers.
 // m5k:env-canary:end
 - Every environment shares one Redis. Workflow queues are kept apart by the

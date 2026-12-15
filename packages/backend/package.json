@@ -13,6 +13,7 @@
     "dist"
   ],
   "bin": {
+    "m5kdev-app-release": "./dist/src/release/cli.mjs",
     "m5kdev-fly-deploy": "./dist/src/fly-deploy.mjs",
     "m5kdev-fly-secrets": "./dist/src/fly-secrets.mjs",
     "m5kdev-migration-check": "./dist/src/migration-check-cli.mjs"
@@ -82,6 +83,7 @@
     "replicate": "catalog:",
     "resend": "catalog:",
     "rrule": "catalog:",
+    "smol-toml": "1.7.0",
     "stripe": "catalog:",
     "trpc-to-openapi": "catalog:",
     "uuid": "catalog:",

@@ -94,6 +94,8 @@ export function runFlyDeploy(options: RunFlyDeployOptions): void {
     "--build-secret",
     `ALL_SECRETS=${toExportScript(vars)}`,
   ];
+  const imageLabel = process.env.M5KDEV_RELEASE_IMAGE_LABEL;
+  if (imageLabel) args.push("--image-label", imageLabel);
   for (const [key, value] of Object.entries(vars)) {
     args.push("--build-secret", `${key}=${value}`);
   }
@@ -114,8 +116,10 @@ export function runFlySecrets(options: RunFlySecretsOptions): void {
       return !POSTHOG_UPLOAD_KEYS.has(key);
     })
     .join("");
+  const args = ["secrets", "import", "-c", options.config];
+  if (process.env.M5KDEV_RELEASE_IMAGE_LABEL) args.push("--stage");
   assertFlyStatus(
-    spawnSync("fly", ["secrets", "import", "-c", options.config], {
+    spawnSync("fly", args, {
       input: Buffer.from(runtimeEnv),
       stdio: ["pipe", "inherit", "inherit"],
     })
