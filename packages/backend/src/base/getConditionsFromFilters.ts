@@ -50,6 +50,12 @@ export const getConditionsFromFilters = <T extends PgTableWithColumns<any>>(
       continue; // Skip if column doesn't exist
     }
 
+    // Null checks depend only on the method, even when date filters carry a boolean flag.
+    if (method === "is_null" || method === "is_not_null") {
+      conditions.push(method === "is_null" ? isNull(column) : isNotNull(column));
+      continue;
+    }
+
     // Handle isEmpty/isNotEmpty methods (work across types, ignore value)
     if (method === "isEmpty" || method === "isNotEmpty") {
       switch (type as ColumnDataType) {
@@ -111,12 +117,6 @@ export const getConditionsFromFilters = <T extends PgTableWithColumns<any>>(
               conditions.push(ilike(column, `%${value}`));
             }
             break;
-          case "is_null":
-            conditions.push(isNull(column));
-            break;
-          case "is_not_null":
-            conditions.push(isNotNull(column));
-            break;
         }
         break;
 
@@ -136,12 +136,6 @@ export const getConditionsFromFilters = <T extends PgTableWithColumns<any>>(
             if (typeof value === "number") {
               conditions.push(lte(column, value));
             }
-            break;
-          case "is_null":
-            conditions.push(isNull(column));
-            break;
-          case "is_not_null":
-            conditions.push(isNotNull(column));
             break;
         }
         break;
@@ -186,12 +180,6 @@ export const getConditionsFromFilters = <T extends PgTableWithColumns<any>>(
             conditions.push(and(lte(column, end), or(isNull(endColumn), gte(endColumn, start))));
             break;
           }
-          case "is_null":
-            conditions.push(isNull(column));
-            break;
-          case "is_not_null":
-            conditions.push(isNotNull(column));
-            break;
         }
         break;
 
@@ -201,12 +189,6 @@ export const getConditionsFromFilters = <T extends PgTableWithColumns<any>>(
             if (typeof value === "boolean") {
               conditions.push(eq(column, value));
             }
-            break;
-          case "is_null":
-            conditions.push(isNull(column));
-            break;
-          case "is_not_null":
-            conditions.push(isNotNull(column));
             break;
         }
 
@@ -223,12 +205,6 @@ export const getConditionsFromFilters = <T extends PgTableWithColumns<any>>(
             if (typeof value === "string") {
               conditions.push(eq(column, value));
             }
-            break;
-          case "is_null":
-            conditions.push(isNull(column));
-            break;
-          case "is_not_null":
-            conditions.push(isNotNull(column));
             break;
         }
         break;
@@ -265,12 +241,6 @@ export const getConditionsFromFilters = <T extends PgTableWithColumns<any>>(
             }
             break;
           }
-          case "is_null":
-            conditions.push(isNull(column));
-            break;
-          case "is_not_null":
-            conditions.push(isNotNull(column));
-            break;
         }
         break;
     }
