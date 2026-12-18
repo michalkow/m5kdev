@@ -49,13 +49,15 @@ it("opens the support panel from a replacement button and reports when it closes
       root.render(
         <SupportWidget
           trigger={({ isOpen, unreadCount, ariaLabel }) => (
-            <Button aria-label={ariaLabel}>{isOpen ? "Close" : `Help (${unreadCount})`}</Button>
+            <Button variant="secondary" aria-label={isOpen ? "Close" : ariaLabel}>
+              {isOpen ? "Close" : `Support (${unreadCount})`}
+            </Button>
           )}
         />
       )
     );
     const button = host.querySelector("button");
-    expect(button?.textContent).toBe("Help (3)");
+    expect(button?.textContent).toBe("Support (3)");
     expect(button?.getAttribute("aria-label")).toBe("Support: 3 unread");
     await act(async () => button?.click());
     expect(document.querySelector('[role="dialog"]')).not.toBeNull();
@@ -63,7 +65,7 @@ it("opens the support panel from a replacement button and reports when it closes
     await act(async () =>
       document.querySelector<HTMLButtonElement>('[aria-label="support.close"]')?.click()
     );
-    expect(button?.textContent).toBe("Help (3)");
+    expect(button?.textContent).toBe("Support (3)");
     expect(document.querySelector('[role="dialog"]')).toBeNull();
   } finally {
     await act(async () => root.unmount());

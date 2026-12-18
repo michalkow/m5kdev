@@ -94,19 +94,16 @@ Omit `trigger` or use `trigger="icon-text"` to show the icon and text together.
 
 To replace the whole button, return a HeroUI `Button` from the
 [trigger callback](./api.md#widget-trigger). The popover handles opening,
-closing and focus. Use the supplied label for screen readers and decide how
-to display unread messages.
+closing and focus. Here the button displays the translated label, which
+includes the unread count when there are new messages.
 
 ```tsx
 import { Button } from "@heroui/react";
 import { SupportWidget } from "@m5kdev/web-ui/modules/support/components/SupportWidget";
 
 <SupportWidget
-  trigger={({ isOpen, unreadCount, ariaLabel }) => (
-    <Button variant="secondary" aria-label={ariaLabel}>
-      {isOpen ? "Close support" : "Support"}
-      {unreadCount > 0 && <span>{unreadCount}</span>}
-    </Button>
+  trigger={({ ariaLabel }) => (
+    <Button variant="secondary">{ariaLabel}</Button>
   )}
 />
 ```
