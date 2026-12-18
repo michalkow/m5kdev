@@ -11,11 +11,13 @@ Use List query for table controls and Match query for column predicates and nest
 To show published posts, send a filter clause as part of the list input:
 
 ```ts
+import type { QueryInput } from "@m5kdev/commons/modules/schemas/query.schema";
+
 const publishedPosts = {
   page: 1,
   limit: 20,
   filters: [{ columnId: "status", type: "enum", method: "equals", value: "published" }],
-};
+} satisfies QueryInput;
 ```
 
 List procedures accept `createZodSchemas(table).input.list` and call
@@ -26,9 +28,11 @@ If publication is recorded as a date, filter for a non-null timestamp. Only
 published rows contribute to the page and total count.
 
 ```ts
+import type { QueryInput } from "@m5kdev/commons/modules/schemas/query.schema";
+
 const publishedByDate = {
   filters: [{ columnId: "publishedAt", type: "date", method: "is_not_null", value: true }],
-};
+} satisfies QueryInput;
 ```
 
 Use `is_null` for unpublished rows. Both methods accept the same flag.
