@@ -1,5 +1,13 @@
 # @m5kdev/web-ui
 
+## 0.51.3
+
+### Patch Changes
+
+- d011c37: Choose an icon-only support button or provide a custom trigger while keeping the existing icon and text by default.
+  - @m5kdev/commons@0.51.3
+  - @m5kdev/frontend@0.51.3
+
 ## 0.51.2
 
 ### Patch Changes
