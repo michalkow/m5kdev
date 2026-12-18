@@ -15,6 +15,21 @@ For tRPC, include the Case `id` in the input wherever the route shows
 create or send command and reuse it when retrying that same command.
 [Handle conflicts and upload failures](./standalone-clients.md#other-operations-and-errors)
 
+## Web widget {#widget-trigger}
+
+[`SupportWidget`](./index.md#widget-trigger) renders a floating button and a
+conversation panel. All props are optional.
+
+| Prop | Behavior |
+| --- | --- |
+| `source` | Identifies the client that opens a Case. Defaults to `"web"`. |
+| `hidden` | Defaults to `false`. Set to `true` to hide the widget and pause its queries while keeping drafts. |
+| `trigger` | `"icon-text"` (default), `"icon"`, or a function receiving `{ isOpen: boolean, unreadCount: number, ariaLabel: string }` and returning one React element. |
+
+A custom button must support the HeroUI popover trigger context, as HeroUI
+`Button` does. The translated `ariaLabel` includes the count when there are
+unread messages. The callback replaces the built-in badge as well as the button.
+
 ## Cases, messages and attachments
 
 Open a Case, keep the returned id and use it to fetch history or send the
