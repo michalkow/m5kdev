@@ -1,5 +1,12 @@
 # @m5kdev/expo
 
+## 0.51.2
+
+### Patch Changes
+
+- @m5kdev/frontend@0.51.2
+- @m5kdev/commons@0.51.2
+
 ## 0.51.1
 
 ### Patch Changes

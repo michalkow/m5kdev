@@ -1,5 +1,13 @@
 # @m5kdev/backend
 
+## 0.51.2
+
+### Patch Changes
+
+- f821607: Apply date filters for missing and present values when a list sends a boolean flag, so rows and totals reflect the requested filter.
+  - @m5kdev/commons@0.51.2
+  - @m5kdev/config@0.51.2
+
 ## 0.51.1
 
 ### Patch Changes
