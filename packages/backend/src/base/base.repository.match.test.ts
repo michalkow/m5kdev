@@ -211,6 +211,26 @@ describe("BaseTableRepository matchList / matchFind", () => {
     }
   });
 
+  it.each([
+    { method: "is_null", expected: ["c"] },
+    { method: "is_not_null", expected: ["a", "b", "e"] },
+  ] as const)(
+    "applies $method to dates with a boolean flag before pagination",
+    async ({ method, expected }) => {
+      const result = await repo.queryList({
+        filters: [{ columnId: "endsAt", type: "date", method, value: true }],
+        sort: "id",
+        order: "asc",
+        limit: 1,
+        page: 1,
+      });
+      expect(result._unsafeUnwrap()).toMatchObject({
+        rows: [{ id: expected[0] }],
+        total: expected.length,
+      });
+    }
+  );
+
   it("returns the same rows as queryList after converting QueryFilters", async () => {
     const filters = [
       PUBLISHED_EQUALS,
