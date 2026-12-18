@@ -80,6 +80,34 @@ export function AppRouter() {
 
 The user starts a conversation by sending a message. The desk lists Open, Resolved and All Cases. Staff can publish replies or write private notes. For a custom screen, use `useSupport(false, true, { source: "embedded-web" })`. Set the second argument to false while the screen is inactive. The hook retains request ids across retries. Scope an injected query client to the current session so switching users clears its cached data.
 
+### Choose a support button {#widget-trigger}
+
+To leave more room for page controls, select the circular chat button in the
+signed-in layout above. Keep the same `hidden` condition on the staff desk.
+
+```tsx
+<SupportWidget source="customer-web" hidden={!!desk} trigger="icon" />
+```
+
+The icon keeps the translated accessible name and shows an unread badge.
+Omit `trigger` or use `trigger="icon-text"` to show the icon and text together.
+
+To replace the whole button, return a HeroUI `Button` from the
+[trigger callback](./api.md#widget-trigger). The popover handles opening,
+closing and focus. Here the button displays the translated label, which
+includes the unread count when there are new messages.
+
+```tsx
+import { Button } from "@heroui/react";
+import { SupportWidget } from "@m5kdev/web-ui/modules/support/components/SupportWidget";
+
+<SupportWidget
+  trigger={({ ariaLabel }) => (
+    <Button variant="secondary">{ariaLabel}</Button>
+  )}
+/>
+```
+
 ## Use the HTTP API {#apps-outside-the-framework-including-react-native}
 
 Use the versioned JSON API at `/api/v1/support`. An authenticated request to
