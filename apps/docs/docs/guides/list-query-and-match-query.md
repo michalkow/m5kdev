@@ -22,6 +22,18 @@ List procedures accept `createZodSchemas(table).input.list` and call
 `queryList` or `queryFind`. Scope the request with `.addFilters` or
 `.addContextFilter`. An unknown filter column is skipped.
 
+If publication is recorded as a date, filter for a non-null timestamp. Only
+published rows contribute to the page and total count.
+
+```ts
+const publishedByDate = {
+  filters: [{ columnId: "publishedAt", type: "date", method: "is_not_null", value: true }],
+};
+```
+
+Use `is_null` for unpublished rows. Both methods accept the same flag.
+Date comparisons such as `before` still take an ISO date string.
+
 ## Match columns and groups {#match-query}
 
 ```ts
