@@ -24,7 +24,7 @@ primary_region = "iad"
     interval = "30s"
     timeout = "5s"
     method = "GET"
-    path = "/healthz"
+    path = "/livez"
 
 [[vm]]
   memory = "1gb"

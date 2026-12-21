@@ -1468,7 +1468,7 @@ describe("scaffoldProject", () => {
     for (const environment of ["development", "production"]) {
       const fly = await read(`apps/shared/fly.${environment}.toml`);
       expect(fly).toContain(`app = "branch-deploys-${environment}"`);
-      expect(fly).toContain('path = "/healthz"');
+      expect(fly).toContain('path = "/livez"');
       expect(fly).not.toContain("release_command");
       expect(fly).not.toContain("{{");
       const example = await read(`apps/shared/.env.${environment}.example`);

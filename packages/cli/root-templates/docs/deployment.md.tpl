@@ -100,8 +100,15 @@ fly apps create {{APP_SLUG}}-production
 
 Each app has its own config: `apps/shared/fly.development.toml` and
 `apps/shared/fly.production.toml`. Pick the region (`primary_region`) to match
-Neon. Health checks call `GET /healthz`. It returns 200 only when the app can
-reach its database.
+Neon. Use `path = "/livez"` in each recurring Fly HTTP check. An existing
+app can switch the path once its backend serves `/livez`. The CLI preserves
+existing Fly configs on update.
+
+- `GET /livez` returns HTTP 200 with the status and environment when the
+  server responds. It skips PostgreSQL so idle databases can suspend.
+- Use `GET /healthz` during deployment to verify database access. It returns
+  HTTP 200 when PostgreSQL answers and 503 when it is unavailable. Fly can
+  still route traffic to a live server during a database outage.
 
 // m5k:github-actions:start
 Create one deploy token per app:

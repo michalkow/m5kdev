@@ -537,6 +537,18 @@ describe("createBackendApp HTTP shell", () => {
       await fs.rm(spaRoot, { recursive: true, force: true });
     });
 
+    it("answers /livez before the SPA without querying PostgreSQL", async () => {
+      const built = createBackendApp({ db: { client }, spa: { root: spaRoot } });
+      const query = jest.spyOn(client, "query");
+      await withServer(built.express.app, async (baseUrl) => {
+        const response = await fetch(`${baseUrl}/livez`);
+        expect(response.status).toBe(200);
+        expect(response.headers.get("cache-control")).toBe("no-store");
+        expect(await response.json()).toEqual({ status: "ok", environment: "local" });
+        expect(query).not.toHaveBeenCalled();
+      });
+    });
+
     it("answers /healthz with the Deployment environment instead of the SPA", async () => {
       const built = createBackendApp({
         db: { client },

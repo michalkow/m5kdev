@@ -747,19 +747,21 @@ function applyCors({
   expressApp.use(cors(corsOptions));
 }
 
+export const LIVENESS_CHECK_PATH = "/livez";
 export const HEALTH_CHECK_PATH = "/healthz";
 
-/**
- * Kernel liveness for Fly checks and post-deploy smoke tests: 200 with the
- * Deployment environment when PostgreSQL answers, 503 otherwise. No auth, no
- * connection details. Registered before modules and the baked SPA.
- */
-function applyHealthCheck(options: {
+function applyHealthChecks(options: {
   expressApp: Express;
   client: Pool;
   appConfig: ResolvedBackendAppMetadata;
 }): void {
   const { expressApp, client, appConfig } = options;
+  // Recurring Fly checks must let an idle database suspend between requests.
+  expressApp.get(LIVENESS_CHECK_PATH, (_req, res) => {
+    res.setHeader("Cache-Control", "no-store");
+    res.json({ status: "ok", environment: appConfig.environment });
+  });
+
   expressApp.get(HEALTH_CHECK_PATH, async (_req, res) => {
     res.setHeader("Cache-Control", "no-store");
     try {
@@ -828,7 +830,7 @@ export function createBackendApp<const Modules extends readonly BackendAppModule
     });
   }
   const dbClientState = createDbClient(config.db);
-  applyHealthCheck({ expressApp, client: dbClientState.client, appConfig });
+  applyHealthChecks({ expressApp, client: dbClientState.client, appConfig });
   const redisState = createRedisClient(config.redis);
   const resendState = createResendClient(config.resend);
   const serverEvents = createServerEventBus({
