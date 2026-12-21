@@ -1,5 +1,12 @@
 # @m5kdev/module-clay
 
+## 0.51.4
+
+### Patch Changes
+
+- Updated dependencies [142a463]
+  - @m5kdev/backend@0.51.4
+
 ## 0.51.3
 
 ### Patch Changes
