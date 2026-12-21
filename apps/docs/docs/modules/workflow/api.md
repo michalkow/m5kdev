@@ -43,6 +43,13 @@ See [Jobs, retries and schedules](./jobs.md) for a typed result, retry policy an
 
 Only `statuses` is exposed through MCP as `workflow_get_status`. Each ID must
 belong to the authenticated User in the current Deployment environment.
+The query checks ownership across Organizations. A client with this tool
+and a job ID can see the same User's progress and finish time for another
+Organization in that environment. If your application restricts a connection
+to particular Organizations, exclude this tool from its catalog and invocation
+path. Expose a product status query that checks the connection’s current
+Organization and Membership permissions instead.
+
 Unknown or inaccessible IDs return `unavailable` with a null finish time.
 The stored status may lag the queue. Use a bounded wait between checks.
 
