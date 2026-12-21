@@ -123,10 +123,11 @@ describe("WorkflowService", () => {
 
   it("reports mixed outcomes in request order without scheduling work", async () => {
     const { service, repo } = createService();
+    const finishedAt = new Date("2026-12-01T10:00:00Z");
     const rows = (["completed", "failed", "running"] as const).map((status, i) => ({
       jobId: String(i),
       status,
-      finishedAt: null,
+      finishedAt: status === "completed" ? finishedAt : null,
     }));
     jest.mocked(repo.statuses).mockResolvedValue(ok(rows));
     const input = { userId: "owner", jobIds: ["2", "missing", "1", "0", "2"] };
@@ -134,11 +135,12 @@ describe("WorkflowService", () => {
       rows[2],
       { jobId: "missing", status: "unavailable", finishedAt: null },
       rows[1],
-      rows[0],
+      { jobId: "0", status: "completed", finishedAt },
       rows[2],
     ]);
     expect(repo.statuses).toHaveBeenCalledWith(input);
     expect(mockQueueAdd).not.toHaveBeenCalled();
+    expect(mockQueueAddBulk).not.toHaveBeenCalled();
   });
 
   describe("telemetry", () => {
