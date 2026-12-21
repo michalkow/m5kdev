@@ -1,8 +1,11 @@
 import { TRPCError } from "@trpc/server";
+import { ok } from "neverthrow";
 import type { Pool } from "pg";
 import { z } from "zod";
 import { createTRPCMethods } from "../../../utils/trpc";
 import type { AuthOrganizationRepository } from "../../auth/auth.repository";
+import type { WorkflowService } from "../../workflow/workflow.service";
+import { createWorkflowTRPC } from "../../workflow/workflow.trpc";
 import { collectMcpTools, createMcpToolInvoker } from "../mcp.adapter";
 import type { McpService } from "../mcp.service";
 import { createMcpTRPC } from "../mcp.trpc";
@@ -188,6 +191,36 @@ describe("createMcpToolInvoker", () => {
 
   afterEach(async () => {
     await client.end();
+  });
+
+  it("exposes only bounded job progress and derives ownership from OAuth", async () => {
+    const methods = createTRPCMethods({ memberships: organizations });
+    const statuses = jest
+      .fn()
+      .mockResolvedValue(
+        ok([
+          { jobId: "a", status: "running", finishedAt: null, input: "private", error: "internal" },
+        ])
+      );
+    const router = methods.router({
+      workflows: createWorkflowTRPC(methods, { statuses } as unknown as WorkflowService),
+    });
+    const tools = collectMcpTools(router);
+    expect(tools.map((tool) => tool.name)).toEqual(["workflow_get_status"]);
+    const invoke = createMcpToolInvoker({ router, methods, mcp });
+    const call = (jobIds: string[]) =>
+      invoke({
+        userId: MCP_USER_ID,
+        oauthClientId: MCP_CLIENT_CURSOR,
+        name: "workflow_get_status",
+        arguments: { jobIds, userId: "somebody-else" },
+      });
+    for (const invalid of [[], [""], Array(51).fill("a")])
+      expect((await call(invalid)).isErr()).toBe(true);
+    expect(statuses).not.toHaveBeenCalled();
+    const result = await call(["a"]);
+    expect(result._unsafeUnwrap()).toEqual([{ jobId: "a", status: "running", finishedAt: null }]);
+    expect(statuses).toHaveBeenCalledWith({ userId: MCP_USER_ID, jobIds: ["a"] });
   });
 
   it("invokes an org-scoped procedure in-process with the OAuth User", async () => {

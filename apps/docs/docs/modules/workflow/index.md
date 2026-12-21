@@ -128,3 +128,11 @@ retry attempts only log warnings. Interactive request error handling is unchange
 
 See the [Workflow API reference](./api.md) for the job builder, trigger return
 values, the shape of a persisted run and server-side queue inspection.
+
+## Check progress from an MCP client
+
+Keep the job IDs returned by the operation. Call `workflow_get_status` with
+`{ "jobIds": ["job-a", "job-b"] }` to check both jobs. Check again only
+for queued or running jobs. For completed jobs, use the originating
+operation's result lookup. A failed job needs review before retrying.
+The response omits job inputs, outputs and internal error messages.

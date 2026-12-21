@@ -3,6 +3,8 @@ import type {
   WorkflowListOutputSchema,
   WorkflowReadInputSchema,
   WorkflowReadOutputSchema,
+  WorkflowStatusesInputSchema,
+  WorkflowStatusesOutputSchema,
 } from "@m5kdev/commons/modules/workflow/workflow.schema";
 import type { Job } from "bullmq";
 import { Queue, QueueEvents, Worker } from "bullmq";
@@ -261,6 +263,18 @@ export class WorkflowService extends Base {
   }
 
   // -- Read/list (absorbed from old service) --
+
+  async statuses(
+    input: WorkflowStatusesInputSchema & { userId: string }
+  ): ServerResultAsync<WorkflowStatusesOutputSchema> {
+    const runs = await this.workflowRepository.statuses(input);
+    return runs.map((rows) => {
+      const byId = new Map(rows.map((row) => [row.jobId, row]));
+      return input.jobIds.map(
+        (jobId) => byId.get(jobId) ?? { jobId, status: "unavailable" as const, finishedAt: null }
+      );
+    });
+  }
 
   async read(
     input: WorkflowReadInputSchema & { userId: string }

@@ -73,6 +73,7 @@ type MockedRepo = WorkflowRepository & Record<string, jest.Mock>;
 
 function createMockRepository(): MockedRepo {
   return {
+    statuses: jest.fn(),
     read: jest.fn().mockResolvedValue({ isOk: () => true, value: {} }),
     list: jest.fn().mockResolvedValue({ isOk: () => true, value: [] }),
     added: jest.fn().mockResolvedValue({ isOk: () => true, value: {} }),
@@ -118,6 +119,28 @@ describe("WorkflowService", () => {
       { id: "job-1", waitUntilFinished: mockWaitUntilFinished, data: { payload: "a" } },
       { id: "job-2", waitUntilFinished: mockWaitUntilFinished, data: { payload: "b" } },
     ]);
+  });
+
+  it("reports mixed outcomes in request order without scheduling work", async () => {
+    const { service, repo } = createService();
+    const finishedAt = new Date("2026-12-01T10:00:00Z");
+    const rows = (["completed", "failed", "running"] as const).map((status, i) => ({
+      jobId: String(i),
+      status,
+      finishedAt: status === "completed" ? finishedAt : null,
+    }));
+    jest.mocked(repo.statuses).mockResolvedValue(ok(rows));
+    const input = { userId: "owner", jobIds: ["2", "missing", "1", "0", "2"] };
+    expect((await service.statuses(input))._unsafeUnwrap()).toEqual([
+      rows[2],
+      { jobId: "missing", status: "unavailable", finishedAt: null },
+      rows[1],
+      { jobId: "0", status: "completed", finishedAt },
+      rows[2],
+    ]);
+    expect(repo.statuses).toHaveBeenCalledWith(input);
+    expect(mockQueueAdd).not.toHaveBeenCalled();
+    expect(mockQueueAddBulk).not.toHaveBeenCalled();
   });
 
   describe("telemetry", () => {

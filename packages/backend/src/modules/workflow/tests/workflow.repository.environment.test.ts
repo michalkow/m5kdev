@@ -86,4 +86,27 @@ describe("WorkflowRepository Deployment environment scope", () => {
     );
     expect(rows.rows).toEqual([{ environment: "canary" }]);
   });
+
+  it("only projects status for this User and environment", async () => {
+    for (const [repo, jobId, userId] of [
+      [production, "mine", "owner"],
+      [production, "foreign", "other"],
+      [canary, "elsewhere", "owner"],
+    ] as const) {
+      (
+        await repo.added({
+          jobId,
+          userId,
+          queueName: "main",
+          jobName: "sync",
+          input: { secret: true },
+        })
+      )._unsafeUnwrap();
+    }
+    const result = await production.statuses({
+      userId: "owner",
+      jobIds: ["mine", "elsewhere", "foreign", "unknown"],
+    });
+    expect(result._unsafeUnwrap()).toEqual([{ jobId: "mine", status: "queued", finishedAt: null }]);
+  });
 });

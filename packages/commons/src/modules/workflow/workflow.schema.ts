@@ -46,3 +46,20 @@ export type WorkflowReadOutputSchema = z.infer<typeof workflowReadOutputSchema>;
 export type WorkflowListOutputSchema = z.infer<typeof workflowListOutputSchema>;
 export type WorkflowTriggerOutputSchema = z.infer<typeof workflowTriggerOutputSchema>;
 export type WorkflowTriggerManyOutputSchema = z.infer<typeof workflowTriggerManyOutputSchema>;
+
+export const workflowStatusesInputSchema = z.object({
+  jobIds: z
+    .array(z.string().min(1))
+    .min(1)
+    .max(50)
+    .describe(
+      "One to 50 exact job IDs returned by a workflow trigger. On subsequent checks include only queued or running IDs."
+    ),
+});
+export const workflowStatusesOutputSchema = z.array(
+  workflowSelectSchema.pick({ jobId: true, finishedAt: true }).extend({
+    status: z.enum([...WORKFLOW_STATUSES, "unavailable"]),
+  })
+);
+export type WorkflowStatusesInputSchema = z.infer<typeof workflowStatusesInputSchema>;
+export type WorkflowStatusesOutputSchema = z.infer<typeof workflowStatusesOutputSchema>;

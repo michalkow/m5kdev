@@ -2,6 +2,8 @@ import type {
   WorkflowListInputSchema,
   WorkflowListOutputSchema,
   WorkflowReadOutputSchema,
+  WorkflowStatusesInputSchema,
+  WorkflowStatusesOutputSchema,
 } from "@m5kdev/commons/modules/workflow/workflow.schema";
 import { and, asc, eq, inArray, lt, type SQL, sql } from "drizzle-orm";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
@@ -53,6 +55,25 @@ export class WorkflowRepository extends BaseRepository<Orm, Schema, Record<strin
   /** `status` is terminal — SQL predicate against the existing row. */
   private terminalStatus(): SQL {
     return sql`${this.schema.workflows.status} IN ('completed', 'failed')`;
+  }
+
+  async statuses({
+    jobIds,
+    userId,
+  }: WorkflowStatusesInputSchema & {
+    userId: string;
+  }): ServerResultAsync<WorkflowStatusesOutputSchema> {
+    const { workflows: runs } = this.schema;
+    return this.throwableQuery(() =>
+      this.orm
+        .select({
+          jobId: runs.jobId,
+          status: runs.status,
+          finishedAt: runs.finishedAt,
+        })
+        .from(runs)
+        .where(and(this.inEnvironment(), eq(runs.userId, userId), inArray(runs.jobId, jobIds)))
+    );
   }
 
   async read({
