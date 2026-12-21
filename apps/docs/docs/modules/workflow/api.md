@@ -39,8 +39,14 @@ See [Jobs, retries and schedules](./jobs.md) for a typed result, retry policy an
 | --- | --- | --- |
 | `workflow.read` | `{ jobId }`, the returned queue job id. | One owned run. |
 | `workflow.list` | `{}` or `{ jobName?, status? }`. `status` is an array of `queued`, `running`, `completed` or `failed`. | Array of the caller's matching runs. |
+| `workflow.statuses` | `{ jobIds: string[] }` with one to 50 nonempty IDs. | One `{ jobId, status, finishedAt }` per ID in request order. |
 
-A run includes `id` (database row id), `jobId`, `jobName`, `queueName`,
+Only `statuses` is exposed through MCP as `workflow_get_status`. Each ID must
+belong to the authenticated User in the current Deployment environment.
+Unknown or inaccessible IDs return `unavailable` with a null finish time.
+The stored status may lag the queue. Use a bounded wait between checks.
+
+For `read` and `list`, a run includes `id` (database row id), `jobId`, `jobName`, `queueName`,
 `status`, `input`, `output`, `error`, `retries`, `tags` and timestamps.
 The transport derives the user id from the actor. On the server, supply
 `userId` explicitly when calling `workflow.read` or `workflow.list`.
