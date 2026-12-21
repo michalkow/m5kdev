@@ -222,21 +222,21 @@ async function planNewEnvironmentFiles(options: {
   }
 }
 
-const HEALTH_CHECK_BLOCK = `
-# Fly routes traffic only once the Kernel's /healthz answers.
+const LIVENESS_CHECK_BLOCK = `
+# Fly routes traffic only once the Kernel's /livez answers.
 [[http_service.checks]]
   grace_period = "15s"
   interval = "30s"
   timeout = "5s"
   method = "GET"
-  path = "/healthz"
+  path = "/livez"
 `;
 
 /**
  * Apps that predate Deployment environments deploy from `apps/shared/fly.toml`.
  * Fly configs are `ignore` on update, so add the per-environment files the
  * deploy workflow now reads: Production keeps the existing Fly app (its name,
- * region and machines) plus the /healthz check; Development comes from the
+ * region and machines) plus the /livez check; Development comes from the
  * template. `fly.toml` is left for the maintainer to delete.
  */
 /**
@@ -313,14 +313,15 @@ async function planPerEnvironmentFlyFiles(options: {
       .readFile(path.join(options.repoRoot, legacyPath), "utf8")
       .catch(() => undefined);
     if (legacy !== undefined) {
-      const content = legacy.includes('"/healthz"')
-        ? legacy
-        : `${legacy}${legacy.endsWith("\n") ? "" : "\n"}${HEALTH_CHECK_BLOCK}`;
+      const content =
+        legacy.includes('"/livez"') || legacy.includes('"/healthz"')
+          ? legacy
+          : `${legacy}${legacy.endsWith("\n") ? "" : "\n"}${LIVENESS_CHECK_BLOCK}`;
       options.changes.addChange({
         kind: "add",
         path: productionPath,
         content: Buffer.from(content),
-        reason: `Copy ${legacyPath} (keeps the Fly app name) into the Production Fly config with a /healthz check; delete ${legacyPath} once Production deploys from ${productionPath}`,
+        reason: `Copy ${legacyPath} (keeps the Fly app name) into the Production Fly config with a health check; delete ${legacyPath} once Production deploys from ${productionPath}`,
       });
     } else {
       const content = template(productionPath);

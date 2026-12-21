@@ -69,6 +69,7 @@ describe("optional Deployment environments", () => {
           expect(await read(`apps/shared/fly.${environment}.toml`)).toContain(
             `app = "env-app-${environment}"`
           );
+          expect(await read(`apps/shared/fly.${environment}.toml`)).toContain('path = "/livez"');
           expect(await read(`apps/shared/.env.${environment}.example`)).toMatch(
             new RegExp(`^APP_ENV=${environment}$`, "m")
           );
@@ -248,7 +249,7 @@ primary_region = "fra"
       });
     };
 
-    it("keeps the Fly app name in fly.production.toml, adds the /healthz check and fly.development.toml", async () => {
+    it("keeps the Fly app name in fly.production.toml, adds the /livez check and fly.development.toml", async () => {
       const app = await legacyApp(legacyFlyToml);
 
       const result = await update(app.root);
@@ -256,7 +257,7 @@ primary_region = "fra"
       expect(result.conflicts).toEqual([]);
       const production = await fs.readFile(path.join(app.shared, "fly.production.toml"), "utf8");
       expect(production.startsWith(legacyFlyToml)).toBe(true);
-      expect(production.match(/path = "\/healthz"/g)).toHaveLength(1);
+      expect(production.match(/path = "\/livez"/g)).toHaveLength(1);
       expect(await fs.readFile(path.join(app.shared, "fly.development.toml"), "utf8")).toBe(
         app.development
       );
@@ -308,16 +309,20 @@ primary_region = "fra"
       expect(await fs.readFile(productionPath, "utf8")).toBe(production);
     });
 
-    it("does not add a second /healthz check when fly.toml already has one", async () => {
-      const withCheck = legacyFlyToml.replace("[[vm]]", `${healthCheck.trimStart()}\n[[vm]]`);
-      const app = await legacyApp(withCheck);
+    it.each(["/healthz", "/livez"])(
+      "preserves an existing %s check in fly.toml",
+      async (pathName) => {
+        const check = healthCheck.replace("/healthz", pathName);
+        const withCheck = legacyFlyToml.replace("[[vm]]", `${check.trimStart()}\n[[vm]]`);
+        const app = await legacyApp(withCheck);
 
-      await update(app.root);
+        await update(app.root);
 
-      expect(await fs.readFile(path.join(app.shared, "fly.production.toml"), "utf8")).toBe(
-        withCheck
-      );
-    });
+        expect(await fs.readFile(path.join(app.shared, "fly.production.toml"), "utf8")).toBe(
+          withCheck
+        );
+      }
+    );
   });
 
   it("takes --environments on create and rejects unknown names", async () => {
