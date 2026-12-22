@@ -197,16 +197,24 @@ EMPTY=
   it("stages local release secrets and tags the deployed image for verification", async () => {
     const env = path.join(tempRoot, ".env.development");
     await fs.promises.writeFile(env, "APP_ENV=development\n");
+    const binary = process.env.M5KDEV_FLY_BIN;
     const previous = process.env.M5KDEV_RELEASE_IMAGE_LABEL;
     try {
       process.env.M5KDEV_RELEASE_IMAGE_LABEL = "m5k-test";
+      process.env.M5KDEV_FLY_BIN = "/verified/fly";
       runFlySecrets({ config: "fly.toml", env });
       runFlyDeploy({ config: "fly.toml", dockerfile: "Dockerfile", env });
+      expect(spawnSyncMock.mock.calls.map(([command]) => command)).toEqual([
+        "/verified/fly",
+        "/verified/fly",
+      ]);
       expect(spawnSyncMock.mock.calls[0]?.[1]).toContain("--stage");
       expect(spawnSyncMock.mock.calls[1]?.[1]).toEqual(
         expect.arrayContaining(["--image-label", "m5k-test"])
       );
     } finally {
+      if (binary === undefined) delete process.env.M5KDEV_FLY_BIN;
+      else process.env.M5KDEV_FLY_BIN = binary;
       if (previous === undefined) delete process.env.M5KDEV_RELEASE_IMAGE_LABEL;
       else process.env.M5KDEV_RELEASE_IMAGE_LABEL = previous;
     }

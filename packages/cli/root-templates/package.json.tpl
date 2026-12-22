@@ -35,6 +35,7 @@
     "app:release:full": "node scripts/app-release.mjs full",
     "app:release:status": "node scripts/app-release.mjs status",
     "app:release:resume": "node scripts/app-release.mjs resume",
+    "app:release:migrations": "node scripts/app-release.mjs migrations",
     "app:release:doctor": "node scripts/app-release.mjs doctor",
     // m5k:local-deploy:end
     "app:deploy": "node -e \"const s=require('./package.json').scripts;console.error('Use pnpm app:deploy:<environment> — one of: '+Object.keys(s).filter(k=>k.startsWith('app:deploy:')).map(k=>k.split(':')[2]).join(', '));process.exit(1)\"",

@@ -138,7 +138,21 @@ it("resumes a failed Production build without repeating secrets, promotion or De
   const events = simulate("app:deploy:production");
   await expect(release(caller, "full")).rejects.toThrow("fixture failure");
   expect(await release(caller, "status")).toMatchObject({ stage: "production.deploy" });
-  expect(await release(repo, "resume")).toMatchObject({ stage: "complete" });
+  const completed = await release(repo, "resume");
+  expect(completed).toMatchObject({ stage: "complete" });
+  expect(completed.timings?.filter(({ stage }) => stage === "production.deploy")).toEqual([
+    expect.objectContaining({
+      outcome: "failed",
+      startedAt: expect.any(String),
+      elapsedMs: expect.any(Number),
+    }),
+    expect.objectContaining({
+      outcome: "completed",
+      startedAt: expect.any(String),
+      elapsedMs: expect.any(Number),
+    }),
+  ]);
+  expect(await release(caller, "status")).toEqual(completed);
   expect(events.filter((e) => e.startsWith("app:") || e === "pr:merge")).toEqual([
     "app:secrets:development",
     "app:deploy:development",
@@ -202,3 +216,22 @@ it("does not deploy when an app workflow still owns deployment", async () => {
   await expect(release(caller, "full")).rejects.toThrow("deployment workflow");
   expect(events).toHaveLength(0);
 });
+
+it("records a transient deployment failure separately from the successful retry", async () => {
+  simulate("");
+  const mocked = jest.mocked(commands.command);
+  const existing = mocked.getMockImplementation();
+  if (!existing) throw new Error("Missing command fixture");
+  let first = true;
+  mocked.mockImplementation((cwd, tool, args, env) => {
+    if (args[0] === "app:deploy:development" && first) {
+      first = false;
+      throw new ReleaseError("connection reset", true);
+    }
+    return existing(cwd, tool, args, env);
+  });
+  const result = await release(caller, "development");
+  expect(
+    result.timings?.filter((t) => t.stage === "development.deploy").map((t) => t.outcome)
+  ).toEqual(["failed", "completed"]);
+}, 30000);

@@ -19,7 +19,8 @@ export function command(
   args: string[],
   env: NodeJS.ProcessEnv = process.env
 ) {
-  const result = spawnSync(tool, args, {
+  const executable = tool === "fly" ? (env.M5KDEV_FLY_BIN ?? tool) : tool;
+  const result = spawnSync(executable, args, {
     cwd,
     env: { ...env, GIT_TERMINAL_PROMPT: "0", GH_PROMPT_DISABLED: "1" },
     encoding: "utf8",

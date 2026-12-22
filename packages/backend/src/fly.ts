@@ -99,7 +99,7 @@ export function runFlyDeploy(options: RunFlyDeployOptions): void {
   for (const [key, value] of Object.entries(vars)) {
     args.push("--build-secret", `${key}=${value}`);
   }
-  assertFlyStatus(spawnSync("fly", args, { stdio: "inherit" }));
+  assertFlyStatus(spawnSync(process.env.M5KDEV_FLY_BIN ?? "fly", args, { stdio: "inherit" }));
 }
 
 export function runFlySecrets(options: RunFlySecretsOptions): void {
@@ -119,7 +119,7 @@ export function runFlySecrets(options: RunFlySecretsOptions): void {
   const args = ["secrets", "import", "-c", options.config];
   if (process.env.M5KDEV_RELEASE_IMAGE_LABEL) args.push("--stage");
   assertFlyStatus(
-    spawnSync("fly", args, {
+    spawnSync(process.env.M5KDEV_FLY_BIN ?? "fly", args, {
       input: Buffer.from(runtimeEnv),
       stdio: ["pipe", "inherit", "inherit"],
     })
