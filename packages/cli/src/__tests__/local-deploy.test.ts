@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -34,7 +34,6 @@ describe("local product deployment", () => {
     const scripts = JSON.parse(await read("package.json")).scripts;
     expect(scripts["app:release:full"]).toBe("node scripts/app-release.mjs full");
     expect(scripts["app:release:migrations"]).toBe("node scripts/app-release.mjs migrations");
-    expect(await read("scripts/release-migrations.mjs")).toContain("BEGIN READ ONLY");
     expect(scripts["app:deploy:canary"]).toBeDefined();
     expect(await read("scripts/app-release.mjs")).toContain("--frozen-lockfile");
     expect(await read("docs/deployment.md")).toContain("app:release:full");
@@ -44,6 +43,82 @@ describe("local product deployment", () => {
     expect((await update()).conflicts).toEqual([]);
     await expect(fs.stat("side/.github/workflows")).rejects.toMatchObject({ code: "ENOENT" });
   });
+
+  it("reports pending committed SQL from read-only transactions and deduplicates Canary", async () => {
+    await create("--local-deploy", "--environments", "both");
+    const cwd = path.resolve("side");
+    const git = (...args: string[]) =>
+      execFileSync(
+        "git",
+        [
+          "-c",
+          "core.hooksPath=/dev/null",
+          "-c",
+          "commit.gpgsign=false",
+          "-c",
+          "user.name=Fixture",
+          "-c",
+          "user.email=test@example.invalid",
+          ...args,
+        ],
+        { cwd, encoding: "utf8", stdio: "pipe" }
+      ).trim();
+    git("init", "-q", "-b", "main");
+    git("remote", "add", "origin", ".");
+    git("add", ".m5kdev.json", "apps/server/drizzle-postgresql");
+    git("commit", "-qm", "fixture");
+    for (const name of ["development", "staging", "canary", "production"]) {
+      const host = name === "canary" ? "production" : name;
+      const url = `postgresql://test:secret@${host}.example/test`;
+      await fs.writeFile(
+        `side/apps/shared/.env.${name}`,
+        `APP_ENV=${name}\nAPP_SLUG=side\nDATABASE_URL=${url}\nDATABASE_DIRECT_URL=${url}`
+      );
+    }
+    const deps = path.join(cwd, "apps/server/node_modules");
+    await fs.mkdir(deps, { recursive: true });
+    await fs.symlink(
+      path.resolve(__dirname, "../../../backend/node_modules/dotenv"),
+      path.join(deps, "dotenv"),
+      "junction"
+    );
+    await fs.writeFile(
+      path.join(deps, "pg.js"),
+      `
+      exports.Client = class {
+        async connect() {}
+        async query(sql) {
+          if (sql === "BEGIN READ ONLY") { this.readOnly = true; return; }
+          if (!this.readOnly || !sql.startsWith("SELECT ")) throw Error("unsafe query");
+          return {rows:[{journal:null}]};
+        }
+        async end() {}
+      };`
+    );
+    const run = () =>
+      spawnSync(process.execPath, ["scripts/release-migrations.mjs"], {
+        cwd,
+        env: { PATH: process.env.PATH, HOME: dir },
+        encoding: "utf8",
+      });
+    const report = run();
+    expect(report.status).toBe(2);
+    expect(JSON.parse(report.stdout)).toMatchObject({
+      source: git("rev-parse", "HEAD"),
+      databases: [
+        { environments: ["development"] },
+        { environments: ["staging"] },
+        { environments: ["canary", "production"] },
+      ],
+    });
+    expect(report.stdout).not.toContain("secret");
+    await fs.appendFile("side/apps/shared/.env.production", "?host=override.example");
+    expect(run()).toMatchObject({
+      status: 1,
+      stdout: "",
+      stderr: expect.not.stringContaining("secret"),
+    });
+  }, 30000);
 
   it("refuses an outdated Fly before bootstrap and pins a verified executable", async () => {
     await create("--local-deploy");

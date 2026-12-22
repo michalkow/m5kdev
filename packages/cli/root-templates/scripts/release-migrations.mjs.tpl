@@ -46,30 +46,32 @@ function target(environment, slug, checkout) {
   const primary = git("worktree", "list", "--porcelain", "-z")
     .split("\0")[0]
     .slice("worktree ".length);
-  const file = checkout
-    ? relative
-    : override
-      ? resolve(override)
-      : existsSync(relative)
-        ? relative
-        : join(primary, relative);
+  const root = checkout ? process.cwd() : process.env.M5KDEV_RELEASE_ROOT || process.cwd();
+  const base = checkout || existsSync(join(root, relative)) ? root : primary;
+  const file = override ? resolve(root, override) : join(base, relative);
   if (!lstatSync(file).isFile()) throw Error("Expected a regular environment file");
-  if (!override) git("-C", file === relative ? "." : primary, "check-ignore", "-q", relative);
+  if (!override) git("-C", base, "check-ignore", "-q", relative);
   const env = parse(readFileSync(file));
   if (env.APP_ENV !== environment || env.APP_SLUG !== slug || !slug)
     throw Error("Wrong environment");
+  return env;
+}
+
+function destination(env) {
   const direct = new URL(env.DATABASE_DIRECT_URL);
   const pooled = new URL(env.DATABASE_URL);
   if (
-    !["postgresql:", "postgres:"].includes(direct.protocol) ||
+    [direct, pooled].some(
+      (url) =>
+        !["postgresql:", "postgres:"].includes(url.protocol) ||
+        !!url.hash ||
+        [...url.searchParams.keys()].some((k) => !["sslmode", "channel_binding"].includes(k))
+    ) ||
     !direct.hostname ||
     !direct.username ||
-    !["postgresql:", "postgres:"].includes(pooled.protocol) ||
     (!direct.password && !["127.0.0.1", "[::1]"].includes(direct.hostname)) ||
     direct.pathname.length < 2 ||
-    direct.hash ||
     direct.hostname.split(".")[0].endsWith("-pooler") ||
-    [...direct.searchParams.keys()].some((k) => !["sslmode", "channel_binding"].includes(k)) ||
     pooled.hostname.replace(/-pooler\./, ".") !== direct.hostname ||
     pooled.pathname !== direct.pathname
   )
@@ -111,6 +113,29 @@ async function history(url, count) {
   }
 }
 
+export function databaseTargets(chain, load) {
+  const seen = new Map();
+  for (const name of chain) {
+    const url = destination(load(name));
+    const key = JSON.stringify([
+      url.hostname,
+      url.port || "5432",
+      decodeURIComponent(url.pathname),
+    ]);
+    const shared = seen.get(key);
+    if (shared) {
+      if (shared.environments[0] !== "canary" || name !== "production")
+        throw Error("Unexpected shared database");
+      shared.environments.push(name);
+      continue;
+    }
+    seen.set(key, { environments: [name], url });
+  }
+  if (chain.includes("canary") && ![...seen.values()].some((r) => r.environments.length === 2))
+    throw Error("Canary must share Production");
+  return [...seen.values()];
+}
+
 export async function checkMigrations(environment) {
   // A standalone report uses remote main. A runner hook uses its detached checkout.
   if (!environment)
@@ -128,34 +153,13 @@ export async function checkMigrations(environment) {
   const { entries } = JSON.parse(read(`${folder}meta/_journal.json`));
   const sql = new Map(entries.map(({ tag }) => [tag, read(`${folder + tag}.sql`)]));
   compareHistory(entries, [], (tag) => sql.get(tag));
-  const targets = (environment ? [environment] : chain).map((name) => ({
-    name,
-    url: target(name, template.context.appSlug, !!environment),
-  }));
+  // Check separation even in a single-target hook. Query only the staged database.
+  const targets = databaseTargets(chain, (name) =>
+    target(name, template.context.appSlug, name === environment)
+  );
   const reports = [];
-  const seen = new Map();
-  for (const { name, url } of targets) {
-    const key = JSON.stringify([
-      url.hostname,
-      url.port || "5432",
-      decodeURIComponent(url.pathname),
-    ]);
-    const shared = seen.get(key);
-    if (shared) {
-      if (shared.environments[0] !== "canary" || name !== "production")
-        throw Error("Unexpected shared database");
-      shared.environments.push(name);
-      continue;
-    }
-    seen.set(key, { environments: [name], url });
-  }
-  if (
-    !environment &&
-    chain.includes("canary") &&
-    ![...seen.values()].some((r) => r.environments.length === 2)
-  )
-    throw Error("Canary must share Production");
-  for (const { environments, url } of seen.values()) {
+  for (const { environments, url } of targets) {
+    if (environment && !environments.includes(environment)) continue;
     reports.push({
       environments,
       host: url.hostname,
@@ -170,6 +174,7 @@ if (import.meta.main) {
     for (const key of Object.keys(process.env)) {
       if (key.startsWith("PG")) delete process.env[key];
     }
+    if (!process.argv[2]) delete process.env.M5KDEV_RELEASE_ROOT;
     const report = await checkMigrations(process.argv[2]);
     console.log(JSON.stringify(report, null, 2));
     if (report.databases.some((db) => db.pending.length)) process.exitCode = 2;

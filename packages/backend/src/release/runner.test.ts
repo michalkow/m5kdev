@@ -216,3 +216,22 @@ it("does not deploy when an app workflow still owns deployment", async () => {
   await expect(release(caller, "full")).rejects.toThrow("deployment workflow");
   expect(events).toHaveLength(0);
 });
+
+it("records a transient deployment failure separately from the successful retry", async () => {
+  simulate("");
+  const mocked = jest.mocked(commands.command);
+  const existing = mocked.getMockImplementation();
+  if (!existing) throw new Error("Missing command fixture");
+  let first = true;
+  mocked.mockImplementation((cwd, tool, args, env) => {
+    if (args[0] === "app:deploy:development" && first) {
+      first = false;
+      throw new ReleaseError("connection reset", true);
+    }
+    return existing(cwd, tool, args, env);
+  });
+  const result = await release(caller, "development");
+  expect(
+    result.timings?.filter((t) => t.stage === "development.deploy").map((t) => t.outcome)
+  ).toEqual(["failed", "completed"]);
+}, 30000);

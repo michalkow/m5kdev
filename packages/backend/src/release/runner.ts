@@ -32,6 +32,8 @@ interface Timing {
   outcome?: "completed" | "failed" | "interrupted";
 }
 
+type Save = (stage: string, previousOutcome?: "failed") => void;
+
 interface Release {
   timings?: Timing[];
   mode: string;
@@ -79,12 +81,7 @@ function preflight(root: string, chain: string[], files: Map<string, string>) {
   }
 }
 
-async function deploy(
-  dir: string,
-  target: Target,
-  record: Deployment,
-  save: (stage: string) => void
-) {
+async function deploy(dir: string, target: Target, record: Deployment, save: Save) {
   const name = target.environment;
   const env = { ...process.env, M5KDEV_RELEASE_IMAGE_LABEL: record.label };
   const run = (action: string) => command(dir, "pnpm", [`app:${action}:${name}`], env);
@@ -115,6 +112,7 @@ async function deploy(
         }
         if ((await inspect(dir, target, record.label)).updated > 0) break;
         if (!error.transient || attempt === 3) throw error;
+        save(`${name}.retry`, "failed");
         console.error(`Retrying ${name} deployment (${attempt + 1}/3).`);
         await new Promise((resolve) => setTimeout(resolve, attempt * 5000));
       }
@@ -129,7 +127,7 @@ async function deploy(
   save(`${name}.healthy`);
 }
 
-async function execute(root: string, state: Release, save: (stage: string) => void) {
+async function execute(root: string, state: Release, save: Save) {
   const configured = deploymentChain(root);
   const full = state.mode === "full";
   const chain = full ? configured : [state.mode];
@@ -234,11 +232,11 @@ export async function release(root: string, mode: string) {
     if (previous && !previous.outcome) previous.outcome = "interrupted";
     let active: Timing | undefined;
     let start = 0;
-    const save = (stage: string) => {
+    const save: Save = (stage, previousOutcome) => {
       const now = performance.now();
       if (active) {
         active.elapsedMs = Math.round(now - start);
-        active.outcome = state.failure ? "failed" : "completed";
+        active.outcome = state.failure || previousOutcome ? "failed" : "completed";
       }
       if (!state.failure && stage !== "complete") {
         start = now;

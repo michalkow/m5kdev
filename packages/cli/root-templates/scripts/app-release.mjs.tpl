@@ -47,5 +47,7 @@ if (!existsSync("node_modules/.bin/m5kdev-app-release")) {
 if (process.argv[2] === "migrations") {
   run(["exec", "node", "scripts/release-migrations.mjs"]);
 } else {
+  // Hooks run in detached checkouts. Resolve other environments as the caller did.
+  process.env.M5KDEV_RELEASE_ROOT = process.cwd();
   run(["exec", "m5kdev-app-release", ...process.argv.slice(2)]);
 }
