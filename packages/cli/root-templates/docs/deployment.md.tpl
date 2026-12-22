@@ -50,7 +50,8 @@ step to the Dockerfile.
 Run the following commands at the repository root after setup.
 
 ```sh
-pnpm app:release:doctor
+pnpm app:release:doctor       # requires stable Fly CLI >= 0.5.31
+pnpm app:release:migrations   # read-only, remote main against all databases
 pnpm app:release               # Development from origin/main
 pnpm app:release:full          # through Production, including promotion PRs
 pnpm app:release production    # current remote production branch only

@@ -13,12 +13,16 @@ RUN npm install -g pnpm@10.13.1 && pnpm config set store-dir /pnpm/store
 
 # Keep dependency layers independent of application source. Add manifests here
 # when introducing another local workspace dependency (and its source below).
-FROM tooling AS server-deps
+FROM tooling AS workspace
 # Workspace configuration owns overrides; omit root development tooling.
 COPY pnpm-lock.yaml pnpm-workspace.yaml ./
+
+FROM workspace AS manifests
 COPY apps/server/package.json ./apps/server/
 COPY apps/shared/package.json ./apps/shared/
 COPY apps/email/package.json ./apps/email/
+
+FROM manifests AS server-deps
 RUN --mount=type=cache,id=starter-app-pnpm,target=/pnpm/store \
     pnpm --filter=@starter-app/server... install --frozen-lockfile --prod=false
 
@@ -38,10 +42,10 @@ COPY apps/server ./apps/server
 RUN pnpm --filter=@starter-app/server build
 
 # m5k:webapp:start
-FROM server-deps AS webapp-deps
+FROM manifests AS webapp-deps
 COPY apps/webapp/package.json ./apps/webapp/
 RUN --mount=type=cache,id=starter-app-pnpm,target=/pnpm/store \
-    pnpm --filter=@starter-app/webapp... install --frozen-lockfile --prod=false
+    pnpm --filter=@starter-app/webapp... --filter='!@starter-app/server' install --frozen-lockfile --prod=false
 
 FROM webapp-deps AS webapp-build
 COPY apps/locales.ts apps/documentation.ts ./apps/
@@ -58,7 +62,7 @@ RUN --mount=type=secret,id=ALL_SECRETS,required=false \
 # m5k:webapp:end
 
 # m5k:docs-server:start
-FROM server-deps AS docs-dependencies
+FROM workspace AS docs-dependencies
 COPY apps/docs/package.json ./apps/docs/
 RUN --mount=type=cache,id=starter-app-pnpm,target=/pnpm/store \
     pnpm --filter=@starter-app/docs... install --frozen-lockfile --prod=false

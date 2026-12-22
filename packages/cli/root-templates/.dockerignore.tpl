@@ -42,3 +42,14 @@ apps/e2e
 **/yarn-debug.log*
 **/yarn-error.log*
 **/.DS_Store
+
+# Only the database command reads migration history. Product help lives in apps/docs.
+apps/server/drizzle
+apps/server/drizzle-postgresql
+apps/server/src/test
+apps/webapp/e2e
+apps/webapp/tests
+**/*.test.ts
+**/*.test.tsx
+docs
+.changeset

@@ -5,7 +5,7 @@ import type { Target } from "./target";
 interface Machine {
   id: string;
   state: string;
-  image_ref?: { tag?: string };
+  image_ref?: { tag?: string; digest?: string };
   config?: { image?: string };
   checks?: { status: string }[] | null;
 }
@@ -15,11 +15,18 @@ export function inspectMachines(
   target: Pick<Target, "checks" | "min" | "mayStop">,
   label: string
 ) {
+  const digests = new Set<string>();
+  let reported = 0;
   let updated = 0;
   let started = 0;
   let passing = 0;
   const pending: string[] = [];
   for (const machine of machines) {
+    const digest = machine.image_ref?.digest ?? machine.config?.image?.split("@")[1];
+    if (digest && /^sha256:[a-f0-9]{64}$/.test(digest)) {
+      digests.add(digest);
+      reported++;
+    }
     const checks = machine.checks ?? [];
     const image = machine.config?.image?.split("@")[0];
     if (machine.image_ref?.tag === label || image?.endsWith(`:${label}`)) updated++;
@@ -38,7 +45,9 @@ export function inspectMachines(
       );
   }
   if (!machines.length || started < target.min) pending.push("Insufficient machines");
-  return { updated, started, passing, total: machines.length, pending };
+  if (digests.size > 1) pending.push("Machines report different image digests");
+  const digest = digests.size === 1 && reported === machines.length ? [...digests][0] : undefined;
+  return { updated, started, passing, total: machines.length, pending, digest };
 }
 
 export async function inspect(root: string, target: Target, label: string) {
@@ -93,10 +102,10 @@ export async function verify(root: string, target: Target, label: string) {
   const deadline = Date.now() + 300_000;
   let reason = "";
   do {
-    const { pending, started, passing, total } = await inspect(root, target, label);
+    const { pending, started, passing, total, digest } = await inspect(root, target, label);
     // A request to an auto-stopped app would start it.
     if (!pending.length && (!started || (await readiness(target))))
-      return { started, passing, total };
+      return { started, passing, total, digest };
     reason = pending.join(", ") || "Waiting for /healthz";
     console.error(reason);
     await sleep(10_000);

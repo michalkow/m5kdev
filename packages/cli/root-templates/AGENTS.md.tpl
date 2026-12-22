@@ -214,7 +214,9 @@ decide environment-specific behavior. Production migrations run through the
 deploy workflow, with the explicit user instruction required above.
 // m5k:github-actions:end
 // m5k:local-deploy:start
-For a requested local release use `pnpm app:release` for Development,
+Before a requested local release run `pnpm app:release:doctor` and the read-only
+`pnpm app:release:migrations`. Resolve pending migrations separately.
+Use `pnpm app:release` for Development,
 `pnpm app:release <environment>` for one target or `pnpm app:release:full`
 for promotion through Production. Inspect `pnpm app:release:status` on
 failure. Diagnose and fix recoverable errors within the requested scope,

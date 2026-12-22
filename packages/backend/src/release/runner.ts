@@ -22,10 +22,18 @@ interface Deployment {
   secrets?: boolean;
   attempted?: boolean;
   deployed?: boolean;
-  health?: { started: number; passing: number; total: number };
+  health?: Awaited<ReturnType<typeof verify>>;
   pr?: string;
 }
+interface Timing {
+  stage: string;
+  startedAt: string;
+  elapsedMs?: number;
+  outcome?: "completed" | "failed" | "interrupted";
+}
+
 interface Release {
+  timings?: Timing[];
   mode: string;
   stage: string;
   source?: string;
@@ -220,7 +228,23 @@ export async function release(root: string, mode: string) {
   try {
     const state: Release = mode === "resume" ? read() : { mode, stage: "start", deployments: {} };
     delete state.failure;
+    state.timings ??= [];
+    const timings = state.timings;
+    const previous = timings.at(-1);
+    if (previous && !previous.outcome) previous.outcome = "interrupted";
+    let active: Timing | undefined;
+    let start = 0;
     const save = (stage: string) => {
+      const now = performance.now();
+      if (active) {
+        active.elapsedMs = Math.round(now - start);
+        active.outcome = state.failure ? "failed" : "completed";
+      }
+      if (!state.failure && stage !== "complete") {
+        start = now;
+        active = { stage, startedAt: new Date().toISOString() };
+        timings.push(active);
+      }
       console.error(stage);
       state.stage = stage;
       writeFileSync(`${path}.tmp`, JSON.stringify(state), { mode: 0o600 });

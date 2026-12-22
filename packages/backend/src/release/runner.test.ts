@@ -138,7 +138,21 @@ it("resumes a failed Production build without repeating secrets, promotion or De
   const events = simulate("app:deploy:production");
   await expect(release(caller, "full")).rejects.toThrow("fixture failure");
   expect(await release(caller, "status")).toMatchObject({ stage: "production.deploy" });
-  expect(await release(repo, "resume")).toMatchObject({ stage: "complete" });
+  const completed = await release(repo, "resume");
+  expect(completed).toMatchObject({ stage: "complete" });
+  expect(completed.timings?.filter(({ stage }) => stage === "production.deploy")).toEqual([
+    expect.objectContaining({
+      outcome: "failed",
+      startedAt: expect.any(String),
+      elapsedMs: expect.any(Number),
+    }),
+    expect.objectContaining({
+      outcome: "completed",
+      startedAt: expect.any(String),
+      elapsedMs: expect.any(Number),
+    }),
+  ]);
+  expect(await release(caller, "status")).toEqual(completed);
   expect(events.filter((e) => e.startsWith("app:") || e === "pr:merge")).toEqual([
     "app:secrets:development",
     "app:deploy:development",

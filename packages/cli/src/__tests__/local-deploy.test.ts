@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -32,6 +33,8 @@ describe("local product deployment", () => {
     await create("--local-deploy", "--docs-host", "standalone", "--environments", "both");
     const scripts = JSON.parse(await read("package.json")).scripts;
     expect(scripts["app:release:full"]).toBe("node scripts/app-release.mjs full");
+    expect(scripts["app:release:migrations"]).toBe("node scripts/app-release.mjs migrations");
+    expect(await read("scripts/release-migrations.mjs")).toContain("BEGIN READ ONLY");
     expect(scripts["app:deploy:canary"]).toBeDefined();
     expect(await read("scripts/app-release.mjs")).toContain("--frozen-lockfile");
     expect(await read("docs/deployment.md")).toContain("app:release:full");
@@ -40,6 +43,30 @@ describe("local product deployment", () => {
     expect(await read("README.md")).not.toContain("## GitHub Actions deployment");
     expect((await update()).conflicts).toEqual([]);
     await expect(fs.stat("side/.github/workflows")).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
+  it("refuses an outdated Fly before bootstrap and pins a verified executable", async () => {
+    await create("--local-deploy");
+    const bin = path.resolve("bin");
+    await fs.mkdir(bin);
+    const launch = () =>
+      spawnSync(process.execPath, ["scripts/app-release.mjs", "doctor"], {
+        cwd: "side",
+        env: { PATH: bin },
+        encoding: "utf8",
+      });
+    await fs.writeFile("bin/pnpm", '#!/bin/sh\necho "$M5KDEV_FLY_BIN" "$@"', { mode: 0o755 });
+    await fs.writeFile("bin/fly", "#!/bin/sh\necho fly v0.3.101 darwin/amd64", { mode: 0o755 });
+    expect(launch()).toMatchObject({
+      status: 1,
+      stdout: "",
+      stderr: expect.stringContaining("0.5.31"),
+    });
+    await fs.writeFile("bin/fly", "#!/bin/sh\necho fly v0.5.31 darwin/arm64");
+    expect(launch()).toMatchObject({
+      status: 0,
+      stdout: expect.stringContaining(`${path.join(bin, "fly")} exec m5kdev-app-release doctor`),
+    });
   });
 
   it("switches managed workflows off and on without affecting user workflows", async () => {

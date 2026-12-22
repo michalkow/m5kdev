@@ -13,6 +13,7 @@ pnpm dlx create-m5kdev create my-app --local-deploy --yes
 cd my-app
 # After configuring Git, Fly, the databases and environment files
 pnpm app:release:doctor
+pnpm app:release:migrations
 pnpm app:release:full
 ```
 
@@ -56,16 +57,20 @@ Redis, authentication and public URL settings. It never uses the local
 development server's unsuffixed env file. Keep the Fly configs and Dockerfile
 in Git. The app name comes from the environment's Fly config.
 
-The runner does not check for pending migrations. Ensure each schema is
-compatible before release. Local mode omits the workflow that normally applies
-migrations. If a hosted migration is needed, arrange the approved deployment
-workflow before releasing. Canary shares Production data.
+Run `pnpm app:release:migrations` before releasing. It fetches remote main and compares
+the committed PostgreSQL journal, timestamps and SQL hashes with each direct database
+in a read-only transaction. The JSON report identifies the commit, the applied count
+and pending tags per target. Canary and Production share one check. A nonzero exit
+requires attention. Arrange the separately approved migration process for pending
+changes and repeat the check. A history mismatch requires investigation. This
+command never applies migrations.
 
 ## Run or recover a release
 
 | Command | Result |
 | --- | --- |
-| `pnpm app:release:doctor` | Validate local files for every configured environment without contacting Fly or GitHub. |
+| `pnpm app:release:doctor` | Check the local Fly CLI and every environment file offline. |
+| `pnpm app:release:migrations` | Compare committed main with direct databases. Exit 0 for current, 2 for pending and 1 for an error. |
 | `pnpm app:release` | Deploy the fetched `origin/main` commit to Development. |
 | `pnpm app:release production` | Deploy the current Production branch alone. Any configured environment name works. |
 | `pnpm app:release:full` | Verify Development, then promote by PR and verify each configured branch through Production. |
@@ -89,9 +94,31 @@ The runner allows an empty PR check list, waits up to 15 minutes for pending
 checks and requires the tested head and tree. Reviews and conflicts need
 resolution before resuming.
 
+Use a stable Fly CLI at least as recent as 0.5.31, the version verified with quoted
+dotenv imports and staged deployments. Put its directory first on PATH. The launcher
+reports the selected path and version before starting the runner.
+
 Progress goes to stderr. Success emits JSON on stdout and errors exit nonzero.
 The last release journal lives in the common Git directory and is shared by
 linked worktrees. It stores a fingerprint of each deployed env file and no
 secret values. Starting a new release replaces it. If the source commit or
 configuration changed, start a new release. For an interrupted process check
 that its PID has exited before removing a stale lock reported by the command.
+
+Use `pnpm app:release:status` after a slow or interrupted release. Each entry in
+`timings` records a stage, UTC start and elapsed milliseconds once finished.
+Resuming appends attempts and excludes the wait between commands. Health includes
+the image digest when Fly reports it for every machine. Mixed digests block promotion.
+
+## Can I promote a single image?
+
+Each environment still builds from the tested tree. Vite embeds public hostnames
+and the documentation build can use different URLs. Deploying the Development
+digest to Production would keep those values. Keep the environment-specific
+configuration hash and reuse the dependency and server layers where the builder
+has them. The digest in the journal identifies what ran in that environment.
+
+Changing this policy would require runtime configuration for both browser and
+help assets, a review of source-map attribution and a verified registry transfer
+by digest. First prove that two sets of configuration can run the exact same
+image with correct origins, authentication and telemetry isolation.

@@ -53,3 +53,19 @@ it("bounds transient retries and leaves permanent failures alone", async () => {
     expect(attempt).toHaveBeenCalledTimes(transient ? 3 : 1);
   }
 });
+
+it("records the deployed digest and waits for every machine to agree", () => {
+  const withDigest = (digit: string) => ({
+    ...machine,
+    image_ref: { tag: "new", digest: `sha256:${digit.repeat(64)}` },
+  });
+  const a = withDigest("a");
+  expect(inspectMachines([a, machine], target, "new").digest).toBeUndefined();
+  expect(inspectMachines([a, a], target, "new")).toMatchObject({
+    digest: a.image_ref.digest,
+    pending: [],
+  });
+  expect(inspectMachines([a, withDigest("b")], target, "new").pending).toContain(
+    "Machines report different image digests"
+  );
+});

@@ -23,7 +23,7 @@ import { createTestPool } from "../../../test/postgresql";
 import * as authSchema from "../../auth/auth.db";
 import { AuthModule } from "../../auth/auth.module";
 import type { AuthService } from "../../auth/auth.service";
-import { subscriptions } from "../../billing/billing.db";
+import { billingTestPlanAssignments, subscriptions } from "../../billing/billing.db";
 import { BillingModule } from "../../billing/billing.module";
 import type { BillingService } from "../../billing/billing.service";
 import * as notificationSchema from "../../notification/notification.db";
@@ -45,7 +45,13 @@ jest.mock("better-auth/node", () => ({
   fromNodeHeaders: (headers: unknown) => headers,
 }));
 
-const schema = { ...authSchema, ...notificationSchema, workflows, subscriptions };
+const schema = {
+  ...authSchema,
+  ...notificationSchema,
+  workflows,
+  subscriptions,
+  billingTestPlanAssignments,
+};
 const reminderSchema = z
   .object({
     userId: z.string().min(1),
