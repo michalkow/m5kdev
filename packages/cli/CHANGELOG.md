@@ -1,5 +1,16 @@
 # create-m5kdev
 
+## 0.51.5
+
+### Patch Changes
+
+- a8d56a6: Validate the Fly executable before starting a local release and use it throughout deployment.
+  Report pending PostgreSQL migrations against remote main without applying them.
+  Record release stage timings and available machine image digests across retries and resumes.
+  Reuse dependency layers when rebuilding generated apps for another environment.
+- e2b824f: Added `/livez` for HTTP liveness without database queries and kept `/healthz` for database readiness.
+  New Fly configurations use `/livez` so recurring checks allow idle databases to suspend.
+
 ## 0.51.4
 
 ## 0.51.3
