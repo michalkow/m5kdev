@@ -2,6 +2,7 @@
 "@m5kdev/backend": patch
 "@m5kdev/commons": patch
 "@m5kdev/email": patch
+"@m5kdev/experience-reference": patch
 "@m5kdev/expo": patch
 "@m5kdev/frontend": patch
 "@m5kdev/module-clay": patch
@@ -18,3 +19,4 @@ Apps such as Starter Expo can refresh sessions without initializing i18next or t
 Clay now reports a failed outbound delivery immediately and preserves the upstream cause instead of waiting for a callback timeout.
 Generated Playwright tests check the MCP tools available for the selected modules.
 Shared client controls, schema helpers, email templates and media adapters reuse common implementations.
+The reference app reuses its validated startup configuration without requesting it a second time.
