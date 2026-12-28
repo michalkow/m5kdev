@@ -62,8 +62,8 @@ async function saveMemberEdit(
   changes: { name: string; role?: never } | { role: string; name?: never }
 ) {
   await row.getByRole("button", { name: /^edit member$/i }).click();
-  const dialog = page.getByRole("dialog");
-  await expect(dialog.getByRole("heading", { name: /^edit member$/i })).toBeVisible();
+  const dialog = page.getByRole("dialog", { name: /^edit member$/i });
+  await expect(dialog).toBeVisible();
   if (changes.name !== undefined) {
     await dialog.getByLabel(/^name$/i).fill(changes.name);
   } else {
@@ -678,6 +678,9 @@ test("Close account from preferences refuses login until Admin Restore", async (
   await createVerifiedAccount(page, request, email, password);
   await login(page, email, password);
 
+  const [owner] = (await getUserState(request, profile, email)).organizations;
+  expect(owner?.role).toBe("owner");
+
   await page.goto("/user/preferences");
   await page.getByPlaceholder(email).fill(email);
   const closeResponsePromise = page.waitForResponse(
@@ -716,7 +719,9 @@ test("Close account from preferences refuses login until Admin Restore", async (
   await expect(page.getByRole("heading", { name: "Choose your organization" })).toBeVisible();
   const session = await authFetch(page, profile, "/api/auth/get-session");
   expect(session.json).toMatchObject({ user: { email } });
-  expect((await getUserState(request, profile, email)).organizations).toEqual([]);
+  const restored = await getUserState(request, profile, email);
+  expect(restored.organizations).toEqual([owner]);
+  expect(restored.latestSession?.activeOrganizationId).toBeNull();
 });
 
 test("admin can create and switch to a child organization from an enterprise org", async ({
