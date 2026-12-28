@@ -160,6 +160,8 @@ function startCallbackServer(): Promise<{
               if (error) reject(error);
               else resolve();
             });
+            // Chromium can leave a speculative connection open without sending a request.
+            server.closeAllConnections();
           }),
       });
     });
