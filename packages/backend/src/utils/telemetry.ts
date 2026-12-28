@@ -1,9 +1,9 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { IncomingMessage } from "node:http";
 import { type Span, SpanStatusCode, type Tracer, trace } from "@opentelemetry/api";
-import type { Result } from "neverthrow";
-import { annotateSpanWithError, type ServerError } from "./errors";
+import { annotateSpanWithError } from "./errors";
 import { getPosthog } from "./posthog";
+import { isServerResult } from "./result";
 
 const TRACER_NAME = "@m5kdev/backend";
 const MAX_SPAN_VALUE_LENGTH = 4096;
@@ -122,7 +122,6 @@ export function getTrpcPathsFromRequest(req: IncomingMessage | undefined): strin
 /** HTTP root span label: `trpc.router.procedure` or comma-joined for batches. */
 export function formatTrpcHttpSpanName(paths: readonly string[]): string | undefined {
   if (paths.length === 0) return undefined;
-  if (paths.length === 1) return `trpc.${paths[0]}`;
   return `trpc.${paths.join(",")}`;
 }
 
@@ -162,25 +161,6 @@ export function serializeSpanValue(value: unknown): string {
   }
 }
 
-function isServerResult<T>(value: unknown): value is Result<T, ServerError> {
-  return (
-    typeof value === "object" &&
-    value !== null &&
-    "isErr" in value &&
-    typeof (value as { isErr: unknown }).isErr === "function" &&
-    "isOk" in value &&
-    typeof (value as { isOk: unknown }).isOk === "function"
-  );
-}
-
-function recordServerErrorOnSpan(span: Span, error: ServerError): void {
-  annotateSpanWithError(span, error);
-}
-
-function recordExceptionOnSpan(span: Span, error: unknown): void {
-  annotateSpanWithError(span, error);
-}
-
 function recordSpanSuccess(span: Span, value: unknown): void {
   span.setAttribute("output", serializeSpanValue(value));
   span.setStatus({ code: SpanStatusCode.OK });
@@ -189,7 +169,7 @@ function recordSpanSuccess(span: Span, value: unknown): void {
 function finalizeSpanResult<T>(span: Span, result: T): T {
   if (isServerResult(result)) {
     if (result.isErr()) {
-      recordServerErrorOnSpan(span, result.error);
+      annotateSpanWithError(span, result.error);
     } else {
       recordSpanSuccess(span, result.value);
     }
@@ -217,7 +197,7 @@ export async function withSpan<T>(
       const result = await fn(span);
       return finalizeSpanResult(span, result);
     } catch (error) {
-      recordExceptionOnSpan(span, error);
+      annotateSpanWithError(span, error);
       span.end();
       throw error;
     }

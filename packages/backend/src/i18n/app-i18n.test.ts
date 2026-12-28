@@ -1,8 +1,4 @@
-import {
-  type AuthLocaleConfig,
-  resolveAppLocale,
-  toI18nLanguageTag,
-} from "@m5kdev/commons/modules/auth/auth.locale";
+import { type AuthLocaleConfig, toI18nLanguageTag } from "@m5kdev/commons/modules/auth/auth.locale";
 import { createAppI18n } from "./app-i18n";
 
 const localeConfig: AuthLocaleConfig = {
@@ -64,15 +60,15 @@ describe("app-i18n", () => {
   });
 
   it("defaults missing locale input to configured defaultLocale", () => {
-    const appI18n = createAppI18n(localeConfig, {
-      en: {
-        translation: {
-          greeting: "Hello",
-        },
-      },
-    });
+    const appI18n = createAppI18n(
+      { ...localeConfig, defaultLocale: "en_GB" },
+      {
+        en: { translation: { greeting: "Hello" } },
+        en_GB: { translation: { greeting: "Cheers" } },
+      }
+    );
 
-    expect(appI18n.defaultLocale).toBe(resolveAppLocale(null, localeConfig));
-    expect(appI18n.t(undefined, "greeting")).toBe("Hello");
+    expect(appI18n.defaultLocale).toBe("en_GB");
+    expect(appI18n.t(undefined, "greeting")).toBe("Cheers");
   });
 });

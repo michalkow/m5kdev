@@ -1,3 +1,4 @@
+import { ZodError } from "zod";
 import { createBackendApp } from "./app";
 import { ExperienceRegistry } from "./experience";
 import { experienceConfig } from "./test/experience.fixtures";
@@ -7,6 +8,9 @@ describe("Public app presentation composition", () => {
   it("rejects conflicting authored identity and a resolved-only registry instead of ignoring them", async () => {
     const pool = createTestPool();
     try {
+      expect(() =>
+        createBackendApp({ db: { client: pool }, app: { experiences: undefined } })
+      ).toThrow(ZodError);
       for (const extra of [{ name: "" }, { urls: {} }, { brand: {} }, { name: undefined }])
         expect(() =>
           createBackendApp({

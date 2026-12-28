@@ -66,10 +66,8 @@ function checkOwnership(
     : entities[entityField] === contextValue;
 }
 
-type GrantLevel = "user" | "team" | "organization";
-
 // Level priority: user -> team -> organization (bottom-up)
-const LEVEL_PRIORITY: readonly GrantLevel[] = ["user", "team", "organization"];
+const LEVEL_PRIORITY: readonly Level[] = ["user", "team", "organization"];
 
 interface RoleContext {
   userRole: string | null;
@@ -84,7 +82,7 @@ interface ContextValues {
   organizationId: string | null;
 }
 
-function getRoleForLevel(level: GrantLevel, ctx: RoleContext): string | null {
+function getRoleForLevel(level: Level, ctx: RoleContext): string | null {
   switch (level) {
     case "user":
       return ctx.userRole;
@@ -112,8 +110,6 @@ function ownsEntityAtUserLevel(ctx: ContextValues, entity: Entity): boolean {
  * User-level "own" check across a batch. Each entity is evaluated independently
  * so mixed memberId / legacy userId rows can all pass when owned by the actor.
  * Empty arrays still pass (same as `Array.every`); missing entities still deny.
- * With no entities, org-context callers previously selected the memberId field
- * then denied via `checkOwnership` — that deny is preserved here.
  */
 function checkUserLevelOwnership(ctx: ContextValues, entities?: Entity | Entity[]): boolean {
   if (!entities) return false;
@@ -121,32 +117,10 @@ function checkUserLevelOwnership(ctx: ContextValues, entities?: Entity | Entity[
   return entityList.every((entity) => ownsEntityAtUserLevel(ctx, entity));
 }
 
-function getContextValueForLevel(level: GrantLevel, ctx: ContextValues): string | null {
-  switch (level) {
-    case "user":
-      return ctx.memberId && ctx.organizationId ? ctx.memberId : ctx.userId;
-    case "team":
-      return ctx.teamId;
-    case "organization":
-      return ctx.organizationId;
-  }
-}
-
-function getOwnershipFieldForLevel(level: GrantLevel, ctx: ContextValues): keyof Entity {
-  switch (level) {
-    case "user":
-      return ctx.memberId && ctx.organizationId ? "memberId" : "userId";
-    case "team":
-      return "teamId";
-    case "organization":
-      return "organizationId";
-  }
-}
-
 function hasAllAccess(
   grants: ResourceActionGrant[],
   roles: RoleContext,
-  levels: readonly GrantLevel[] = LEVEL_PRIORITY
+  levels: readonly Level[] = LEVEL_PRIORITY
 ): boolean {
   for (const level of levels) {
     for (const grant of grants) {
@@ -163,7 +137,7 @@ function checkOrgAccess(
   roles: RoleContext,
   contextValues: ContextValues,
   entities: Entity | Entity[] | undefined,
-  levels: readonly GrantLevel[] = LEVEL_PRIORITY
+  levels: readonly Level[] = LEVEL_PRIORITY
 ): boolean {
   if (!contextValues.organizationId) return false;
 
@@ -184,7 +158,7 @@ function checkOwnAccess(
   roles: RoleContext,
   contextValues: ContextValues,
   entities: Entity | Entity[] | undefined,
-  levels: readonly GrantLevel[] = LEVEL_PRIORITY
+  levels: readonly Level[] = LEVEL_PRIORITY
 ): boolean {
   for (const level of levels) {
     for (const grant of grants) {
@@ -197,16 +171,14 @@ function checkOwnAccess(
         continue;
       }
 
-      const ownershipField = getOwnershipFieldForLevel(level, contextValues);
-      const contextValue = getContextValueForLevel(level, contextValues);
-
-      if (checkOwnership(ownershipField, contextValue, entities)) return true;
+      const field = level === "team" ? "teamId" : "organizationId";
+      if (checkOwnership(field, contextValues[field], entities)) return true;
     }
   }
   return false;
 }
 
-function getOwnershipGrantLevel(entity: Entity): GrantLevel | null {
+function getOwnershipGrantLevel(entity: Entity): Level | null {
   switch (entity.ownership) {
     case "member":
       return "user";
@@ -221,12 +193,12 @@ function evaluateEntityAccess(
   grants: ResourceActionGrant[],
   roles: RoleContext,
   contextValues: ContextValues,
-  entity: Entity,
-  levels: readonly GrantLevel[] = LEVEL_PRIORITY
+  entities: Entity | Entity[] | undefined,
+  levels: readonly Level[] = LEVEL_PRIORITY
 ): boolean {
   if (hasAllAccess(grants, roles, levels)) return true;
-  if (checkOrgAccess(grants, roles, contextValues, entity, levels)) return true;
-  return checkOwnAccess(grants, roles, contextValues, entity, levels);
+  if (checkOrgAccess(grants, roles, contextValues, entities, levels)) return true;
+  return checkOwnAccess(grants, roles, contextValues, entities, levels);
 }
 
 function checkOwnershipAwareAccess(
@@ -281,14 +253,7 @@ export function checkPermissionSync<T extends Entity>(
     return checkOwnershipAwareAccess(grants, roles, contextValues, entities);
   }
 
-  // Pass 1: Check for "all" access first (no ownership check needed)
-  if (hasAllAccess(grants, roles)) return true;
-
-  // Pass 2: Org-scoped access (same organization)
-  if (checkOrgAccess(grants, roles, contextValues, entities)) return true;
-
-  // Pass 3: Check "own" access with ownership validation
-  return checkOwnAccess(grants, roles, contextValues, entities);
+  return evaluateEntityAccess(grants, roles, contextValues, entities);
 }
 
 /** Paginated list query result shape from `queryList`. */
@@ -365,18 +330,14 @@ export async function checkPermissionAsync<T extends Entity>(
   const roles = toRoleContext(actor);
   const contextValues = toContextValues(actor);
 
-  if (options.ownership) {
-    const entities = await getEntities();
-    if (entities.isErr()) return err(entities.error);
-    return ok(checkOwnershipAwareAccess(grants, roles, contextValues, entities.value));
-  }
+  const { ownership } = options;
+  if (!ownership && hasAllAccess(grants, roles)) return ok(true);
 
-  // Pass 1: Check for "all" access first (no entity fetch needed)
-  if (hasAllAccess(grants, roles)) return ok(true);
-
-  // Pass 2/3: Fetch entities for org or own checks
   const entities = await getEntities();
   if (entities.isErr()) return err(entities.error);
+  if (ownership) {
+    return ok(checkOwnershipAwareAccess(grants, roles, contextValues, entities.value));
+  }
   if (checkOrgAccess(grants, roles, contextValues, entities.value)) return ok(true);
   return ok(checkOwnAccess(grants, roles, contextValues, entities.value));
 }

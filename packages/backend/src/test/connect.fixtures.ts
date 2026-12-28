@@ -1,5 +1,3 @@
-import { request as httpRequest, type Server } from "node:http";
-import type { AddressInfo } from "node:net";
 import { transformer } from "@m5kdev/commons/utils/trpc";
 import { hashPassword } from "better-auth/crypto";
 import { drizzle } from "drizzle-orm/node-postgres";
@@ -11,6 +9,7 @@ import * as connectTables from "../modules/connect/connect.db";
 import { ConnectModule } from "../modules/connect/connect.module";
 import type { ConnectProvider } from "../modules/connect/connect.types";
 import { experienceConfig, prepareExperienceTables } from "./experience.fixtures";
+import { createExperienceHttpFixture } from "./kernel-experience-http.fixtures";
 import { createTestPool } from "./postgresql";
 
 const SECRET = "connection-http-test-secret-at-least-thirty-two-characters";
@@ -145,71 +144,7 @@ export async function connectionFixture(
       throw error;
     }
   })();
-  const server = await new Promise<Server>((resolve) => {
-    const listening = built.express.app.listen(0, "127.0.0.1", () => resolve(listening));
-  });
-  const { port } = server.address() as AddressInfo;
-  const visit = (
-    host: string,
-    path: string,
-    options: { cookie?: string; origin?: string; method?: string; body?: unknown } = {}
-  ) =>
-    new Promise<Response>((resolve, reject) => {
-      const req = httpRequest(
-        {
-          hostname: "127.0.0.1",
-          port,
-          path:
-            path.startsWith("/trpc/") && options.body
-              ? `${path}${path.includes("?") ? "&" : "?"}batch=1`
-              : path,
-          method: options.method ?? "GET",
-          headers: {
-            host,
-            ...(options.cookie ? { cookie: options.cookie } : {}),
-            ...(options.origin ? { origin: options.origin } : {}),
-            ...(options.body ? { "content-type": "application/json" } : {}),
-          },
-        },
-        (res) => {
-          const chunks: Buffer[] = [];
-          res.on("data", (chunk) => chunks.push(chunk));
-          res.on("end", () =>
-            resolve(
-              new Response(Buffer.concat(chunks), {
-                status: res.statusCode,
-                headers: Object.fromEntries(
-                  Object.entries(res.headers).map(([key, value]) => [
-                    key,
-                    Array.isArray(value) ? value.join(", ") : (value ?? ""),
-                  ])
-                ),
-              })
-            )
-          );
-        }
-      );
-      req.on("error", reject);
-      req.end(
-        options.body
-          ? JSON.stringify(
-              path.startsWith("/trpc/")
-                ? { "0": transformer.serialize(options.body) }
-                : options.body
-            )
-          : undefined
-      );
-    });
-  const login = async (id: string, userId = "person") => {
-    const response = await visit(apiHost(id), "/api/auth/sign-in/email", {
-      method: "POST",
-      origin: `https://${id}.example.test`,
-      body: { email: `${userId}@example.test`, password: "Original-Password-123" },
-    });
-    expect(response.status).toBe(200);
-    const cookies = response.headers.getSetCookie();
-    return cookies.map((cookie) => cookie.split(";")[0]).join("; ");
-  };
+  const { server, visit, login } = await createExperienceHttpFixture(built.express.app, apiHost);
   return {
     built,
     exchanges,

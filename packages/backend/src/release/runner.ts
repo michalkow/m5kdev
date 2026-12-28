@@ -67,11 +67,6 @@ function report(state: Release) {
 }
 
 function preflight(root: string, chain: string[], files: Map<string, string>) {
-  const targets = deploymentChain(root);
-  if (chain.some((name) => !targets.includes(name)))
-    throw new ReleaseError(
-      "Deployment environments changed. Check the committed app configuration."
-    );
   const apps = new Set<string>();
   for (const name of chain) {
     const target = targetFor(root, name, files.get(name) as string);

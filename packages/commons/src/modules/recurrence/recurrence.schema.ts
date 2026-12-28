@@ -1,6 +1,5 @@
 import { z } from "zod";
 
-// Reusable schemas for JSON-by-* fields (number or number[])
 const numberOrNumberArraySchema = z.union([z.number(), z.array(z.number())]).nullish();
 
 export const recurrenceMetadataSchema = z.record(z.string(), z.unknown()).nullish();
@@ -65,9 +64,7 @@ export const deleteRecurrenceSchema = z.object({
   id: z.string(),
 });
 
-export const deleteRecurrenceRulesSchema = z.object({
-  id: z.string(),
-});
+export const deleteRecurrenceRulesSchema = deleteRecurrenceSchema.clone();
 
 export type RecurrenceSchema = z.infer<typeof recurrenceSchema>;
 export type RecurrenceRulesSchema = z.infer<typeof recurrenceRulesSchema>;

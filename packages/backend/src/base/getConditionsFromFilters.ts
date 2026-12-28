@@ -16,19 +16,8 @@ import {
   sql,
 } from "drizzle-orm";
 import type { PgColumn, PgTableWithColumns } from "drizzle-orm/pg-core";
-import { DateTime } from "luxon";
 import type { ConditionBuilder } from "./base.repository";
-
-type ColumnDataType = "string" | "number" | "date" | "boolean" | "enum" | "jsonArray";
-
-// Helper: Create UTC date boundaries from ISO string
-const getUTCDateBoundaries = (isoString: string) => {
-  const dateTime = DateTime.fromISO(isoString, { zone: "utc" });
-  return {
-    start: dateTime.startOf("day").toJSDate(),
-    end: dateTime.endOf("day").toJSDate(),
-  };
-};
+import { getUTCDateBoundaries } from "./getUTCDateBoundaries";
 
 // biome-ignore lint/suspicious/noExplicitAny: Drizzle TableConfig is complex; we access columns dynamically by `columnId`.
 export const getConditionsFromFilters = <T extends PgTableWithColumns<any>>(
@@ -40,14 +29,12 @@ export const getConditionsFromFilters = <T extends PgTableWithColumns<any>>(
     return conditions;
   }
 
-  // Process each filter (maximum one filter per column)
   for (const filter of filters) {
     const { columnId, type, method, value, valueTo } = filter;
 
-    // Get the column from the table using columnId
     const column = (table as unknown as Record<string, PgColumn>)[columnId];
     if (!column) {
-      continue; // Skip if column doesn't exist
+      continue;
     }
 
     // Null checks depend only on the method, even when date filters carry a boolean flag.
@@ -56,13 +43,10 @@ export const getConditionsFromFilters = <T extends PgTableWithColumns<any>>(
       continue;
     }
 
-    // Handle isEmpty/isNotEmpty methods (work across types, ignore value)
     if (method === "isEmpty" || method === "isNotEmpty") {
-      switch (type as ColumnDataType) {
+      switch (type) {
         case "string":
         case "enum":
-          // isEmpty: IS NULL OR = ''
-          // isNotEmpty: IS NOT NULL AND != ''
           if (method === "isEmpty") {
             conditions.push(or(isNull(column), eq(column, "")));
           } else {
@@ -77,24 +61,18 @@ export const getConditionsFromFilters = <T extends PgTableWithColumns<any>>(
           }
           continue;
         case "number":
-          // isEmpty: IS NULL OR = 0
-          // isNotEmpty: IS NOT NULL AND != 0
           if (method === "isEmpty") {
             conditions.push(or(isNull(column), eq(column, 0)));
           } else {
             conditions.push(and(isNotNull(column), ne(column, 0)));
           }
           continue;
-        case "boolean":
-          // Should not happen per plan, but handle gracefully
-          continue;
         default:
           continue;
       }
     }
 
-    // Apply filter based on type and method
-    switch (type as ColumnDataType) {
+    switch (type) {
       case "string":
         switch (method) {
           case "contains":

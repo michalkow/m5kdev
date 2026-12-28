@@ -77,6 +77,25 @@ async function openSse(
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
   let buf = "";
+  let pending: ReturnType<typeof reader.read> | undefined;
+
+  const readBefore = async (deadline: number) => {
+    // A timeout leaves the read in flight. The next pull must consume that same chunk.
+    pending ??= reader.read();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const result = await Promise.race([
+        pending,
+        new Promise<null>((resolve) => {
+          timer = setTimeout(() => resolve(null), deadline - Date.now());
+        }),
+      ]);
+      if (result !== null) pending = undefined;
+      return result;
+    } finally {
+      clearTimeout(timer);
+    }
+  };
 
   const readUntil = async (
     predicate: (chunk: string) => boolean,
@@ -85,13 +104,8 @@ async function openSse(
     const deadline = Date.now() + timeoutMs;
     while (Date.now() < deadline) {
       if (predicate(buf)) return;
-      const remaining = deadline - Date.now();
-      const result = await Promise.race([
-        reader.read(),
-        new Promise<{ done: true; value: undefined }>((resolve) => {
-          setTimeout(() => resolve({ done: true, value: undefined }), remaining);
-        }),
-      ]);
+      const result = await readBefore(deadline);
+      if (!result) break;
       if (result.done) {
         if (predicate(buf)) return;
         throw new Error("SSE stream ended");
@@ -114,14 +128,8 @@ async function openSse(
         if (data !== undefined) events.push(data);
         if (events.length >= count) return events;
       }
-      const remaining = deadline - Date.now();
-      const result = await Promise.race([
-        reader.read(),
-        new Promise<{ done: true; value: undefined }>((resolve) => {
-          setTimeout(() => resolve({ done: true, value: undefined }), remaining);
-        }),
-      ]);
-      if (result.done) break;
+      const result = await readBefore(deadline);
+      if (!result || result.done) break;
       buf += decoder.decode(result.value, { stream: true });
     }
     const parts = buf.split("\n\n");
@@ -198,6 +206,9 @@ describe("Kernel Server events HTTP", () => {
 
         const leaked = await userB.pullData(1, 200);
         expect(leaked).toEqual([]);
+
+        built.serverEvents.emit({ userId: "user-b", payload: { foo: 2 } });
+        expect(await userB.pullData(1)).toEqual([{ foo: 2 }]);
       } finally {
         userA.abort.abort();
         userB.abort.abort();

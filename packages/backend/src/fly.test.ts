@@ -81,9 +81,7 @@ EMPTY=
     });
 
     expect(spawnSyncMock).toHaveBeenCalledTimes(1);
-    const call = spawnSyncMock.mock.calls[0];
-    expect(call).toBeDefined();
-    const [command, args, options] = call ?? [];
+    const [command, args, options] = spawnSyncMock.mock.calls[0];
     expect(command).toBe("fly");
     expect(options).toEqual({ stdio: "inherit" });
     expect(args).toEqual([
@@ -172,9 +170,7 @@ EMPTY=
     });
 
     expect(spawnSyncMock).toHaveBeenCalledTimes(1);
-    const call = spawnSyncMock.mock.calls[0];
-    expect(call).toBeDefined();
-    const [command, args, options] = call ?? [];
+    const [command, args, options] = spawnSyncMock.mock.calls[0];
     expect(command).toBe("fly");
     expect(args).toEqual(["secrets", "import", "-c", "apps/shared/fly.toml"]);
     expect(options).toEqual({
@@ -232,12 +228,12 @@ EMPTY=
       stderr: Buffer.from(""),
     });
 
-    expect(() =>
-      runFlyDeploy({
-        config: "fly.toml",
-        dockerfile: "Dockerfile",
-        env: envPath,
-      })
-    ).toThrow(new FlyCommandError(42));
+    try {
+      runFlyDeploy({ config: "fly.toml", dockerfile: "Dockerfile", env: envPath });
+      throw new Error("Expected Fly deployment to fail");
+    } catch (error) {
+      expect(error).toBeInstanceOf(FlyCommandError);
+      expect(error).toMatchObject({ exitCode: 42, message: "" });
+    }
   });
 });

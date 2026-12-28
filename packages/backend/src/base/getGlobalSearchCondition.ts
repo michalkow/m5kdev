@@ -5,13 +5,13 @@ interface SqlConditionSink {
   push(condition?: SQL): void;
 }
 
-/** Escape `%`, `_`, and `\` for use in SQL `LIKE … ESCAPE '\\'`. */
+/** Escape PostgreSQL pattern metacharacters using the default backslash escape. */
 export function escapeLikeUserInput(value: string): string {
   return value.replace(/\\/g, "\\\\").replace(/%/g, "\\%").replace(/_/g, "\\_");
 }
 
 /**
- * Builds `(col1 LIKE %q% ESCAPE '\') OR …` across the given text columns.
+ * Matches a literal substring case-insensitively in any supplied text column.
  * Returns undefined when `q` is empty or there are no columns.
  */
 export function getGlobalSearchCondition(

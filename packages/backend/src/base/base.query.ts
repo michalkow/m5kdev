@@ -2,6 +2,7 @@ import type { TRPC_ERROR_CODE_KEY } from "@trpc/server";
 import { ok } from "neverthrow";
 import type { z } from "zod";
 import type { ServerError } from "../utils/errors";
+import { normalizeServerResult } from "../utils/result";
 import { serializeSpanValue, withSpan } from "../utils/telemetry";
 import type { ServerResult, ServerResultAsync } from "./base.dto";
 
@@ -52,24 +53,6 @@ type QueryBuilderConfig = {
   outputSchema?: z.ZodType;
 };
 
-function isServerResult<T>(value: unknown): value is ServerResult<T> {
-  return (
-    typeof value === "object" &&
-    value !== null &&
-    "isErr" in value &&
-    typeof (value as { isErr: unknown }).isErr === "function" &&
-    "isOk" in value &&
-    typeof (value as { isOk: unknown }).isOk === "function"
-  );
-}
-
-async function normalizeQueryResult<T>(
-  result: RepositoryQueryResultLike<T>
-): Promise<ServerResult<T>> {
-  const resolved = await result;
-  return isServerResult<T>(resolved) ? resolved : ok(resolved);
-}
-
 function createQueryHandler<TInput, TOutput>(
   host: QueryBuilderHost,
   config: QueryBuilderConfig,
@@ -93,7 +76,7 @@ function createQueryHandler<TInput, TOutput>(
             currentInput = parsed.data;
           }
 
-          const handlerResult = await normalizeQueryResult(handler(currentInput as TInput));
+          const handlerResult = await normalizeServerResult(handler(currentInput as TInput));
 
           if (handlerResult.isErr()) {
             return handlerResult;

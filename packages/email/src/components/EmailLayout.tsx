@@ -1,8 +1,3 @@
-import React from "react";
-
-// Ensure React is loaded for the classic JSX runtime used during email rendering.
-void React;
-
 import {
   Body,
   Container,
@@ -12,6 +7,7 @@ import {
   pixelBasedPreset,
   Tailwind,
 } from "@react-email/components";
+import type { ReactNode } from "react";
 import type { BrandEmailTemplateProps } from "../types";
 import { BrandFooter } from "./BrandFooter";
 import { BrandHeader } from "./BrandHeader";
@@ -21,7 +17,7 @@ export function EmailLayout({
   brand,
   children,
   htmlLang,
-}: BrandEmailTemplateProps & { children: React.ReactNode }) {
+}: BrandEmailTemplateProps & { children: ReactNode }) {
   return (
     <Html lang={htmlLang}>
       <Head />

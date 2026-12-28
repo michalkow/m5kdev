@@ -68,9 +68,7 @@ describe("migrate Database command", () => {
   });
 
   it("applies a migration once when two runners start together", async () => {
-    folder = await writeHistory([
-      `CREATE SCHEMA "${namespace}";\n--> statement-breakpoint\nCREATE TABLE "${namespace}"."widgets" ("id" text PRIMARY KEY);`,
-    ]);
+    folder = await writeHistory(widgetHistory);
     const config = { schema: {}, migrationsFolder: folder, migrationsSchema, log: () => {} };
 
     await expect(Promise.all([migrate(config), migrate(config)])).resolves.toBeDefined();

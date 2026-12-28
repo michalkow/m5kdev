@@ -1,8 +1,3 @@
-import React from "react";
-
-// Ensure React is loaded for the classic JSX runtime used during email rendering.
-void React;
-
 import { Section, Text } from "@react-email/components";
 import type { Brand } from "../types";
 

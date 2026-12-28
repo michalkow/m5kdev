@@ -2,33 +2,19 @@ import type { QueryInput } from "@m5kdev/commons/modules/schemas/query.schema";
 import type { MatchQueryInput } from "@m5kdev/commons/modules/schemas/queryMatch";
 import { err, ok } from "neverthrow";
 import { z } from "zod";
+import { createMemberships } from "../test/kernel-membership.fixtures";
 import { ServerError } from "../utils/errors";
-import type {
-  MembershipLookup,
-  ServiceActorClaims,
-  ServiceOrganizationActor,
-  ServiceTeamActor,
-} from "./base.actor";
+import type { ServiceActorClaims, ServiceOrganizationActor, ServiceTeamActor } from "./base.actor";
 import { createServiceActor } from "./base.actor";
 import type { ResourceGrant } from "./base.grants";
 import { BasePermissionService, BaseService } from "./base.service";
 
 function createActor(overrides: Partial<ServiceActorClaims> = {}) {
-  const actor = createServiceActor({
+  return createServiceActor({
     userId: "user-1",
     userRole: "member",
-    organizationId: null,
-    organizationRole: null,
-    teamId: null,
-    teamRole: null,
     ...overrides,
   });
-
-  if (!actor) {
-    throw new Error("Expected actor");
-  }
-
-  return actor;
 }
 
 function createOrganizationActor(
@@ -51,27 +37,6 @@ function createTeamActor(overrides: Partial<ServiceActorClaims> = {}): ServiceTe
     teamRole: "member",
     ...overrides,
   }) as ServiceTeamActor;
-}
-
-function createMemberships(
-  members: Record<string, { id: string; role: string; userId?: string | null }>
-): MembershipLookup {
-  return {
-    findMemberByUserAndOrganization: async ({ userId, organizationId }) => {
-      const member = members[organizationId];
-      if (!member) {
-        return err(
-          new ServerError({
-            code: "NOT_FOUND",
-            layer: "repository",
-            layerName: "MembershipFixture",
-            message: "Member not found",
-          })
-        );
-      }
-      return ok({ userId, ...member });
-    },
-  };
 }
 
 describe("BaseService procedure builder", () => {
@@ -451,7 +416,10 @@ describe("BaseService procedure builder", () => {
   it("addMatch defaults a missing client match to an empty object", async () => {
     class QueryService extends BaseService<Record<string, never>, Record<string, never>> {
       readonly run = this.procedure<MatchQueryInput>("run")
-        .addMatch(({ match }) => ({ ...match, memberId: "member-1" }))
+        .addMatch(({ match }) => {
+          expect(match).toStrictEqual({});
+          return { ...match, memberId: "member-1" };
+        })
         .handle(({ input }) => ok(input));
     }
 
@@ -967,16 +935,18 @@ describe("BasePermissionService procedure builder", () => {
           action: "read",
           entityStep: "record",
         })
-        .handle(({ state }) => ok(state.record.id === "resource-1"));
+        .handle(({ state }) =>
+          ok({ id: state.record.id, authorized: state.access === state.record })
+        );
     }
 
     const service = new PermissionService();
-    const result = await service.run({ ownerId: "user-1" }, { actor: createActor() });
+    const ctx = { actor: createActor() };
+    const allowed = await service.run({ ownerId: "user-1" }, ctx);
+    const denied = await service.run({ ownerId: "other-user" }, ctx);
 
-    expect(result.isOk()).toBe(true);
-    if (result.isOk()) {
-      expect(result.value).toBe(true);
-    }
+    expect(allowed._unsafeUnwrap()).toEqual({ id: "resource-1", authorized: true });
+    expect(denied._unsafeUnwrapErr().code).toBe("FORBIDDEN");
   });
 
   it("returns FORBIDDEN when access validation fails", async () => {
@@ -1128,11 +1098,11 @@ describe("BasePermissionService procedure builder", () => {
         super({} as Record<string, never>, {} as Record<string, never>, grants);
       }
 
-      readonly run = this.procedure("run")
-        .use("record", () =>
+      readonly run = this.procedure<"organization" | "member">("run")
+        .use("record", ({ input }) =>
           ok({
             id: "resource-1",
-            ownership: "organization" as const,
+            ownership: input,
             organizationId: "org-1",
           })
         )
@@ -1145,12 +1115,12 @@ describe("BasePermissionService procedure builder", () => {
     }
 
     const service = new PermissionService();
-    const result = await service.run(undefined, { actor: createOrganizationActor() } as never);
+    const ctx = { actor: createOrganizationActor() };
+    const allowed = await service.run("organization", ctx);
+    const denied = await service.run("member", ctx);
 
-    expect(result.isOk()).toBe(true);
-    if (result.isOk()) {
-      expect(result.value).toBe(true);
-    }
+    expect(allowed._unsafeUnwrap()).toBe(true);
+    expect(denied._unsafeUnwrapErr().code).toBe("FORBIDDEN");
   });
 
   it("soft-filters entityStep arrays and writes filtered results back to state", async () => {
@@ -1284,85 +1254,27 @@ describe("BasePermissionService procedure builder", () => {
     }
   });
 
-  it("blocks cross-org single entities when grants use 'org' access", async () => {
-    const grants: ResourceGrant[] = [
-      {
-        action: "write",
-        level: "organization",
-        role: "owner",
-        access: "org",
-      },
-    ];
-
+  it("allows only same-org records when grants use 'org' access", async () => {
     class PermissionService extends BasePermissionService<
       Record<string, never>,
       Record<string, never>
     > {
       constructor() {
-        super({} as Record<string, never>, {} as Record<string, never>, grants);
+        super({}, {}, [{ action: "write", level: "organization", role: "owner", access: "org" }]);
       }
 
-      readonly run = this.procedure("run")
-        .loadResource("record", () =>
-          ok({
-            id: "resource-1",
-            organizationId: "org-2",
-          })
-        )
-        .access({
-          action: "write",
-          entityStep: "record",
-        })
-        .handle(() => ok("updated"));
-    }
-
-    const service = new PermissionService();
-    const result = await service.run(undefined, { actor: createOrganizationActor() } as never);
-
-    expect(result.isErr()).toBe(true);
-    if (result.isErr()) {
-      expect(result.error.code).toBe("FORBIDDEN");
-    }
-  });
-
-  it("allows same-org single entities when grants use 'org' access", async () => {
-    const grants: ResourceGrant[] = [
-      {
-        action: "write",
-        level: "organization",
-        role: "owner",
-        access: "org",
-      },
-    ];
-
-    class PermissionService extends BasePermissionService<
-      Record<string, never>,
-      Record<string, never>
-    > {
-      constructor() {
-        super({} as Record<string, never>, {} as Record<string, never>, grants);
-      }
-
-      readonly run = this.procedure("run")
-        .loadResource("record", () =>
-          ok({
-            id: "resource-1",
-            organizationId: "org-1",
-          })
-        )
-        .access({
-          action: "write",
-          entityStep: "record",
-        })
+      readonly run = this.procedure<string>("run")
+        .loadResource("record", ({ input }) => ok({ id: "resource-1", organizationId: input }))
+        .access({ action: "write", entityStep: "record" })
         .handle(({ state }) => ok(state.record.id));
     }
 
     const service = new PermissionService();
-    const result = await service.run(undefined, { actor: createOrganizationActor() } as never);
+    const ctx = { actor: createOrganizationActor() };
+    const allowed = await service.run("org-1", ctx);
+    const denied = await service.run("org-2", ctx);
 
-    expect(result.isOk()).toBe(true);
-    if (result.isOk()) {
-      expect(result.value).toBe("resource-1");
-    }
+    expect(allowed._unsafeUnwrap()).toBe("resource-1");
+    expect(denied._unsafeUnwrapErr().code).toBe("FORBIDDEN");
   });
 });

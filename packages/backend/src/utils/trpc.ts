@@ -33,7 +33,6 @@ import { logger } from "./logger";
 import {
   actorTelemetryFromRequestContext,
   attachTrpcPathToRequest,
-  getActorTelemetrySpanAttributes,
   runWithActorTelemetry,
   serializeSpanValue,
   withSpan,
@@ -128,7 +127,6 @@ const baseProcedure = t.procedure.use(async ({ path, type, ctx, input, meta, nex
           "trpc.type": type,
           "trpc.path": path ?? "unknown",
           input: serializeSpanValue(input),
-          ...getActorTelemetrySpanAttributes(),
         },
       },
       () => next()
@@ -329,6 +327,16 @@ export function verifyProtectedProcedureContext(ctx: RequestContext): Context {
   return ctx as Context;
 }
 
+function assertProcedureUser(ctx: RequestContext): asserts ctx is RequestContext & { user: User } {
+  if (!ctx.user) {
+    throw new ServerError({
+      code: "UNAUTHORIZED",
+      layer: "controller",
+      layerName: "TRPCController",
+    }).toTRPC();
+  }
+}
+
 /**
  * Names the Organization with input `organizationId`, else the session active Organization
  * (both rebuilt from a live Membership), else keeps an OrganizationActor already on the call.
@@ -343,13 +351,7 @@ async function resolveOrganizationProcedureContext({
   organizationId: string | undefined;
   memberships: MembershipLookup | undefined;
 }): Promise<OrganizationContext> {
-  if (!ctx.user) {
-    throw new ServerError({
-      code: "UNAUTHORIZED",
-      layer: "controller",
-      layerName: "TRPCController",
-    }).toTRPC();
-  }
+  assertProcedureUser(ctx);
   const actor = await resolveOrganizationActor({
     user: { userId: ctx.user.id, userRole: ctx.user.role ?? "user" },
     organizationId: organizationId ?? ctx.session?.activeOrganizationId,
@@ -372,13 +374,7 @@ async function resolveOrganizationProcedureContext({
  * the input never selects an OrganizationActor here.
  */
 export function verifyUserProcedureContext(ctx: RequestContext): UserContext {
-  if (!ctx.user) {
-    throw new ServerError({
-      code: "UNAUTHORIZED",
-      layer: "controller",
-      layerName: "TRPCController",
-    }).toTRPC();
-  }
+  assertProcedureUser(ctx);
   const actor: UserActor =
     ctx.actor && validateActor(ctx.actor, "user")
       ? ctx.actor
@@ -412,13 +408,7 @@ export function verifyTeamProcedureContext(ctx: Context): TeamContext {
 }
 
 export function verifyAdminProcedureContext(ctx: RequestContext): AdminContext {
-  if (!ctx.user) {
-    throw new ServerError({
-      code: "UNAUTHORIZED",
-      layer: "controller",
-      layerName: "TRPCController",
-    }).toTRPC();
-  }
+  assertProcedureUser(ctx);
 
   if (ctx.user.role !== "admin") {
     throw new ServerError({
@@ -482,18 +472,7 @@ export function requireRequestActor(
       return actor;
     }
 
-    const actor = createActorFromContext(
-      { user: verified.user, session: verified.session },
-      "team"
-    );
-    if (!validateActor(actor, "team")) {
-      throw new ServerError({
-        code: "FORBIDDEN",
-        layer: "controller",
-        layerName: "TRPCController",
-      }).toTRPC();
-    }
-    return actor;
+    return createActorFromContext({ user: verified.user, session: verified.session }, "team");
   } catch (e) {
     if (e instanceof ServerError) throw e.toTRPC();
     throw e;

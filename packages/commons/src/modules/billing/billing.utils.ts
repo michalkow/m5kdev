@@ -200,7 +200,7 @@ export function findPlanByPriceId(
   plans: readonly StripePlan[],
   priceId: string
 ): StripePlan | undefined {
-  return plans.find((plan) => listPlanPrices(plan).some((price) => price.priceId === priceId));
+  return plans.find((plan) => findPlanPrice({ plan, priceId }));
 }
 
 export function findPriceCurrency(plan: StripePlan, priceId: string): string | undefined {
@@ -270,6 +270,5 @@ export function formatBillingInterval({
   if (count === 1 && interval === "year") return "Yearly";
   if (count === 1 && interval === "week") return "Weekly";
   if (count === 1 && interval === "day") return "Daily";
-  if (interval === "month" && count === 3) return "Every 3 months";
   return `Every ${count} ${interval}${count === 1 ? "" : "s"}`;
 }

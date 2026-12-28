@@ -20,20 +20,14 @@ export type ExtractColumnTypes<T extends Table, C extends Record<string, unknown
 >;
 
 export function toZodFilter<const T extends readonly string[]>(array: T): Record<T[number], true> {
-  return array.reduce(
-    (acc, column) => {
-      acc[column as T[number]] = true;
-      return acc;
-    },
-    {} as Record<T[number], true>
-  );
+  return Object.fromEntries(array.map((key) => [key, true])) as Record<T[number], true>;
 }
 
 export function pickSchema<
   Shape extends z.ZodRawShape,
   const Keys extends readonly StringKeys<Shape>[],
 >(schema: z.ZodObject<Shape>, keys: Keys): z.ZodObject<Pick<Shape, Keys[number]>> {
-  return schema.pick(Object.fromEntries(keys.map((key) => [key, true])) as never);
+  return schema.pick(toZodFilter(keys) as never);
 }
 
 export function pickTableSchema<T extends Table, K extends keyof InferSelectModel<T>>(
@@ -47,9 +41,7 @@ export function omitSchema<
   Shape extends z.ZodRawShape,
   const Keys extends readonly StringKeys<Shape>[],
 >(schema: z.ZodObject<Shape>, keys: Keys): z.ZodObject<Omit<Shape, Keys[number]>> {
-  return schema.omit(Object.fromEntries(keys.map((key) => [key, true])) as never) as z.ZodObject<
-    Omit<Shape, Keys[number]>
-  >;
+  return schema.omit(toZodFilter(keys) as never) as z.ZodObject<Omit<Shape, Keys[number]>>;
 }
 
 export function omitTableSchema<T extends Table, K extends keyof InferSelectModel<T>>(
@@ -65,17 +57,7 @@ export function pickColumns<T extends Table, Shape extends z.ZodRawShape>(
   table: T,
   schema: z.ZodObject<Shape>
 ): Pick<ReturnType<typeof getTableColumns<T>>, Extract<keyof Shape, string>> {
-  const allColumns = getTableColumns(table);
-  const schemaKeys = Object.keys(schema.shape) as Array<Extract<keyof Shape, string>>;
-
-  const result = {} as Pick<typeof allColumns, Extract<keyof Shape, string>>;
-  for (const key of schemaKeys) {
-    if (key in allColumns) {
-      (result as any)[key] = allColumns[key as keyof typeof allColumns];
-    }
-  }
-
-  return result;
+  return pickTableColumns(table, Object.keys(schema.shape) as StringKeys<Shape>[]);
 }
 
 export function pickTableColumns<T extends Table, K extends keyof InferSelectModel<T>>(
@@ -102,7 +84,6 @@ export function omitTableColumns<T extends Table, K extends keyof InferSelectMod
   return Object.fromEntries(filteredEntries) as Omit<typeof allColumns, K>;
 }
 
-// Overloads to narrow return type based on provided partial
 export function createSelectDTO<T extends Table>(
   table: T
 ): {
@@ -129,8 +110,6 @@ export function createSelectDTO<
   columns: ReturnType<typeof pickTableColumns<T, K>>;
   schema: ReturnType<typeof pickTableSchema<T, K>>;
 };
-
-// Implementation
 export function createSelectDTO<T extends Table>(
   table: T,
   partial?:

@@ -99,7 +99,20 @@ describe("attachTrpcPathToRequest", () => {
   });
 });
 
-describe("applyTrpcAttributesOnHttpSpan", () => {
+describe("runWithActorTelemetry", () => {
+  it("exposes merged actor attrs for span creation", () => {
+    runWithActorTelemetry({ userId: "user-1" }, () => {
+      runWithActorTelemetry({ organizationId: "org-1" }, () => {
+        expect(getActorTelemetrySpanAttributes()).toEqual({
+          "user.id": "user-1",
+          "organization.id": "org-1",
+        });
+      });
+    });
+  });
+});
+
+describe("OpenTelemetry spans", () => {
   let exporter: InMemorySpanExporter;
   let provider: ReturnType<typeof registerTestTracerProvider>;
 
@@ -152,33 +165,6 @@ describe("applyTrpcAttributesOnHttpSpan", () => {
     expect(spans[0]?.name).toBe("GET /health");
     expect(spans[0]?.attributes["rpc.system"]).toBeUndefined();
   });
-});
-
-describe("runWithActorTelemetry", () => {
-  it("exposes merged actor attrs for span creation", () => {
-    runWithActorTelemetry({ userId: "user-1" }, () => {
-      runWithActorTelemetry({ organizationId: "org-1" }, () => {
-        expect(getActorTelemetrySpanAttributes()).toEqual({
-          "user.id": "user-1",
-          "organization.id": "org-1",
-        });
-      });
-    });
-  });
-});
-
-describe("withSpan actor attributes", () => {
-  let exporter: InMemorySpanExporter;
-  let provider: ReturnType<typeof registerTestTracerProvider>;
-
-  beforeEach(() => {
-    exporter = new InMemorySpanExporter();
-    provider = registerTestTracerProvider(exporter);
-  });
-
-  afterEach(async () => {
-    await shutdownTestTracerProvider(provider, exporter);
-  });
 
   it("inherits ALS attrs on nested spans", async () => {
     await runWithActorTelemetry({ userId: "user-1", organizationId: "org-1" }, async () => {
@@ -218,6 +204,9 @@ describe("withSpan actor attributes", () => {
 
     const root = spans.find((span) => span.name === "workflow.cron.example");
     const child = spans.find((span) => span.name === "service.Example.run");
-    expect(child?.parentSpanContext?.spanId).toBe(root?.spanContext().spanId);
+    if (!root || !child) throw new Error("Missing workflow or service span");
+    const parentId = root.spanContext().spanId;
+    expect(parentId).toMatch(/^[a-f0-9]{16}$/);
+    expect(child.parentSpanContext?.spanId).toBe(parentId);
   });
 });

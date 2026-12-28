@@ -89,22 +89,26 @@ describe("Server event scope", () => {
     const production = build({ APP_ENV: "production", APP_SLUG: "editorial-desk" });
     const staging = build({ APP_ENV: "staging", APP_SLUG: "editorial-desk" });
     const otherApp = build({ APP_ENV: "production", APP_SLUG: "other-app" });
-    const streams = {
-      production: createStream(),
-      staging: createStream(),
-      otherApp: createStream(),
-    };
-    production.serverEvents.attach({ userId: "user-1", res: streams.production.res });
-    staging.serverEvents.attach({ userId: "user-1", res: streams.staging.res });
-    otherApp.serverEvents.attach({ userId: "user-1", res: streams.otherApp.res });
+    try {
+      const streams = {
+        production: createStream(),
+        staging: createStream(),
+        otherApp: createStream(),
+      };
+      production.serverEvents.attach({ userId: "user-1", res: streams.production.res });
+      staging.serverEvents.attach({ userId: "user-1", res: streams.staging.res });
+      otherApp.serverEvents.attach({ userId: "user-1", res: streams.otherApp.res });
 
-    canary.serverEvents.emit({ userId: "user-1", payload: { resource: "post", id: "p1" } });
-    await new Promise((resolve) => setImmediate(resolve));
+      canary.serverEvents.emit({ userId: "user-1", payload: { resource: "post", id: "p1" } });
+      await new Promise((resolve) => setImmediate(resolve));
 
-    expect(streams.production.data()).toEqual([
-      `data: ${JSON.stringify({ resource: "post", id: "p1" })}\n\n`,
-    ]);
-    expect(streams.staging.data()).toEqual([]);
-    expect(streams.otherApp.data()).toEqual([]);
+      expect(streams.production.data()).toEqual([
+        `data: ${JSON.stringify({ resource: "post", id: "p1" })}\n\n`,
+      ]);
+      expect(streams.staging.data()).toEqual([]);
+      expect(streams.otherApp.data()).toEqual([]);
+    } finally {
+      await Promise.all([canary, production, staging, otherApp].map((app) => app.shutdown()));
+    }
   });
 });

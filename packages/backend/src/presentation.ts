@@ -1,7 +1,4 @@
-import {
-  type ExperienceRegistryConfig,
-  experienceRegistrySchema,
-} from "@m5kdev/commons/modules/app/experience.schema";
+import type { ExperienceRegistryConfig } from "@m5kdev/commons/modules/app/experience.schema";
 import type { AuthLocaleConfig } from "@m5kdev/commons/modules/auth/auth.locale";
 import type { AuthRolesConfig } from "@m5kdev/commons/modules/auth/auth.roles";
 import { ExperienceRegistry } from "./experience";
@@ -45,7 +42,7 @@ export function resolvePresentationMetadata(
   )
     throw new Error("Do not mix raw Experience definitions with singular or resolved metadata");
   const experienceRegistry = raw
-    ? new ExperienceRegistry(experienceRegistrySchema.parse(config.experiences), options)
+    ? new ExperienceRegistry(config.experiences!, options)
     : config?.experienceRegistry;
   const selected = experienceRegistry?.defaultExperience;
   const name = selected?.brand.name ?? config?.name;

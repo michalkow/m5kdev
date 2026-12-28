@@ -29,50 +29,12 @@ import type { PgColumn, PgTableWithColumns } from "drizzle-orm/pg-core";
 import { DateTime } from "luxon";
 import { err, ok, type Result } from "neverthrow";
 import type { ConditionBuilder } from "./base.repository";
+import { getUTCDateBoundaries } from "./getUTCDateBoundaries";
 
 type ColumnKind = "string" | "number" | "date" | "boolean" | "json" | "array";
 
-const SQL_OPS = new Set([
-  "$eq",
-  "$ne",
-  "$gt",
-  "$gte",
-  "$lt",
-  "$lte",
-  "$in",
-  "$nin",
-  "$exists",
-  "$like",
-]);
-
-const UI_OPS = new Set([
-  "$contains",
-  "$starts_with",
-  "$ends_with",
-  "$greater_than",
-  "$less_than",
-  "$on",
-  "$between",
-  "$before",
-  "$after",
-  "$oneOf",
-  "$intersect",
-  "$isEmpty",
-  "$isNotEmpty",
-  "$is_null",
-  "$is_not_null",
-]);
-
 function neverMatch(): SQL {
   return sql`1 = 0`;
-}
-
-function getUTCDateBoundaries(isoString: string): { start: Date; end: Date } {
-  const dateTime = DateTime.fromISO(isoString, { zone: "utc" });
-  return {
-    start: dateTime.startOf("day").toJSDate(),
-    end: dateTime.endOf("day").toJSDate(),
-  };
 }
 
 function columnKind(column: PgColumn): ColumnKind {
@@ -347,9 +309,6 @@ function applyOperatorMap(
       if (inner.value) parts.push(not(inner.value));
       continue;
     }
-    if (!SQL_OPS.has(op) && !UI_OPS.has(op)) {
-      return err(`Unknown operator '${op}'`);
-    }
     const applied = applyOperator(column, op, raw, table);
     if (applied.isErr()) return applied;
     if (applied.value) parts.push(applied.value);
@@ -377,40 +336,24 @@ function applyDocument(
   for (const [key, value] of Object.entries(match)) {
     if (value === undefined) continue;
 
-    if (key === "$and") {
+    if (key === "$and" || key === "$or") {
       if (!Array.isArray(value) || value.length === 0) {
-        return err("$and requires a non-empty array of QueryMatches");
+        return err(`${key} requires a non-empty array of QueryMatches`);
       }
       const inner: SQL[] = [];
       for (const child of value) {
-        if (!isQueryMatch(child)) return err("$and entries must be QueryMatches");
+        if (!isQueryMatch(child)) return err(`${key} entries must be QueryMatches`);
         const applied = applyDocument(child, table);
         if (applied.isErr()) return applied;
         if (applied.value) inner.push(applied.value);
       }
-      const joined = joinAnd(inner);
-      if (joined) parts.push(joined);
-      continue;
-    }
-
-    if (key === "$or") {
-      if (!Array.isArray(value) || value.length === 0) {
-        return err("$or requires a non-empty array of QueryMatches");
-      }
-      const inner: SQL[] = [];
-      for (const child of value) {
-        if (!isQueryMatch(child)) return err("$or entries must be QueryMatches");
-        const applied = applyDocument(child, table);
-        if (applied.isErr()) return applied;
-        if (applied.value) inner.push(applied.value);
-      }
-      const joined = joinOr(inner);
+      const joined = key === "$and" ? joinAnd(inner) : joinOr(inner);
       if (joined) parts.push(joined);
       continue;
     }
 
     if (key === "$not") {
-      if (!isQueryMatch(value) || Array.isArray(value)) {
+      if (!isQueryMatch(value)) {
         return err("$not requires a QueryMatch");
       }
       const applied = applyDocument(value, table);

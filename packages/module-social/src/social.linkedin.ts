@@ -2,7 +2,12 @@ import { createReadStream } from "node:fs";
 import { stat, unlink } from "node:fs/promises";
 import type { ConnectRow } from "@m5kdev/backend/modules/connect/connect.repository";
 import type { FileService } from "@m5kdev/backend/modules/file/file.service";
-import type { SocialMediaDescriptor, SocialPostPayload, SocialProvider } from "./social.types";
+import type {
+  SocialMediaDescriptor,
+  SocialMediaType,
+  SocialPostPayload,
+  SocialProvider,
+} from "./social.types";
 
 const LINKEDIN_API_BASE = "https://api.linkedin.com/rest";
 const LINKEDIN_VERSION = "202601";
@@ -13,24 +18,33 @@ const VIDEOS_FINALIZE_URL = `${LINKEDIN_API_BASE}/videos?action=finalizeUpload`;
 const DOCUMENTS_URL = `${LINKEDIN_API_BASE}/documents?action=initializeUpload`;
 const POSTS_URL = `${LINKEDIN_API_BASE}/posts`;
 
-interface LinkedInMetadata {
-  linkedInUrn?: string;
-  [key: string]: unknown;
-}
+const imageMimeTypes = new Map([
+  ["jpg", "image/jpeg"],
+  ["jpeg", "image/jpeg"],
+  ["png", "image/png"],
+  ["gif", "image/gif"],
+  ["webp", "image/webp"],
+]);
+const documentMimeTypes = new Map([
+  ["pdf", "application/pdf"],
+  ["ppt", "application/vnd.ms-powerpoint"],
+  ["pptx", "application/vnd.openxmlformats-officedocument.presentationml.presentation"],
+  ["doc", "application/msword"],
+  ["docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"],
+]);
+const videoExtensions = new Set(["mp4", "mov", "m4v", "avi", "mkv", "webm"]);
 
 interface UploadedAsset {
   assetUrn: string;
-  mediaType: "image" | "video" | "document";
+  mediaType: SocialMediaType;
   title?: string;
   description?: string;
 }
 
-interface ImageInitResponse {
-  value: {
-    uploadUrlExpiresAt: number;
-    uploadUrl: string;
-    image: string;
-  };
+interface UploadParams {
+  accessToken: string;
+  personUrn: string;
+  localPath: string;
 }
 
 interface VideoInitResponse {
@@ -43,14 +57,6 @@ interface VideoInitResponse {
       firstByte: number;
     }>;
     uploadToken: string;
-  };
-}
-
-interface DocumentInitResponse {
-  value: {
-    uploadUrlExpiresAt: number;
-    uploadUrl: string;
-    document: string;
   };
 }
 
@@ -96,15 +102,10 @@ export function createLinkedInSocialProvider(): SocialProvider {
 }
 
 function resolveAuthorUrn(connection: ConnectRow): string {
-  if (connection.metadataJson) {
-    try {
-      const metadata = connection.metadataJson as LinkedInMetadata;
-      if (metadata.linkedInUrn && typeof metadata.linkedInUrn === "string") {
-        return metadata.linkedInUrn;
-      }
-    } catch {
-      throw new Error("Failed to parse LinkedIn connection metadata");
-    }
+  const metadata = connection.metadataJson;
+  if (metadata && typeof metadata === "object" && "linkedInUrn" in metadata) {
+    const { linkedInUrn } = metadata;
+    if (typeof linkedInUrn === "string" && linkedInUrn) return linkedInUrn;
   }
 
   if (connection.providerAccountId) {
@@ -130,32 +131,13 @@ async function uploadMediaAssets(params: {
 
     const localPath = download.value;
     try {
-      const mediaType = determineMediaType(descriptor.mediaType, localPath);
-
-      let assetUrn: string;
-      switch (mediaType) {
-        case "image":
-          assetUrn = await uploadImage({
-            accessToken: params.accessToken,
-            personUrn: params.personUrn,
-            localPath,
-          });
-          break;
-        case "video":
-          assetUrn = await uploadVideo({
-            accessToken: params.accessToken,
-            personUrn: params.personUrn,
-            localPath,
-          });
-          break;
-        case "document":
-          assetUrn = await uploadDocument({
-            accessToken: params.accessToken,
-            personUrn: params.personUrn,
-            localPath,
-          });
-          break;
-      }
+      const extension = localPath.split(".").pop()?.toLowerCase() ?? "";
+      const mediaType = descriptor.mediaType ?? determineMediaType(extension);
+      const upload = { accessToken: params.accessToken, personUrn: params.personUrn, localPath };
+      const assetUrn =
+        mediaType === "video"
+          ? await uploadVideo(upload)
+          : await uploadSinglePart(upload, mediaType, extension);
 
       results.push({
         assetUrn,
@@ -171,80 +153,54 @@ async function uploadMediaAssets(params: {
   return results;
 }
 
-function determineMediaType(
-  explicitType: SocialMediaDescriptor["mediaType"],
-  localPath: string
-): "image" | "video" | "document" {
-  if (explicitType) {
-    return explicitType;
-  }
-
-  const extension = localPath.split(".").pop()?.toLowerCase();
+function determineMediaType(extension: string): SocialMediaType {
   if (!extension) {
     throw new Error("Unable to determine media type from file extension");
   }
-
-  const imageExtensions = new Set(["jpg", "jpeg", "png", "gif", "webp"]);
-  const videoExtensions = new Set(["mp4", "mov", "m4v", "avi", "mkv", "webm"]);
-  const documentExtensions = new Set(["pdf", "ppt", "pptx", "doc", "docx"]);
-
-  if (imageExtensions.has(extension)) {
-    return "image";
-  }
-  if (videoExtensions.has(extension)) {
-    return "video";
-  }
-  if (documentExtensions.has(extension)) {
-    return "document";
-  }
-
+  if (imageMimeTypes.has(extension)) return "image";
+  if (videoExtensions.has(extension)) return "video";
+  if (documentMimeTypes.has(extension)) return "document";
   throw new Error(`Unsupported media extension: ${extension}`);
 }
 
-async function uploadImage(params: {
-  accessToken: string;
-  personUrn: string;
-  localPath: string;
-}): Promise<string> {
-  const initResponse = await fetch(IMAGES_URL, {
+async function uploadSinglePart(
+  params: UploadParams,
+  kind: "image" | "document",
+  extension: string
+): Promise<string> {
+  const initResponse = await fetch(kind === "image" ? IMAGES_URL : DOCUMENTS_URL, {
     method: "POST",
     headers: getApiHeaders(params.accessToken),
-    body: JSON.stringify({
-      initializeUploadRequest: {
-        owner: params.personUrn,
-      },
-    }),
+    body: JSON.stringify({ initializeUploadRequest: { owner: params.personUrn } }),
   });
 
   if (!initResponse.ok) {
     const errorText = await initResponse.text().catch(() => "");
     throw new Error(
-      `LinkedIn image upload initialization failed: ${initResponse.status} ${errorText}`
+      `LinkedIn ${kind} upload initialization failed: ${initResponse.status} ${errorText}`
     );
   }
 
-  const initJson = (await initResponse.json()) as ImageInitResponse;
-  const { uploadUrl, image } = initJson.value;
-
-  if (!uploadUrl || !image) {
-    throw new Error("LinkedIn image initialization response missing required fields");
+  const { value } = (await initResponse.json()) as {
+    value: { uploadUrl: string; image?: string; document?: string };
+  };
+  const assetUrn = value[kind];
+  if (!value.uploadUrl || !assetUrn) {
+    throw new Error(`LinkedIn ${kind} initialization response missing required fields`);
   }
 
+  const mimeTypes = kind === "image" ? imageMimeTypes : documentMimeTypes;
   await uploadBinaryToLinkedIn({
-    uploadUrl,
+    uploadUrl: value.uploadUrl,
     localPath: params.localPath,
-    mimeType: inferImageMime(params.localPath),
+    mimeType: mimeTypes.get(extension) ?? "application/octet-stream",
   });
 
-  return image;
+  return assetUrn;
 }
 
-async function uploadVideo(params: {
-  accessToken: string;
-  personUrn: string;
-  localPath: string;
-}): Promise<string> {
-  const fileSizeBytes = await getFileSize(params.localPath);
+async function uploadVideo(params: UploadParams): Promise<string> {
+  const { size: fileSizeBytes } = await stat(params.localPath);
 
   const initResponse = await fetch(VIDEOS_URL, {
     method: "POST",
@@ -349,44 +305,6 @@ async function finalizeVideoUpload(params: {
   }
 }
 
-async function uploadDocument(params: {
-  accessToken: string;
-  personUrn: string;
-  localPath: string;
-}): Promise<string> {
-  const initResponse = await fetch(DOCUMENTS_URL, {
-    method: "POST",
-    headers: getApiHeaders(params.accessToken),
-    body: JSON.stringify({
-      initializeUploadRequest: {
-        owner: params.personUrn,
-      },
-    }),
-  });
-
-  if (!initResponse.ok) {
-    const errorText = await initResponse.text().catch(() => "");
-    throw new Error(
-      `LinkedIn document upload initialization failed: ${initResponse.status} ${errorText}`
-    );
-  }
-
-  const initJson = (await initResponse.json()) as DocumentInitResponse;
-  const { uploadUrl, document } = initJson.value;
-
-  if (!uploadUrl || !document) {
-    throw new Error("LinkedIn document initialization response missing required fields");
-  }
-
-  await uploadBinaryToLinkedIn({
-    uploadUrl,
-    localPath: params.localPath,
-    mimeType: inferDocumentMime(params.localPath),
-  });
-
-  return document;
-}
-
 async function uploadBinaryToLinkedIn(params: {
   uploadUrl: string;
   localPath: string;
@@ -404,46 +322,6 @@ async function uploadBinaryToLinkedIn(params: {
   if (!uploadResponse.ok) {
     const errorText = await uploadResponse.text().catch(() => "");
     throw new Error(`LinkedIn media upload failed: ${uploadResponse.status} ${errorText}`);
-  }
-}
-
-async function getFileSize(filePath: string): Promise<number> {
-  const stats = await stat(filePath);
-  return stats.size;
-}
-
-function inferImageMime(localPath: string): string {
-  const extension = localPath.split(".").pop()?.toLowerCase();
-  switch (extension) {
-    case "png":
-      return "image/png";
-    case "webp":
-      return "image/webp";
-    case "gif":
-      return "image/gif";
-    case "jpg":
-    case "jpeg":
-      return "image/jpeg";
-    default:
-      return "application/octet-stream";
-  }
-}
-
-function inferDocumentMime(localPath: string): string {
-  const extension = localPath.split(".").pop()?.toLowerCase();
-  switch (extension) {
-    case "pdf":
-      return "application/pdf";
-    case "doc":
-      return "application/msword";
-    case "docx":
-      return "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
-    case "ppt":
-      return "application/vnd.ms-powerpoint";
-    case "pptx":
-      return "application/vnd.openxmlformats-officedocument.presentationml.presentation";
-    default:
-      return "application/octet-stream";
   }
 }
 
@@ -480,7 +358,6 @@ async function publishPost(params: {
  * @see https://learn.microsoft.com/en-us/linkedin/marketing/community-management/shares/little-text-format
  */
 export function escapeLinkedInText(text: string): string {
-  // Patterns for LinkedIn elements that should not be escaped
   // MentionElement: @[FallbackText](urn:li:...)
   const mentionPattern = /@\[[^\]]*\]\(urn:li:[^)]+\)/g;
   // HashtagTemplate: {hashtag|#|text} or {hashtag|＃|text} (with optional escaped #)
@@ -498,36 +375,15 @@ export function escapeLinkedInText(text: string): string {
     return `\x00${index}\x00`;
   };
 
-  // Replace mentions with placeholders (preserve as-is)
-  let result = text.replace(mentionPattern, (match) => createPlaceholder(match));
+  let result = text
+    .replace(mentionPattern, createPlaceholder)
+    .replace(hashtagTemplatePattern, createPlaceholder)
+    .replace(simpleHashtagPattern, (_match, tag: string) =>
+      createPlaceholder(`{hashtag|\\#|${tag}}`)
+    );
 
-  // Replace hashtag templates with placeholders (preserve as-is)
-  result = result.replace(hashtagTemplatePattern, (match) => createPlaceholder(match));
+  result = result.replace(/[\\|{}@[\]()<>#*_~]/g, (character) => `\\${character}`);
 
-  // Convert simple hashtags to template format with escaped #
-  result = result.replace(simpleHashtagPattern, (_match, tag: string) =>
-    createPlaceholder(`{hashtag|\\#|${tag}}`)
-  );
-
-  // Escape remaining special characters (order matters: backslash first)
-  result = result
-    .replace(/\\/g, "\\\\")
-    .replace(/\|/g, "\\|")
-    .replace(/\{/g, "\\{")
-    .replace(/\}/g, "\\}")
-    .replace(/@/g, "\\@")
-    .replace(/\[/g, "\\[")
-    .replace(/\]/g, "\\]")
-    .replace(/\(/g, "\\(")
-    .replace(/\)/g, "\\)")
-    .replace(/</g, "\\<")
-    .replace(/>/g, "\\>")
-    .replace(/#/g, "\\#")
-    .replace(/\*/g, "\\*")
-    .replace(/_/g, "\\_")
-    .replace(/~/g, "\\~");
-
-  // Restore placeholders with preserved/transformed content
   // biome-ignore lint/suspicious/noControlCharactersInRegex: null chars are intentional placeholders
   result = result.replace(/\x00(\d+)\x00/g, (_match, index: string) => preserved[Number(index)]);
 

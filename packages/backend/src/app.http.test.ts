@@ -455,8 +455,9 @@ describe("createBackendApp HTTP shell", () => {
 
   it("applies JSON and CORS onto a passed Express app after caller middleware", async () => {
     const expressApp = express();
-    expressApp.use((_req, res, next) => {
+    expressApp.use((req, res, next) => {
       res.setHeader("X-Caller", "1");
+      res.setHeader("X-Unparsed", String(req.body === undefined && !req.readableEnded));
       next();
     });
     const built = createBackendApp({
@@ -468,12 +469,25 @@ describe("createBackendApp HTTP shell", () => {
       res.json({ ok: true });
     });
 
+    built.express.app.post("/echo", (req, res) => {
+      res.json(req.body);
+    });
+
     await withServer(built.express.app, async (baseUrl) => {
       const response = await fetch(`${baseUrl}/ping`, {
         headers: { Origin: WEB_ORIGIN },
       });
       expect(response.headers.get("x-caller")).toBe("1");
       expect(response.headers.get("access-control-allow-origin")).toBe(WEB_ORIGIN);
+
+      const payload = { hello: "kernel" };
+      const echo = await fetch(`${baseUrl}/echo`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Origin: WEB_ORIGIN },
+        body: JSON.stringify(payload),
+      });
+      expect(echo.headers.get("x-unparsed")).toBe("true");
+      expect(await echo.json()).toEqual(payload);
     });
   });
 

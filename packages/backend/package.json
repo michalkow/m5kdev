@@ -118,7 +118,6 @@
     "ts-jest": "catalog:",
     "tsdown": "catalog:",
     "tslib": "catalog:",
-    "tsup": "catalog:",
     "tsx": "catalog:",
     "typescript": "catalog:",
     "@trpc/server": "catalog:",

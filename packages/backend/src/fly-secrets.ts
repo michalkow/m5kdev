@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { parseArgs } from "node:util";
-import { FlyCommandError, runFlySecrets } from "./fly";
+import { runFlySecrets } from "./fly";
+import { exitWithFlyError } from "./fly-cli";
 
 function main(): void {
   const { values } = parseArgs({
@@ -21,12 +22,7 @@ function main(): void {
       env: values.env,
     });
   } catch (error) {
-    if (error instanceof FlyCommandError) {
-      if (error.message) console.error(error.message);
-      process.exit(error.exitCode);
-    }
-    console.error(error instanceof Error ? error.message : error);
-    process.exit(1);
+    exitWithFlyError(error);
   }
 }
 

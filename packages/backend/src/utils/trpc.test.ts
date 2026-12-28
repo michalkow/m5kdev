@@ -6,6 +6,7 @@ import { ExperienceRegistry } from "../experience";
 import type { BetterAuth, Session, User } from "../modules/auth/auth.lib";
 import type { UserActor } from "../modules/base/base.actor";
 import { experienceConfig } from "../test/experience.fixtures";
+import { createMemberships } from "../test/kernel-membership.fixtures";
 import { ServerError } from "./errors";
 import type { RequestContext } from "./trpc";
 import {
@@ -71,12 +72,10 @@ function createSession(overrides: Partial<Session> = {}): Session {
 }
 
 function createRequestContext(overrides: Partial<RequestContext> = {}): RequestContext {
-  const user = overrides.user ?? createUser();
-  const session = overrides.session ?? createSession();
-  const actor =
-    overrides.actor ??
-    (user && session
-      ? ({
+  const { user = createUser(), session = createSession(), ...rest } = overrides;
+  const actor: UserActor | null =
+    user && session
+      ? {
           userId: user.id,
           userRole: user.role!,
           organizationId: session.activeOrganizationId,
@@ -84,36 +83,10 @@ function createRequestContext(overrides: Partial<RequestContext> = {}): RequestC
           memberId: session.activeOrganizationMemberId,
           teamId: null,
           teamRole: null,
-        } satisfies UserActor)
-      : null);
+        }
+      : null;
 
-  return {
-    user,
-    session,
-    actor,
-    ...overrides,
-  };
-}
-
-function createMemberships(
-  members: Record<string, { id: string; role: string; userId?: string | null }>
-): MembershipLookup {
-  return {
-    findMemberByUserAndOrganization: async ({ userId, organizationId }) => {
-      const member = members[organizationId];
-      if (!member) {
-        return err(
-          new ServerError({
-            code: "NOT_FOUND",
-            layer: "repository",
-            layerName: "MembershipFixture",
-            message: "Member not found",
-          })
-        );
-      }
-      return ok({ userId, ...member });
-    },
-  };
+  return { user, session, actor, ...rest };
 }
 
 function createOrganizationCaller(memberships: MembershipLookup) {
@@ -274,11 +247,7 @@ describe("organizationProcedure", () => {
     const appRouter = router({
       whoami: userProcedure.query(({ ctx, input }) => ({ actor: ctx.actor, input })),
     });
-    const caller = createCallerFactory(appRouter)({
-      user: createUser(),
-      session: null,
-      actor: null,
-    });
+    const caller = createCallerFactory(appRouter)(createRequestContext({ session: null }));
 
     await expect(caller.whoami({ organizationId: "org-9" })).resolves.toEqual({
       actor: {
@@ -393,44 +362,21 @@ describe("trpc auth helpers", () => {
   });
 
   it("throws FORBIDDEN when a broader actor scope is required than the session allows", () => {
-    const actor = requireRequestActor(
-      createRequestContext({
-        user: createUser(),
-        session: createSession(),
-        actor: {
-          userId: "user-1",
-          userRole: "member",
-          organizationId: null,
-          organizationRole: null,
-          memberId: null,
-          teamId: null,
-          teamRole: null,
-        },
-      })
-    );
+    const ctx = createRequestContext();
+    expect(requireRequestActor(ctx).userId).toBe("user-1");
+    expectTRPCCode(() => requireRequestActor(ctx, "organization"), "FORBIDDEN");
+  });
 
-    expect(actor.userId).toBe("user-1");
-
-    expectTRPCCode(
-      () =>
-        requireRequestActor(
-          createRequestContext({
-            user: createUser(),
-            session: createSession(),
-            actor: {
-              userId: "user-1",
-              userRole: "member",
-              organizationId: null,
-              organizationRole: null,
-              memberId: null,
-              teamId: null,
-              teamRole: null,
-            },
-          }),
-          "organization"
-        ),
-      "FORBIDDEN"
-    );
+  it("denies Team scope even with a complete Organization session", () => {
+    const ctx = createRequestContext({
+      session: createSession({
+        activeOrganizationId: "org-1",
+        activeOrganizationRole: "owner",
+        activeOrganizationMemberId: "member-1",
+      }),
+    });
+    expect(requireRequestActor(ctx, "organization").memberId).toBe("member-1");
+    expectTRPCCode(() => requireRequestActor(ctx, "team"), "FORBIDDEN");
   });
 
   it("throws UNAUTHORIZED when request user access is missing", () => {

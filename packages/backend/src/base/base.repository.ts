@@ -23,12 +23,7 @@ import { ServerError } from "../utils/errors";
 import { applyPagination } from "./applyPagination";
 import { applySorting } from "./applySorting";
 import { Base } from "./base.abstract";
-import {
-  pickColumns,
-  pickTableColumns,
-  type ServerResult,
-  type ServerResultAsync,
-} from "./base.dto";
+import { pickColumns, pickTableColumns, type ServerResultAsync } from "./base.dto";
 import { createRepositoryQueryBuilder, type RepositoryQueryBuilder } from "./base.query";
 import { getConditionsFromFilters } from "./getConditionsFromFilters";
 import { getConditionsFromMatch } from "./getConditionsFromMatch";
@@ -44,9 +39,7 @@ export type TableUpdatePayload<
 > = Record<TIdKey, string> & Partial<Omit<InferSelectModel<TTable>, TIdKey>>;
 
 export class ConditionBuilder {
-  constructor(private conditions: SQL[] = []) {
-    this.conditions = conditions;
-  }
+  constructor(private conditions: SQL[] = []) {}
 
   push(condition?: SQL) {
     if (condition) this.conditions.push(condition);
@@ -74,7 +67,7 @@ export class TableConditionBuilder<
   }
 
   applyFilters({ filters }: { filters?: QueryFilters } = {}) {
-    if (filters && filters.length > 0) getConditionsFromFilters(this, filters, this.table);
+    getConditionsFromFilters(this, filters, this.table);
   }
 
   applyMatch({ match }: Pick<MatchQueryInput, "match"> = {}) {
@@ -122,7 +115,7 @@ export class BaseRepository<
   }
   throwableQuery<T>(fn: () => Promise<T>): ServerResultAsync<T> {
     return this.throwablePromise(
-      () => fn(),
+      fn,
       (error) =>
         new ServerError({
           code: "INTERNAL_SERVER_ERROR",
@@ -181,16 +174,25 @@ export class BaseRepository<
   };
 }
 
+type ReadOptions<
+  TTable extends PgTableWithColumns<any>,
+  K extends keyof InferSelectModel<TTable> & string,
+> = {
+  conditions?: TableConditionBuilder<TTable>;
+  select?: SelectedFields<PgColumn, TTable>;
+  columns?: readonly K[];
+  globalSearchColumns?: string[];
+  showDeleted?: boolean;
+};
+
 /**
- * Generic table-bound repository with typed CRUD, returning ServerResultAsync via throwableAsync.
+ * Table CRUD methods use throwableQuery to return database failures as ServerResult errors.
  *
- * Example:
- * const userRepo = new UserRepository(db, schema);
- * class UserRepository extends BaseTableRepository<typeof schema.user> {
- *   constructor(db: NodePgDatabase<typeof schema>, schema: typeof schema) {
- *     super(db, schema, schema.user);
- *   }
- * }
+ * @example
+ * class UserRepository extends BaseTableRepository<
+ *   typeof orm, typeof schema, Record<string, never>, typeof schema.users
+ * > {}
+ * const users = new UserRepository({ orm, schema, table: schema.users });
  */
 export class BaseTableRepository<
   O extends NodePgDatabase<any>,
@@ -226,46 +228,12 @@ export class BaseTableRepository<
     return super.withSortingAndPagination(query, { sort, order, page, limit }, table || this.table);
   }
 
-  async queryList<K extends keyof InferSelectModel<TTable> & string>(
-    query: QueryInput | undefined,
-    options: {
-      conditions?: TableConditionBuilder<TTable>;
-      columns: readonly K[];
-      globalSearchColumns?: string[];
-      showDeleted?: boolean;
-    },
-    tx?: O
-  ): ServerResultAsync<{ rows: Pick<InferSelectModel<TTable>, K>[]; total: number }>;
-  async queryList(
-    query?: QueryInput,
-    options?: {
-      conditions?: TableConditionBuilder<TTable>;
-      select?: SelectedFields<PgColumn, TTable>;
-      globalSearchColumns?: string[];
-      showDeleted?: boolean;
-    },
-    tx?: O
-  ): ServerResultAsync<{ rows: InferSelectModel<TTable>[]; total: number }>;
-  async queryList<K extends keyof InferSelectModel<TTable> & string>(
-    query?: QueryInput,
-    options?: {
-      conditions?: TableConditionBuilder<TTable>;
-      select?: SelectedFields<PgColumn, TTable>;
-      columns?: readonly K[];
-      globalSearchColumns?: string[];
-      showDeleted?: boolean;
-    },
-    tx?: O
-  ): ServerResultAsync<{
-    rows: InferSelectModel<TTable>[] | Pick<InferSelectModel<TTable>, K>[];
-    total: number;
-  }> {
-    type Row = InferSelectModel<TTable>;
-
-    const db = tx ?? this.orm;
-    const conditions = options?.conditions ?? this.getConditionBuilder(this.table);
-    conditions.applyFilters(query);
-
+  private prepareRead<K extends keyof InferSelectModel<TTable> & string>(
+    db: O,
+    conditions: TableConditionBuilder<TTable>,
+    query: Pick<QueryInput, "q"> | undefined,
+    options?: ReadOptions<TTable, K>
+  ) {
     if (options?.globalSearchColumns?.length) {
       const columns: PgColumn[] = [];
       for (const columnId of options.globalSearchColumns) {
@@ -291,12 +259,27 @@ export class BaseTableRepository<
         : options?.select;
 
     const whereClause = conditions.join();
-    const rowsQuery = this.withSortingAndPagination(
-      (selectForRows ? db.select(selectForRows) : db.select())
-        .from(this.table as any)
-        .where(whereClause),
-      query || {}
-    );
+    const statement = (selectForRows ? db.select(selectForRows) : db.select())
+      .from(this.table as any)
+      .where(whereClause);
+    return ok({ statement, whereClause });
+  }
+
+  private async readPage<K extends keyof InferSelectModel<TTable> & string>(
+    db: O,
+    conditions: TableConditionBuilder<TTable>,
+    query: QueryInput | MatchQueryInput | undefined,
+    options?: ReadOptions<TTable, K>
+  ): ServerResultAsync<{
+    rows: InferSelectModel<TTable>[] | Pick<InferSelectModel<TTable>, K>[];
+    total: number;
+  }> {
+    type Row = InferSelectModel<TTable>;
+    const prepared = this.prepareRead(db, conditions, query, options);
+    if (prepared.isErr()) return err(prepared.error);
+
+    const { statement, whereClause } = prepared.value;
+    const rowsQuery = this.withSortingAndPagination(statement, query || {});
     const countQuery = db
       .select({ count: count() })
       .from(this.table as any)
@@ -308,17 +291,61 @@ export class BaseTableRepository<
     });
     if (queryResult.isErr()) return err(queryResult.error);
 
-    if (options?.columns !== undefined) {
-      return ok({
-        rows: queryResult.value.rows as Pick<InferSelectModel<TTable>, K>[],
-        total: queryResult.value.totalResult?.count ?? 0,
-      });
-    }
-
     return ok({
-      rows: queryResult.value.rows as Row[],
+      rows: queryResult.value.rows as Row[] | Pick<Row, K>[],
       total: queryResult.value.totalResult?.count ?? 0,
     });
+  }
+
+  private async readFirst<K extends keyof InferSelectModel<TTable> & string>(
+    db: O,
+    conditions: TableConditionBuilder<TTable>,
+    query: QueryFindInput | MatchQueryFindInput | undefined,
+    options?: ReadOptions<TTable, K>
+  ): ServerResultAsync<InferSelectModel<TTable> | Pick<InferSelectModel<TTable>, K> | undefined> {
+    type Row = InferSelectModel<TTable>;
+    const prepared = this.prepareRead(db, conditions, query, options);
+    if (prepared.isErr()) return err(prepared.error);
+
+    const rowQuery = applyPagination(this.withSorting(prepared.value.statement, query ?? {}), 1);
+    const queryResult = await this.throwableQuery(() => rowQuery);
+    if (queryResult.isErr()) return err(queryResult.error);
+    return ok(queryResult.value[0] as Row | Pick<Row, K> | undefined);
+  }
+
+  async queryList<K extends keyof InferSelectModel<TTable> & string>(
+    query: QueryInput | undefined,
+    options: {
+      conditions?: TableConditionBuilder<TTable>;
+      columns: readonly K[];
+      globalSearchColumns?: string[];
+      showDeleted?: boolean;
+    },
+    tx?: O
+  ): ServerResultAsync<{ rows: Pick<InferSelectModel<TTable>, K>[]; total: number }>;
+  async queryList(
+    query?: QueryInput,
+    options?: {
+      conditions?: TableConditionBuilder<TTable>;
+      select?: SelectedFields<PgColumn, TTable>;
+      globalSearchColumns?: string[];
+      showDeleted?: boolean;
+    },
+    tx?: O
+  ): ServerResultAsync<{ rows: InferSelectModel<TTable>[]; total: number }>;
+  async queryList<K extends keyof InferSelectModel<TTable> & string>(
+    query?: QueryInput,
+    options?: ReadOptions<TTable, K>,
+    tx?: O
+  ): ServerResultAsync<{
+    rows: InferSelectModel<TTable>[] | Pick<InferSelectModel<TTable>, K>[];
+    total: number;
+  }> {
+    const db = tx ?? this.orm;
+    const conditions = options?.conditions ?? this.getConditionBuilder(this.table);
+    conditions.applyFilters(query);
+
+    return this.readPage(db, conditions, query, options);
   }
 
   async queryFind<K extends keyof InferSelectModel<TTable> & string>(
@@ -343,64 +370,14 @@ export class BaseTableRepository<
   ): ServerResultAsync<InferSelectModel<TTable> | undefined>;
   async queryFind<K extends keyof InferSelectModel<TTable> & string>(
     query?: QueryFindInput,
-    options?: {
-      conditions?: TableConditionBuilder<TTable>;
-      select?: SelectedFields<PgColumn, TTable>;
-      columns?: readonly K[];
-      globalSearchColumns?: string[];
-      showDeleted?: boolean;
-    },
+    options?: ReadOptions<TTable, K>,
     tx?: O
   ): ServerResultAsync<InferSelectModel<TTable> | Pick<InferSelectModel<TTable>, K> | undefined> {
-    type Row = InferSelectModel<TTable>;
-
     const db = tx ?? this.orm;
     const conditions = options?.conditions ?? this.getConditionBuilder(this.table);
     conditions.applyFilters(query);
 
-    if (options?.globalSearchColumns?.length) {
-      const columns: PgColumn[] = [];
-      for (const columnId of options.globalSearchColumns) {
-        const column = this.table[columnId as keyof TTable] as PgColumn | undefined;
-        if (!column) {
-          return this.error(
-            "BAD_REQUEST",
-            `Column ${columnId} not found in table ${this.table.name}`
-          );
-        }
-        columns.push(column);
-      }
-      conditions.applyGlobalSearch(query?.q, columns);
-    }
-
-    if (this.table.deletedAt && !options?.showDeleted) {
-      conditions.push(isNull(this.table.deletedAt));
-    }
-
-    const selectForRow =
-      options?.columns !== undefined
-        ? pickTableColumns(this.table, options.columns)
-        : options?.select;
-
-    const whereClause = conditions.join();
-    const rowQuery = applyPagination(
-      this.withSorting(
-        (selectForRow ? db.select(selectForRow) : db.select())
-          .from(this.table as any)
-          .where(whereClause),
-        query ?? {}
-      ),
-      1
-    );
-
-    const queryResult = await this.throwableQuery(() => rowQuery);
-    if (queryResult.isErr()) return err(queryResult.error);
-
-    if (options?.columns !== undefined) {
-      return ok((queryResult.value as Pick<InferSelectModel<TTable>, K>[])[0]);
-    }
-
-    return ok((queryResult.value as Row[])[0]);
+    return this.readFirst(db, conditions, query, options);
   }
 
   async matchList<K extends keyof InferSelectModel<TTable> & string>(
@@ -425,78 +402,18 @@ export class BaseTableRepository<
   ): ServerResultAsync<{ rows: InferSelectModel<TTable>[]; total: number }>;
   async matchList<K extends keyof InferSelectModel<TTable> & string>(
     query?: MatchQueryInput,
-    options?: {
-      conditions?: TableConditionBuilder<TTable>;
-      select?: SelectedFields<PgColumn, TTable>;
-      columns?: readonly K[];
-      globalSearchColumns?: string[];
-      showDeleted?: boolean;
-    },
+    options?: ReadOptions<TTable, K>,
     tx?: O
   ): ServerResultAsync<{
     rows: InferSelectModel<TTable>[] | Pick<InferSelectModel<TTable>, K>[];
     total: number;
   }> {
-    type Row = InferSelectModel<TTable>;
-
     const db = tx ?? this.orm;
     const conditions = options?.conditions ?? this.getConditionBuilder(this.table);
     const applied = conditions.applyMatch(query);
     if (applied.isErr()) return this.error("BAD_REQUEST", applied.error);
 
-    if (options?.globalSearchColumns?.length) {
-      const columns: PgColumn[] = [];
-      for (const columnId of options.globalSearchColumns) {
-        const column = this.table[columnId as keyof TTable] as PgColumn | undefined;
-        if (!column) {
-          return this.error(
-            "BAD_REQUEST",
-            `Column ${columnId} not found in table ${this.table.name}`
-          );
-        }
-        columns.push(column);
-      }
-      conditions.applyGlobalSearch(query?.q, columns);
-    }
-
-    if (this.table.deletedAt && !options?.showDeleted) {
-      conditions.push(isNull(this.table.deletedAt));
-    }
-
-    const selectForRows =
-      options?.columns !== undefined
-        ? pickTableColumns(this.table, options.columns)
-        : options?.select;
-
-    const whereClause = conditions.join();
-    const rowsQuery = this.withSortingAndPagination(
-      (selectForRows ? db.select(selectForRows) : db.select())
-        .from(this.table as any)
-        .where(whereClause),
-      query || {}
-    );
-    const countQuery = db
-      .select({ count: count() })
-      .from(this.table as any)
-      .where(whereClause);
-
-    const queryResult = await this.throwableQuery(async () => {
-      const [rows, [totalResult]] = await Promise.all([rowsQuery, countQuery]);
-      return { rows, totalResult };
-    });
-    if (queryResult.isErr()) return err(queryResult.error);
-
-    if (options?.columns !== undefined) {
-      return ok({
-        rows: queryResult.value.rows as Pick<InferSelectModel<TTable>, K>[],
-        total: queryResult.value.totalResult?.count ?? 0,
-      });
-    }
-
-    return ok({
-      rows: queryResult.value.rows as Row[],
-      total: queryResult.value.totalResult?.count ?? 0,
-    });
+    return this.readPage(db, conditions, query, options);
   }
 
   async matchFind<K extends keyof InferSelectModel<TTable> & string>(
@@ -521,65 +438,15 @@ export class BaseTableRepository<
   ): ServerResultAsync<InferSelectModel<TTable> | undefined>;
   async matchFind<K extends keyof InferSelectModel<TTable> & string>(
     query?: MatchQueryFindInput,
-    options?: {
-      conditions?: TableConditionBuilder<TTable>;
-      select?: SelectedFields<PgColumn, TTable>;
-      columns?: readonly K[];
-      globalSearchColumns?: string[];
-      showDeleted?: boolean;
-    },
+    options?: ReadOptions<TTable, K>,
     tx?: O
   ): ServerResultAsync<InferSelectModel<TTable> | Pick<InferSelectModel<TTable>, K> | undefined> {
-    type Row = InferSelectModel<TTable>;
-
     const db = tx ?? this.orm;
     const conditions = options?.conditions ?? this.getConditionBuilder(this.table);
     const applied = conditions.applyMatch(query);
     if (applied.isErr()) return this.error("BAD_REQUEST", applied.error);
 
-    if (options?.globalSearchColumns?.length) {
-      const columns: PgColumn[] = [];
-      for (const columnId of options.globalSearchColumns) {
-        const column = this.table[columnId as keyof TTable] as PgColumn | undefined;
-        if (!column) {
-          return this.error(
-            "BAD_REQUEST",
-            `Column ${columnId} not found in table ${this.table.name}`
-          );
-        }
-        columns.push(column);
-      }
-      conditions.applyGlobalSearch(query?.q, columns);
-    }
-
-    if (this.table.deletedAt && !options?.showDeleted) {
-      conditions.push(isNull(this.table.deletedAt));
-    }
-
-    const selectForRow =
-      options?.columns !== undefined
-        ? pickTableColumns(this.table, options.columns)
-        : options?.select;
-
-    const whereClause = conditions.join();
-    const rowQuery = applyPagination(
-      this.withSorting(
-        (selectForRow ? db.select(selectForRow) : db.select())
-          .from(this.table as any)
-          .where(whereClause),
-        query ?? {}
-      ),
-      1
-    );
-
-    const queryResult = await this.throwableQuery(() => rowQuery);
-    if (queryResult.isErr()) return err(queryResult.error);
-
-    if (options?.columns !== undefined) {
-      return ok((queryResult.value as Pick<InferSelectModel<TTable>, K>[])[0]);
-    }
-
-    return ok((queryResult.value as Row[])[0]);
+    return this.readFirst(db, conditions, query, options);
   }
 
   async findById(id: string, tx?: O): ServerResultAsync<InferSelectModel<TTable> | undefined>;
@@ -605,11 +472,7 @@ export class BaseTableRepository<
     });
     if (rowsResult.isErr()) return err(rowsResult.error);
 
-    if (columns !== undefined) {
-      return ok((rowsResult.value as Pick<InferSelectModel<TTable>, K>[])[0]);
-    }
-
-    return ok((rowsResult.value as Row[])[0]);
+    return ok(rowsResult.value[0] as Row | Pick<Row, K> | undefined);
   }
 
   async findManyById(
@@ -677,32 +540,33 @@ export class BaseTableRepository<
     return ok(rowsResult.value as unknown as Row[]);
   }
 
-  async update(
-    data: TableUpdatePayload<TTable, TIdKey>,
-    tx?: O
-  ): ServerResultAsync<InferSelectModel<TTable>> {
-    const db = tx ?? this.orm;
-    type Row = InferSelectModel<TTable>;
-
-    const single = data as Record<string, unknown>;
-    const id = String(single[this.idKey]);
-    const { [this.idKey]: _removed, ...rest } = single;
-    const update = rest;
-    if (this.table.updatedAt) (update as any).updatedAt = new Date();
+  private async updateRow(
+    db: O,
+    data: TableUpdatePayload<TTable, TIdKey>
+  ): ServerResultAsync<InferSelectModel<TTable> | undefined> {
+    const { [this.idKey]: id, ...values } = data;
+    const update: Record<string, unknown> = values;
+    if (this.table.updatedAt) update.updatedAt = new Date();
 
     const rowsResult = await this.throwableQuery(() =>
       db
         .update(this.table as any)
-        .set(update as unknown as Partial<InferInsertModel<TTable>>)
-        .where(eq(this.idColumn as PgColumn, id))
+        .set(update as Partial<InferInsertModel<TTable>>)
+        .where(eq(this.idColumn, String(id)))
         .returning()
     );
     if (rowsResult.isErr()) return err(rowsResult.error);
+    return ok(rowsResult.value[0] as InferSelectModel<TTable> | undefined);
+  }
 
-    const rows = rowsResult.value as unknown as Row[];
-    const [row] = rows;
-    if (!row) return this.error("NOT_FOUND");
-    return ok(row) as ServerResult<Row>;
+  async update(
+    data: TableUpdatePayload<TTable, TIdKey>,
+    tx?: O
+  ): ServerResultAsync<InferSelectModel<TTable>> {
+    const result = await this.updateRow(tx ?? this.orm, data);
+    if (result.isErr()) return err(result.error);
+    if (!result.value) return this.error("NOT_FOUND");
+    return ok(result.value);
   }
 
   async updateMany(
@@ -710,34 +574,13 @@ export class BaseTableRepository<
     tx?: O
   ): ServerResultAsync<Array<InferSelectModel<TTable>>> {
     const db = tx ?? this.orm;
-    type Row = InferSelectModel<TTable>;
-
-    if (data.length === 0) {
-      return ok<Row[]>([]);
-    }
-
-    const results: Row[] = [];
+    const results: InferSelectModel<TTable>[] = [];
     for (const item of data) {
-      const record = item as Record<string, unknown>;
-      const id = String(record[this.idKey]);
-      const { [this.idKey]: _removed, ...rest } = record;
-      const update = rest;
-      if (this.table.updatedAt) (update as any).updatedAt = new Date();
-
-      const rowsResult = await this.throwableQuery(() =>
-        db
-          .update(this.table as any)
-          .set(update as unknown as Partial<InferInsertModel<TTable>>)
-          .where(eq(this.idColumn as PgColumn, id))
-          .returning()
-      );
-      if (rowsResult.isErr()) return err(rowsResult.error);
-
-      const rows = rowsResult.value as unknown as Row[];
-      if (rows[0]) results.push(rows[0]);
+      const result = await this.updateRow(db, item);
+      if (result.isErr()) return err(result.error);
+      if (result.value) results.push(result.value);
     }
-
-    return ok(results) as ServerResult<Row[]>;
+    return ok(results);
   }
 
   async softDeleteById(id: string, tx?: O): ServerResultAsync<{ id: string }> {

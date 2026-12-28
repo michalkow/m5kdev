@@ -6,6 +6,7 @@ import { err, ok } from "neverthrow";
 import type { z } from "zod";
 import type { ServerError } from "../utils/errors";
 import type { logger } from "../utils/logger";
+import { normalizeServerResult } from "../utils/result";
 import { serializeSpanValue, withSpan } from "../utils/telemetry";
 import type { Base } from "./base.abstract";
 import {
@@ -594,24 +595,6 @@ const DEFAULT_CONTEXT_FILTER_INCLUDE = [
   "user",
 ] as const satisfies readonly ServiceProcedureContextFilterScope[];
 
-function isServerResult<T>(value: unknown): value is ServerResult<T> {
-  return (
-    typeof value === "object" &&
-    value !== null &&
-    "isErr" in value &&
-    typeof (value as { isErr: unknown }).isErr === "function" &&
-    "isOk" in value &&
-    typeof (value as { isOk: unknown }).isOk === "function"
-  );
-}
-
-async function normalizeProcedureResult<T>(
-  result: ServiceProcedureResultLike<T>
-): Promise<ServerResult<T>> {
-  const resolved = await result;
-  return isServerResult<T>(resolved) ? resolved : ok(resolved);
-}
-
 function addProcedureContext<T>(result: ServerResult<T>, procedure: string): ServerResult<T> {
   if (result.isErr()) {
     result.error.addContext({ procedure });
@@ -743,7 +726,7 @@ function createNamedStep<
     stage,
     stepName,
     run: async (args) =>
-      normalizeProcedureResult(
+      normalizeServerResult(
         step(args as ServiceProcedureArgs<TInput, TCtx, Repositories, Services, State>)
       ),
   };
@@ -768,7 +751,7 @@ function createLoadResourceStep<
     stage: "use",
     stepName,
     run: async (args) => {
-      const normalized = await normalizeProcedureResult(
+      const normalized = await normalizeServerResult(
         step(args as ServiceProcedureArgs<TInput, TCtx, Repositories, Services, State>)
       );
       if (normalized.isErr()) {
@@ -821,7 +804,7 @@ function createAddMatchStep<
       const typedArgs = args as ServiceProcedureArgs<TInput, TCtx, Repositories, Services, State>;
       const input = typedArgs.input as TInput & { match?: QueryMatch };
       const match = input.match ?? {};
-      const normalized = await normalizeProcedureResult(resolve({ ...typedArgs, match }));
+      const normalized = await normalizeServerResult(resolve({ ...typedArgs, match }));
       if (normalized.isErr()) {
         return normalized;
       }
@@ -848,7 +831,7 @@ function createAddFiltersStep<
     stepName: "addFilters",
     run: async (args) => {
       const typedArgs = args as ServiceProcedureArgs<TInput, TCtx, Repositories, Services, State>;
-      const normalized = await normalizeProcedureResult(resolve(typedArgs));
+      const normalized = await normalizeServerResult(resolve(typedArgs));
       if (normalized.isErr()) {
         return normalized;
       }
@@ -912,7 +895,7 @@ function createAccessStep<
         if (host.checkPermission(actor.value, action, undefined, grants, permissionOptions)) {
           return ok(undefined);
         }
-        const resolved = await normalizeProcedureResult(source(typedArgs));
+        const resolved = await normalizeServerResult(source(typedArgs));
         if (resolved.isErr()) return resolved;
         entities = resolved.value;
       } else {
@@ -1032,7 +1015,7 @@ function createProcedureHandler<
                 attributes: { input: serializeSpanValue(currentInput) },
               },
               () =>
-                normalizeProcedureResult(
+                normalizeServerResult(
                   handler({
                     input: currentInput as TInput,
                     ctx: typedCtx as TCtx,
