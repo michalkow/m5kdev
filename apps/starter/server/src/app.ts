@@ -75,8 +75,8 @@ const redisUrl = requireEnvValue("REDIS_URL", { localDefault: "redis://127.0.0.1
 // m5k:workflows:end
 const resendApiKey = process.env.RESEND_API_KEY;
 const enableWaitlist = process.env.VITE_ENABLE_WAITLIST === "true";
-
 // m5k:ai:start
+
 const conversationMemory = createMemoryPersistence(conversationPersistence);
 const openrouter = createOpenRouter({ apiKey: process.env.OPENROUTER_API_KEY ?? "" });
 // m5k:ai:end
