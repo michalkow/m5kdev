@@ -1,3 +1,4 @@
+import { and, eq, type SQL, sql } from "drizzle-orm";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import { err, ok } from "neverthrow";
 import type { ServerResultAsync } from "../base/base.dto";
@@ -15,65 +16,51 @@ export class WebhookRepository extends BaseTableRepository<
   Record<string, never>,
   Schema["webhook"]
 > {
-  async completed(id: string, payload: unknown, tx?: Orm): ServerResultAsync<void> {
-    const webhook = await this.findById(id, tx);
-    if (webhook.isErr()) return err(webhook.error);
-    if (!webhook.value) return this.error("NOT_FOUND");
-    if (webhook.value.status !== WEBHOOK_STATUS_ENUM.WAITING) {
-      return this.error("CONFLICT", "Inbound callback is not waiting");
-    }
-
-    const updateResult = await this.update(
-      {
-        id,
-        status: WEBHOOK_STATUS_ENUM.COMPLETED,
-        payload,
-      },
-      tx
-    );
-    if (updateResult.isErr()) return err(updateResult.error);
-
-    return ok();
+  completed(id: string, payload: unknown, tx?: Orm): ServerResultAsync<void> {
+    return this.settle(id, { status: WEBHOOK_STATUS_ENUM.COMPLETED, payload }, tx);
   }
 
-  async timeout(id: string, tx?: Orm): ServerResultAsync<void> {
-    const webhook = await this.findById(id, tx);
-    if (webhook.isErr()) return err(webhook.error);
-    if (!webhook.value) return this.error("NOT_FOUND");
-
-    const updateResult = await this.update(
+  timeout(id: string, tx?: Orm): ServerResultAsync<void> {
+    return this.settle(
+      id,
       {
-        id,
         status: WEBHOOK_STATUS_ENUM.TIMEOUT,
-        error: `Timeout of ${webhook.value.timeoutSec} seconds reached`,
+        error: sql`'Timeout of ' || ${this.table.timeoutSec} || ' seconds reached'`,
       },
       tx
     );
-    if (updateResult.isErr()) return err(updateResult.error);
-
-    return ok();
   }
 
-  async registerError(
+  registerError(
     id: string,
     status: "ERROR_CALLBACK" | "ERROR_DATA",
     error: string,
     tx?: Orm
   ): ServerResultAsync<void> {
-    const webhook = await this.findById(id, tx);
-    if (webhook.isErr()) return err(webhook.error);
-    if (!webhook.value) return this.error("NOT_FOUND");
+    return this.settle(id, { status, error }, tx);
+  }
 
-    const updateResult = await this.update(
-      {
-        id,
-        status,
-        error,
-      },
-      tx
+  private async settle(
+    id: string,
+    change:
+      | { status: "COMPLETED"; payload: unknown }
+      | { status: "TIMEOUT" | "ERROR_CALLBACK" | "ERROR_DATA"; error: string | SQL },
+    tx?: Orm
+  ): ServerResultAsync<void> {
+    const result = await this.throwableQuery(() =>
+      (tx ?? this.orm)
+        .update(this.table)
+        .set({ ...change, updatedAt: new Date() })
+        .where(and(eq(this.table.id, id), eq(this.table.status, WEBHOOK_STATUS_ENUM.WAITING)))
+        .returning({ id: this.table.id })
     );
-    if (updateResult.isErr()) return err(updateResult.error);
+    if (result.isErr()) return err(result.error);
+    if (result.value.length) return ok();
 
-    return ok();
+    const current = await this.findById(id, tx);
+    if (current.isErr()) return err(current.error);
+    return current.value
+      ? this.error("CONFLICT", "Inbound callback is not waiting")
+      : this.error("NOT_FOUND");
   }
 }

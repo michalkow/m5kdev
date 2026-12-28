@@ -82,54 +82,45 @@ export class WebhookService extends BaseService<{ webhook: WebhookRepository }, 
     });
     if (webhook.isErr()) return err(webhook.error);
 
-    const url = `${origin.value}${this.normalizedMountPath()}/${webhook.value.id}?token=${encodeURIComponent(credential.value)}`;
+    const { id, createdAt } = webhook.value;
+    const url = `${origin.value}${this.normalizedMountPath()}/${id}?token=${encodeURIComponent(credential.value)}`;
     try {
       await callback(url);
     } catch (error) {
-      await this.repository.webhook.registerError(
-        webhook.value.id,
+      const failure = await this.repository.webhook.registerError(
+        id,
         WEBHOOK_STATUS_ENUM.ERROR_CALLBACK,
-        JSON.stringify(error)
+        "Error callback failed"
       );
-      return this.error("INTERNAL_SERVER_ERROR", "Error callback failed", { cause: error });
+      if (failure.isOk()) {
+        return this.error("INTERNAL_SERVER_ERROR", "Error callback failed", { cause: error });
+      }
+      if (failure.error.code !== "CONFLICT") return err(failure.error);
     }
 
-    const startTime = new Date(webhook.value.createdAt).getTime();
-    const endTime = startTime + timeoutSec * 1000;
-
-    const poll = async (): Promise<ServerResult<T> | undefined> => {
-      const currentTime = Date.now();
-      if (currentTime > endTime) {
-        await this.repository.webhook.timeout(webhook.value.id);
-        return this.error("GATEWAY_TIMEOUT", "Wait for request timeout");
-      }
-      const result = await this.repository.webhook.findById(webhook.value.id);
+    const deadline = new Date(createdAt).getTime() + timeoutSec * 1000;
+    for (;;) {
+      const result = await this.repository.webhook.findById(id);
       if (result.isErr()) return err(result.error);
       if (!result.value) {
         return this.error("INTERNAL_SERVER_ERROR", "Wait for request failed: cannot find webhook");
       }
       const { status, payload } = result.value;
-      if (status === "COMPLETED") {
-        const data = payload as T;
-        return ok(data);
-      }
-      if (status !== "WAITING") {
+      if (status === "COMPLETED") return ok(payload as T);
+      if (status === "TIMEOUT") return this.error("GATEWAY_TIMEOUT", "Wait for request timeout");
+      if (status !== "WAITING")
         return this.error("INTERNAL_SERVER_ERROR", "Wait for request failed");
+
+      const remaining = deadline - Date.now();
+      if (remaining > 0) {
+        await new Promise((resolve) => setTimeout(resolve, Math.min(remaining, 1000)));
+        continue;
       }
-      return undefined;
-    };
-
-    const immediate = await poll();
-    if (immediate) return immediate;
-
-    return await new Promise<ServerResult<T>>((resolve) => {
-      const intervalId = setInterval(async () => {
-        const next = await poll();
-        if (!next) return;
-        clearInterval(intervalId);
-        resolve(next);
-      }, 1000);
-    });
+      const timeout = await this.repository.webhook.timeout(id);
+      if (timeout.isOk()) return this.error("GATEWAY_TIMEOUT", "Wait for request timeout");
+      if (timeout.error.code !== "CONFLICT") return err(timeout.error);
+      // A concurrent delivery won. Read its committed result on the next iteration.
+    }
   }
 
   private mintCredential(options?: WaitForRequestOptions): ServerResult<string> {

@@ -67,6 +67,51 @@ describe("WebhookService.waitForRequest mint", () => {
     await client.end();
   });
 
+  it.each(["deadline", "provider failure"])(
+    "keeps a completed response after %s",
+    async (reason) => {
+      const service = createService(client);
+      const result = await service.waitForRequest(async (url) => {
+        const { id } = parseCallbackUrl(url);
+        (await service.completed(id, { accepted: true }))._unsafeUnwrap();
+        if (reason === "provider failure") throw new Error("late failure");
+        await new Promise((resolve) => setTimeout(resolve, 5));
+      }, 0);
+      expect(result._unsafeUnwrap()).toEqual({ accepted: true });
+    }
+  );
+
+  it("accepts just one concurrent terminal write", async () => {
+    const repository = new WebhookRepository({
+      orm: drizzle(client, { schema }),
+      schema,
+      table: webhook,
+    });
+    const { id } = (await repository.create({ timeoutSec: 60 }))._unsafeUnwrap();
+    const results = await Promise.all([
+      repository.completed(id, "first"),
+      repository.completed(id, "second"),
+      repository.timeout(id),
+      repository.registerError(id, "ERROR_CALLBACK", "late failure"),
+    ]);
+    expect(results.filter((result) => result.isOk())).toHaveLength(1);
+    expect(results.flatMap((result) => (result.isErr() ? [result.error.code] : []))).toEqual([
+      "CONFLICT",
+      "CONFLICT",
+      "CONFLICT",
+    ]);
+  });
+
+  it("records an unanswered deadline and rejects later deliveries", async () => {
+    const service = createService(client);
+    let id = "";
+    const result = await service.waitForRequest((url) => {
+      id = parseCallbackUrl(url).id;
+    }, 0);
+    expect(result._unsafeUnwrapErr().code).toBe("GATEWAY_TIMEOUT");
+    expect((await service.completed(id, {}))._unsafeUnwrapErr().code).toBe("CONFLICT");
+  });
+
   it("preserves JSON-looking strings as strings rather than reparsing payloads", async () => {
     const service = createService(client);
     const result = await service.waitForRequest<string>(async (url) => {
