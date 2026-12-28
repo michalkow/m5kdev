@@ -1,6 +1,6 @@
 import { ok } from "neverthrow";
 import { createServiceActor } from "../../../base/base.actor";
-import type { ServerEventBus } from "../../../base/server-event";
+import { adminCtx, createFakeBus } from "../../../test/auth.fixtures";
 import type { EmailService } from "../../email/email.service";
 import { defaultAuthGrants } from "../auth.grants";
 import type {
@@ -14,24 +14,6 @@ import { AuthService } from "../auth.service";
 
 const CLAIM_ID = "claim-1";
 const USER_ID = "user-provisioned";
-
-function createFakeBus(): ServerEventBus {
-  return {
-    emit() {},
-    batchEmit() {},
-    attach() {},
-    close() {},
-  };
-}
-
-function adminCtx() {
-  return {
-    actor: createServiceActor({
-      userId: "admin-1",
-      userRole: "admin",
-    }),
-  } as never;
-}
 
 function userCtx() {
   return {
@@ -60,16 +42,8 @@ describe("AuthService Account claim", () => {
     queryList?: AuthAccountClaimRepository["queryList"];
     findPendingAccountClaimForUser?: AuthAccountClaimRepository["findPendingAccountClaimForUser"];
     acceptAccountClaim?: AuthAccountClaimRepository["acceptAccountClaim"];
-  }): {
-    auth: AuthService;
-    waitlist: AuthWaitlistRepository;
-  } {
-    const waitlist = {
-      createAccountClaimCode: jest.fn(),
-      queryList: jest.fn(),
-      findPendingAccountClaimForUser: jest.fn(),
-      acceptAccountClaim: jest.fn(),
-    } as unknown as AuthWaitlistRepository;
+  }) {
+    const waitlist = { queryList: jest.fn() };
     const auth = new AuthService(
       {
         accountClaim: {
@@ -85,7 +59,7 @@ describe("AuthService Account claim", () => {
           hasCredentialPassword: jest.fn().mockResolvedValue(ok(false)),
         } as unknown as AuthUserRepository,
         invitation: {} as AuthInvitationRepository,
-        waitlist,
+        waitlist: waitlist as unknown as AuthWaitlistRepository,
         organization: {} as AuthOrganizationRepository,
       },
       { email: {} as EmailService },
@@ -97,13 +71,12 @@ describe("AuthService Account claim", () => {
 
   it("creates an Account claim without a Waitlist type discriminator", async () => {
     const createAccountClaimCode = jest.fn().mockResolvedValue(ok(pendingClaim));
-    const { auth, waitlist } = createAuth({ createAccountClaimCode });
+    const { auth } = createAuth({ createAccountClaimCode });
 
     const result = await auth.createAccountClaimCode({ userId: USER_ID }, adminCtx());
 
     expect(result.isOk()).toBe(true);
     expect(createAccountClaimCode).toHaveBeenCalledWith({ userId: USER_ID });
-    expect(waitlist.createAccountClaimCode).not.toHaveBeenCalled();
   });
 
   it("lists Account claims from the Account claim table, not Waitlist type", async () => {
@@ -125,19 +98,18 @@ describe("AuthService Account claim", () => {
   it("reads and accepts the pending Account claim without Waitlist type", async () => {
     const findPendingAccountClaimForUser = jest.fn().mockResolvedValue(ok(pendingClaim));
     const acceptAccountClaim = jest.fn().mockResolvedValue(ok({ status: true }));
-    const { auth, waitlist } = createAuth({
+    const { auth } = createAuth({
       findPendingAccountClaimForUser,
       acceptAccountClaim,
     });
 
     const status = await auth.getMyAccountClaimStatus(undefined, userCtx());
-    const accepted = await auth.acceptMyAccountClaim(undefined, userCtx());
+    if (status.isErr()) throw status.error;
+    expect(status.value).toMatchObject({ id: CLAIM_ID, hasPassword: false });
 
-    expect(status.isOk()).toBe(true);
-    expect(accepted.isOk()).toBe(true);
+    const accepted = await auth.acceptMyAccountClaim(undefined, userCtx());
+    expect(accepted).toEqual(ok({ status: true }));
     expect(findPendingAccountClaimForUser).toHaveBeenCalledWith(USER_ID);
     expect(acceptAccountClaim).toHaveBeenCalledWith(USER_ID, undefined, CLAIM_ID);
-    expect(waitlist.findPendingAccountClaimForUser).not.toHaveBeenCalled();
-    expect(waitlist.acceptAccountClaim).not.toHaveBeenCalled();
   });
 });

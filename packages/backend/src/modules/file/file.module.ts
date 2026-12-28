@@ -156,11 +156,7 @@ export class FileModule extends BaseModule<
         const result = await services.file.purgeExpired();
         if (result.isErr()) throw result.error;
       });
-    const handler = definition._handler;
-    if (!handler) {
-      throw new Error(`${FILE_PURGE_CRON_NAME} cron is missing a handler`);
-    }
-    workflow.registry.register(definition, handler);
+    workflow.registry.registerService({ definition });
   }
 
   override express({

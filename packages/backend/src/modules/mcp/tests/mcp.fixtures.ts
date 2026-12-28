@@ -1,7 +1,6 @@
 import { drizzle } from "drizzle-orm/node-postgres";
 import type { Pool } from "pg";
 import { prepareExperienceTables } from "../../../test/experience.fixtures";
-import { createTestPool } from "../../../test/postgresql";
 import * as authTables from "../../auth/auth.db";
 import { AuthOrganizationRepository, AuthUserRepository } from "../../auth/auth.repository";
 import { mcpAllowlistEntries } from "../mcp.db";
@@ -24,69 +23,21 @@ export const mcpTestSchema = {
 };
 
 export async function createMcpTables(client: Pool): Promise<void> {
-  const namespace = await prepareExperienceTables(client, { users: authTables.users });
+  const namespace = await prepareExperienceTables(client, {
+    users: authTables.users,
+    organizations: authTables.organizations,
+    members: authTables.members,
+    invitations: authTables.invitations,
+    mcpAllowlistEntries,
+  });
   await client.query(`
-    CREATE TABLE "${namespace}".organizations (
-      id TEXT PRIMARY KEY NOT NULL,
-      name TEXT NOT NULL,
-      slug TEXT UNIQUE,
-      logo TEXT,
-      type TEXT,
-      parent_id TEXT,
-      created_at TIMESTAMPTZ NOT NULL,
-      onboarding INTEGER,
-      preferences JSONB DEFAULT '{}',
-      metadata JSONB DEFAULT '{}',
-      flags TEXT[] DEFAULT '{}',
-      locale TEXT,
-      currency TEXT,
-      stripe_customer_id TEXT UNIQUE,
-      stripe_sandbox_customer_id TEXT UNIQUE,
-      billing_exempt BOOLEAN NOT NULL DEFAULT false,
-      allow_cardless_trial BOOLEAN NOT NULL DEFAULT false,
-      cardless_trial_consumed JSONB DEFAULT '{}',
-      closed_at TIMESTAMPTZ
-    );
-  `);
-  await client.query(`
-    CREATE TABLE "${namespace}".members (
-      id TEXT PRIMARY KEY NOT NULL,
-      organization_id TEXT NOT NULL REFERENCES "${namespace}".organizations(id),
-      user_id TEXT REFERENCES "${namespace}".users(id),
-      email TEXT,
-      name TEXT NOT NULL DEFAULT '',
-      image TEXT,
-      role TEXT NOT NULL,
-      created_at TIMESTAMPTZ NOT NULL,
-      deleted_at TIMESTAMPTZ,
-      preferences JSONB DEFAULT '{}',
-      metadata JSONB DEFAULT '{}',
-      onboarding INTEGER,
-      flags TEXT[] DEFAULT '{}'
-    );
-  `);
-  await client.query(`
-    CREATE TABLE "${namespace}".invitations (
-      id TEXT PRIMARY KEY NOT NULL,
-      organization_id TEXT NOT NULL,
-      member_id TEXT,
-      email TEXT NOT NULL,
-      role TEXT,
-      status TEXT NOT NULL,
-      created_at TIMESTAMPTZ NOT NULL,
-      expires_at TIMESTAMPTZ NOT NULL,
-      inviter_id TEXT NOT NULL
-    );
-  `);
-  await client.query(`
-    CREATE TABLE "${namespace}".mcp_allowlist_entries (
-      id TEXT PRIMARY KEY NOT NULL,
-      oauth_client_id TEXT NOT NULL,
-      user_id TEXT NOT NULL REFERENCES "${namespace}".users(id),
-      organization_id TEXT NOT NULL REFERENCES "${namespace}".organizations(id),
-      created_at TIMESTAMPTZ NOT NULL,
-      UNIQUE (oauth_client_id, user_id, organization_id)
-    );
+    ALTER TABLE "${namespace}".members
+      ADD FOREIGN KEY (organization_id) REFERENCES "${namespace}".organizations(id),
+      ADD FOREIGN KEY (user_id) REFERENCES "${namespace}".users(id);
+    ALTER TABLE "${namespace}".mcp_allowlist_entries
+      ADD FOREIGN KEY (user_id) REFERENCES "${namespace}".users(id),
+      ADD FOREIGN KEY (organization_id) REFERENCES "${namespace}".organizations(id),
+      ADD UNIQUE (oauth_client_id, user_id, organization_id);
   `);
 }
 
@@ -178,6 +129,4 @@ export function createMcpService(client: Pool): {
   };
 }
 
-export function createMcpTestPool(): Pool {
-  return createTestPool();
-}
+export { createTestPool as createMcpTestPool } from "../../../test/postgresql";

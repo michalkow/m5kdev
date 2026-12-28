@@ -112,6 +112,8 @@ it("demotes an explicit model for five fresh calls, then probes it in declared p
     "primary",
     "primary",
   ]);
+  expect(ends).toHaveLength(calls.length);
+  expect(ends.at(-1)).toMatchObject({ status: "succeeded" });
   expect(ends.at(-1)?.cost).toBeUndefined();
   expect(ends.at(-1)?.totalTokens).toBeUndefined();
 });
@@ -138,12 +140,14 @@ it("admits different subjects independently inside one tool and scopes standalon
       expect(models.current().id).not.toBe(outer.id);
       expect(models.current().attribution).toEqual(bob);
     });
+    const saves: unknown[] = [];
     const memory = Object.assign(Object.create(null), {
       async saveMessages() {
-        expect(models.current().attribution).toEqual(bob);
+        saves.push(models.current().attribution);
       },
     });
     await models.saveMemoryMessages(bob, memory, []);
+    expect(saves).toEqual([bob]);
     expect(models.current()).toBe(outer);
   });
   expect(admissions).toEqual([alice, bob]);

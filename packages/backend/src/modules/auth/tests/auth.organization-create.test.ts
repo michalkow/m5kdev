@@ -1,6 +1,3 @@
-import fs from "node:fs/promises";
-import os from "node:os";
-import path from "node:path";
 import { eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/node-postgres";
 import type { Pool } from "pg";
@@ -16,96 +13,36 @@ import {
   OrganizationCurrencyError,
 } from "../auth.utils";
 
-async function createTables(client: Pool): Promise<void> {
-  const namespace = await prepareExperienceTables(client, { users: auth.users });
+let client: Pool;
+
+beforeEach(async () => {
+  client = createTestPool();
+  const namespace = await prepareExperienceTables(client, {
+    users: auth.users,
+    organizations: auth.organizations,
+    members: auth.members,
+    sessions: auth.sessions,
+    invitations: auth.invitations,
+  });
   await client.query(`
-    CREATE TABLE "${namespace}".organizations (
-      id TEXT PRIMARY KEY NOT NULL,
-      name TEXT NOT NULL,
-      slug TEXT UNIQUE,
-      logo TEXT,
-      type TEXT,
-      parent_id TEXT,
-      created_at TIMESTAMPTZ NOT NULL,
-      onboarding INTEGER,
-      preferences JSONB DEFAULT '{}',
-      metadata JSONB DEFAULT '{}',
-      flags TEXT[] DEFAULT '{}',
-      locale TEXT,
-      currency TEXT,
-      stripe_customer_id TEXT UNIQUE,
-      stripe_sandbox_customer_id TEXT UNIQUE,
-      billing_exempt BOOLEAN NOT NULL DEFAULT false,
-      allow_cardless_trial BOOLEAN NOT NULL DEFAULT false,
-      cardless_trial_consumed JSONB DEFAULT '{}',
-      closed_at TIMESTAMPTZ
-    );
+    ALTER TABLE "${namespace}".members
+      ADD FOREIGN KEY (organization_id) REFERENCES "${namespace}".organizations(id),
+      ADD FOREIGN KEY (user_id) REFERENCES "${namespace}".users(id);
+    ALTER TABLE "${namespace}".sessions
+      ADD FOREIGN KEY (user_id) REFERENCES "${namespace}".users(id) ON DELETE CASCADE;
+    ALTER TABLE "${namespace}".invitations
+      ADD FOREIGN KEY (organization_id) REFERENCES "${namespace}".organizations(id),
+      ADD FOREIGN KEY (member_id) REFERENCES "${namespace}".members(id),
+      ADD FOREIGN KEY (inviter_id) REFERENCES "${namespace}".users(id);
   `);
-  await client.query(`
-    CREATE TABLE "${namespace}".members (
-      id TEXT PRIMARY KEY NOT NULL,
-      organization_id TEXT NOT NULL REFERENCES "${namespace}".organizations(id),
-      user_id TEXT REFERENCES "${namespace}".users(id),
-      email TEXT,
-      name TEXT NOT NULL DEFAULT '',
-      image TEXT,
-      role TEXT NOT NULL,
-      created_at TIMESTAMPTZ NOT NULL,
-      deleted_at TIMESTAMPTZ,
-      preferences JSONB DEFAULT '{}',
-      metadata JSONB DEFAULT '{}',
-      onboarding INTEGER,
-      flags TEXT[] DEFAULT '{}'
-    );
-  `);
-  await client.query(`
-    CREATE TABLE "${namespace}".sessions (
-      id TEXT PRIMARY KEY NOT NULL,
-      expires_at TIMESTAMPTZ NOT NULL,
-      token TEXT NOT NULL UNIQUE,
-      created_at TIMESTAMPTZ NOT NULL,
-      updated_at TIMESTAMPTZ NOT NULL,
-      ip_address TEXT,
-      user_agent TEXT,
-      user_id TEXT NOT NULL REFERENCES "${namespace}".users(id) ON DELETE CASCADE,
-      impersonated_by TEXT,
-      active_organization_id TEXT,
-      active_organization_member_id TEXT,
-      active_organization_role TEXT,
-      active_organization_type TEXT
-    );
-  `);
-  await client.query(`
-    CREATE TABLE "${namespace}".invitations (
-      id TEXT PRIMARY KEY NOT NULL,
-      organization_id TEXT NOT NULL REFERENCES "${namespace}".organizations(id),
-      member_id TEXT REFERENCES "${namespace}".members(id),
-      email TEXT NOT NULL,
-      role TEXT,
-      status TEXT NOT NULL,
-      created_at TIMESTAMPTZ NOT NULL,
-      expires_at TIMESTAMPTZ NOT NULL,
-      inviter_id TEXT NOT NULL REFERENCES "${namespace}".users(id)
-    );
-  `);
-}
+});
+
+afterEach(async () => {
+  await client.end();
+});
 
 describe("createOrganizationWithOwner", () => {
-  let client: Pool;
-  let dbDir: string;
-
   beforeEach(async () => {
-    dbDir = await fs.mkdtemp(path.join(os.tmpdir(), "auth-org-create-"));
-    client = createTestPool();
-    await createTables(client);
-  });
-
-  afterEach(async () => {
-    await client.end();
-    await fs.rm(dbDir, { recursive: true, force: true });
-  });
-
-  it("inserts Organization and Owner Membership only", async () => {
     const orm = drizzle(client, { schema: auth });
     await orm.insert(auth.users).values({
       id: "user-1",
@@ -115,7 +52,10 @@ describe("createOrganizationWithOwner", () => {
       createdAt: new Date(),
       updatedAt: new Date(),
     });
+  });
 
+  it("inserts Organization and Owner Membership only", async () => {
+    const orm = drizzle(client, { schema: auth });
     const result = await createOrganizationWithOwner(orm, auth, {
       id: "user-1",
       email: "pat@example.com",
@@ -138,15 +78,6 @@ describe("createOrganizationWithOwner", () => {
 
   it("persists Organization currency from the create payload", async () => {
     const orm = drizzle(client, { schema: auth });
-    await orm.insert(auth.users).values({
-      id: "user-1",
-      name: "Pat",
-      email: "pat@example.com",
-      emailVerified: true,
-      createdAt: new Date(),
-      updatedAt: new Date(),
-    });
-
     const result = await createOrganizationWithOwner(
       orm,
       auth,
@@ -161,15 +92,6 @@ describe("createOrganizationWithOwner", () => {
 
   it("uses defaultCurrency when none is requested", async () => {
     const orm = drizzle(client, { schema: auth });
-    await orm.insert(auth.users).values({
-      id: "user-1",
-      name: "Pat",
-      email: "pat@example.com",
-      emailVerified: true,
-      createdAt: new Date(),
-      updatedAt: new Date(),
-    });
-
     await createOrganizationWithOwner(
       orm,
       auth,
@@ -183,15 +105,6 @@ describe("createOrganizationWithOwner", () => {
 
   it("copies currency from a live owned Organization when omitted", async () => {
     const orm = drizzle(client, { schema: auth });
-    await orm.insert(auth.users).values({
-      id: "user-1",
-      name: "Pat",
-      email: "pat@example.com",
-      emailVerified: true,
-      createdAt: new Date(),
-      updatedAt: new Date(),
-    });
-
     await createOrganizationWithOwner(
       orm,
       auth,
@@ -213,15 +126,6 @@ describe("createOrganizationWithOwner", () => {
 
   it("rejects a different currency while the User owns a live Organization", async () => {
     const orm = drizzle(client, { schema: auth });
-    await orm.insert(auth.users).values({
-      id: "user-1",
-      name: "Pat",
-      email: "pat@example.com",
-      emailVerified: true,
-      createdAt: new Date(),
-      updatedAt: new Date(),
-    });
-
     await createOrganizationWithOwner(
       orm,
       auth,
@@ -242,15 +146,6 @@ describe("createOrganizationWithOwner", () => {
 
   it("allows a new currency after owned Organizations are deleted", async () => {
     const orm = drizzle(client, { schema: auth });
-    await orm.insert(auth.users).values({
-      id: "user-1",
-      name: "Pat",
-      email: "pat@example.com",
-      emailVerified: true,
-      createdAt: new Date(),
-      updatedAt: new Date(),
-    });
-
     const first = await createOrganizationWithOwner(
       orm,
       auth,
@@ -275,15 +170,6 @@ describe("createOrganizationWithOwner", () => {
 
   it("rejects an unknown catalog currency", async () => {
     const orm = drizzle(client, { schema: auth });
-    await orm.insert(auth.users).values({
-      id: "user-1",
-      name: "Pat",
-      email: "pat@example.com",
-      emailVerified: true,
-      createdAt: new Date(),
-      updatedAt: new Date(),
-    });
-
     await expect(
       createOrganizationWithOwner(
         orm,
@@ -297,20 +183,6 @@ describe("createOrganizationWithOwner", () => {
 });
 
 describe("getActiveOrganization", () => {
-  let client: Pool;
-  let dbDir: string;
-
-  beforeEach(async () => {
-    dbDir = await fs.mkdtemp(path.join(os.tmpdir(), "auth-active-org-"));
-    client = createTestPool();
-    await createTables(client);
-  });
-
-  afterEach(async () => {
-    await client.end();
-    await fs.rm(dbDir, { recursive: true, force: true });
-  });
-
   it("does not treat an invited Membership as the Organization Actor", async () => {
     const orm = drizzle(client, { schema: auth });
     const now = new Date();
@@ -450,7 +322,7 @@ describe("getActiveOrganization", () => {
     });
   });
 
-  it("lets a User with only Closed Organizations sign in with no usable Organization", async () => {
+  async function seedClosedOrganization() {
     const orm = drizzle(client, { schema: auth });
     const now = new Date();
     await orm.insert(auth.users).values({
@@ -477,6 +349,11 @@ describe("getActiveOrganization", () => {
       role: "owner",
       createdAt: now,
     });
+    return { orm, now };
+  }
+
+  it("lets a User with only Closed Organizations sign in with no usable Organization", async () => {
+    const { orm, now } = await seedClosedOrganization();
     await orm.insert(auth.sessions).values({
       id: "session-owner",
       token: "token-owner",
@@ -495,32 +372,7 @@ describe("getActiveOrganization", () => {
   });
 
   it("refuses OrganizationActor for a Closed Organization", async () => {
-    const orm = drizzle(client, { schema: auth });
-    const now = new Date();
-    await orm.insert(auth.users).values({
-      id: "user-owner",
-      name: "Pat",
-      email: "pat@example.com",
-      emailVerified: true,
-      createdAt: now,
-      updatedAt: now,
-    });
-    await orm.insert(auth.organizations).values({
-      id: "org-closed",
-      name: "Closed",
-      slug: "closed",
-      createdAt: now,
-      closedAt: now,
-    });
-    await orm.insert(auth.members).values({
-      id: "member-closed",
-      organizationId: "org-closed",
-      userId: "user-owner",
-      email: "pat@example.com",
-      name: "Pat",
-      role: "owner",
-      createdAt: now,
-    });
+    const { orm } = await seedClosedOrganization();
     const memberships = new AuthOrganizationRepository({
       orm,
       schema: auth,
@@ -540,20 +392,6 @@ describe("getActiveOrganization", () => {
 });
 
 describe("listOrganizationMembers tRPC output", () => {
-  let client: Pool;
-  let dbDir: string;
-
-  beforeEach(async () => {
-    dbDir = await fs.mkdtemp(path.join(os.tmpdir(), "auth-member-list-"));
-    client = createTestPool();
-    await createTables(client);
-  });
-
-  afterEach(async () => {
-    await client.end();
-    await fs.rm(dbDir, { recursive: true, force: true });
-  });
-
   it("returns User rows that include closedAt so Auth list Members can serialize", async () => {
     const orm = drizzle(client, { schema: auth });
     const now = new Date();

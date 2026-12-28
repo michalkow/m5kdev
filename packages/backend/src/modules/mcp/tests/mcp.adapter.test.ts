@@ -318,18 +318,19 @@ describe("createMcpToolInvoker", () => {
       organizationIds: [MCP_ORG_B],
     });
     const invoke = buildInvoker();
-    const cursorList = await invoke({
-      userId: MCP_USER_ID,
-      oauthClientId: MCP_CLIENT_CURSOR,
-      name: LIST_ORGANIZATIONS_MCP_CALL,
-      arguments: {},
-    });
-    expect(cursorList.isOk()).toBe(true);
-    if (cursorList.isOk()) {
-      expect(cursorList.value).toEqual([
-        { id: MCP_ORG_A, name: "Acme", organizationRole: "owner" },
-      ]);
-    }
+    const list = (oauthClientId: string) =>
+      invoke({
+        userId: MCP_USER_ID,
+        oauthClientId,
+        name: LIST_ORGANIZATIONS_MCP_CALL,
+        arguments: {},
+      });
+    const cursor = await list(MCP_CLIENT_CURSOR);
+    if (cursor.isErr()) throw cursor.error;
+    expect(cursor.value).toEqual([{ id: MCP_ORG_A, name: "Acme", organizationRole: "owner" }]);
+    const claude = await list(MCP_CLIENT_CLAUDE);
+    if (claude.isErr()) throw claude.error;
+    expect(claude.value).toEqual([{ id: MCP_ORG_B, name: "Beta", organizationRole: "member" }]);
   });
 
   it("propagates Grant denials from the procedure", async () => {

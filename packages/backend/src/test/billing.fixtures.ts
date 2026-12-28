@@ -73,7 +73,9 @@ export async function billingFixture(
   const outputDirectory =
     options.outputDirectory ?? (await fs.mkdtemp(path.join(os.tmpdir(), "m5kdev-billing-http-")));
   const pool = createTestPool();
-  await prepareExperienceTables(pool, billingSchema);
+  const namespace = await prepareExperienceTables(pool, billingSchema);
+  await pool.query(`CREATE UNIQUE INDEX billing_test_plan_organization_environment_unique
+    ON "${namespace}".billing_test_plan_assignments (organization_id, environment)`);
   const orm = drizzle(pool, { schema: billingSchema });
   const password = await hashPassword("Original-Password-123");
   await orm.insert(authTables.users).values({

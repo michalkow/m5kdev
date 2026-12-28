@@ -449,28 +449,42 @@ it("answers guests exclusively from their product guides and preserves human tak
   expect(
     (await service.getCase({ id: opened.value.id }, ctx))._unsafeUnwrap().messages
   ).toHaveLength(3);
-  await service.sendMessage(
-    { id: opened.value.id, clientId: "guest-after-takeover", body: "Another question" },
-    ctx
-  );
-  await service.processWork();
+  const followUp = (
+    await service.sendMessage(
+      { id: opened.value.id, clientId: "guest-after-takeover", body: "Another question" },
+      ctx
+    )
+  )._unsafeUnwrap();
+  (await service.processWork())._unsafeUnwrap();
   const after = await service.getCase({ id: opened.value.id }, ctx);
   if (after.isErr()) throw after.error;
+  expect(after.value.messages.at(-1)).toMatchObject({
+    id: followUp.id,
+    authorKind: "user",
+    body: "Another question",
+  });
   expect(after.value.messages.filter((message) => message.authorKind === "ai")).toHaveLength(1);
   const raced = await service.createCase(
     { clientId: "guest-takeover-race", body: "Inventory again" },
     ctx
   );
   if (raced.isErr()) throw raced.error;
+  let takeovers = 0;
   takeoverDuringAnswer = async () => {
-    const handoff = await service.requestHuman({ id: raced.value.id }, ctx);
-    if (handoff.isErr()) throw handoff.error;
+    (await service.requestHuman({ id: raced.value.id }, ctx))._unsafeUnwrap();
+    takeovers++;
   };
-  await service.processWork();
+  (await service.processWork())._unsafeUnwrap();
+  expect(takeovers).toBe(1);
   const suppressed = await service.getCase({ id: raced.value.id }, ctx);
   if (suppressed.isErr()) throw suppressed.error;
   expect(suppressed.value.case.handling).toBe("human");
   expect(suppressed.value.messages.filter((message) => message.authorKind === "ai")).toEqual([]);
+  expect(suppressed.value.messages.filter((message) => message.authorKind === "system")).toEqual([
+    expect.objectContaining({
+      body: "A member of our team will contact you here as soon as possible.",
+    }),
+  ]);
   const noDocsSession = await service.createGuestSession(
     { product: "empty", email: "empty@local.test" },
     "empty-client"
@@ -585,24 +599,30 @@ it("usage reservations and lifecycle invalidation finish without reversing Case/
 });
 it("User creates retain the advisory lock namespace used by the previous deployed version", async () => {
   const client = await pool.connect();
-  let completed = false;
-  let pending: ReturnType<typeof support.createCase> | undefined;
+  let pending: ReturnType<typeof support.createCase>;
   try {
     await client.query("begin");
     await client.query("select pg_advisory_xact_lock(hashtextextended($1, 0))", [
       "staff:create:rolling-create",
     ]);
     pending = support.createCase({ clientId: "rolling-create", body: "Question" }, staff);
-    void pending.then(() => {
-      completed = true;
-    });
-    await client.query("select pg_sleep(0.05)");
-    expect(completed).toBe(false);
+    // This transaction holds only the legacy create key. Observe a real waiter on it.
+    const deadline = Date.now() + 3000;
+    let blocked = false;
+    do {
+      const result = await client.query(`
+        select 1 from pg_locks
+        where locktype = 'advisory' and not granted
+          and pg_backend_pid() = any(pg_blocking_pids(pid))
+      `);
+      blocked = result.rows.length > 0;
+      if (!blocked) await new Promise((resolve) => setTimeout(resolve, 10));
+    } while (!blocked && Date.now() < deadline);
+    expect(blocked).toBe(true);
   } finally {
     await client.query("rollback");
     client.release();
   }
-  if (!pending) throw new Error("Expected create command");
   const created = await pending;
   if (created.isErr()) throw created.error;
 });

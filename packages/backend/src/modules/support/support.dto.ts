@@ -47,8 +47,16 @@ const messageOutput = createZodSchemas(supportMessages).output.single.omit({
   clientId: true,
   requestHash: true,
 });
+const guestContact = z.object({
+  email: z.email().max(254),
+  name: z.string().trim().min(1).max(200).optional(),
+  externalId: z.string().trim().min(1).max(200).optional(),
+  uiLocale: z.string().min(2).max(35).optional(),
+});
 export const supportSchemas = {
   input: {
+    guestContact,
+    createGuestSession: guestContact.extend({ product: z.string().min(1).max(64) }),
     createCase: supportCreateCaseSchema,
     read: supportCaseIdSchema,
     history: supportHistorySchema,

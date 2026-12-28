@@ -7,7 +7,7 @@ import { createTestPool } from "../../../test/postgresql";
 import { AIService } from "../ai.service";
 
 jest.mock("@mastra/ai-sdk", () => ({ toAISdkStream: jest.fn() }));
-jest.mock("ai", () => ({}));
+jest.mock("ai", () => ({ convertToModelMessages: async (messages: unknown[]) => messages }));
 
 const namespace = `memory_test_${process.pid}`;
 
@@ -30,7 +30,7 @@ describe("Conversation with PostgreSQL Agent Memory", () => {
     await pool.end();
   });
 
-  function service(): AIService {
+  function service() {
     const agent = new Agent({
       id: "assistant",
       name: "Assistant",
@@ -94,18 +94,21 @@ describe("Conversation with PostgreSQL Agent Memory", () => {
     expect(own.value.messages).toMatchObject([
       { id: "durable", parts: [{ type: "text", text: "Durable history" }] },
     ]);
+    const dispatch = jest.spyOn(ai, "agentStream");
     const foreign = await ai.recallThreadMessages({
       actor: createServiceActor({ userId: "intruder", userRole: "user" }),
       agentId: "assistant",
       threadId: "persisted",
     });
-    expect(foreign.isErr()).toBe(true);
+    const denial = { error: { code: "NOT_FOUND", message: "Thread not found" } };
+    expect(foreign).toMatchObject(denial);
     const write = await ai.streamChat({
       actor: createServiceActor({ userId: "intruder", userRole: "user" }),
       agentId: "assistant",
       threadId: "persisted",
       messages: [],
     });
-    expect(write.isErr()).toBe(true);
+    expect(write).toMatchObject(denial);
+    expect(dispatch).not.toHaveBeenCalled();
   });
 });

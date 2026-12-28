@@ -1,5 +1,5 @@
 import IORedis from "ioredis";
-import { ok } from "neverthrow";
+import { stubRepository, trackDuplicates } from "../../../test/jobs.redis";
 import type { ModuleServicesContext } from "../../base/base.module";
 import { WorkflowModule } from "../workflow.module";
 import { WorkflowRegistry } from "../workflow.registry";
@@ -21,33 +21,13 @@ jest.mock("better-auth/node", () => ({
 const redisUrl = process.env.TEST_REDIS_URL;
 const describeWithRedis = redisUrl ? describe : describe.skip;
 
-/** Workflow rows are not under test here; every lifecycle write succeeds. */
-const stubRepository = new Proxy(
-  {},
-  { get: () => async () => ok(undefined) }
-) as unknown as WorkflowRepository;
-
-/**
- * BullMQ leaves connections it was handed open on close, so track every
- * duplicate the service makes and disconnect them when the suite ends.
- */
-function trackDuplicates(connection: IORedis, created: IORedis[]): IORedis {
-  const duplicate = connection.duplicate.bind(connection);
-  connection.duplicate = ((...args: Parameters<IORedis["duplicate"]>) =>
-    trackDuplicates(duplicate(...args), created)) as IORedis["duplicate"];
-  created.push(connection);
-  return connection;
-}
-
-type Environment = { service: WorkflowService; registry: WorkflowRegistry; processed: string[] };
-
 describeWithRedis("Workflow Environment namespace on a shared Redis", () => {
   const slug = `m5kdev-test-${process.pid}-${Date.now()}`;
   const connections: IORedis[] = [];
   let redis: IORedis;
-  let environments: Record<"canary" | "production", Environment>;
-  let pingCanary: (id: string) => Promise<unknown>;
-  let pingProduction: (id: string) => Promise<unknown>;
+  const services: WorkflowService[] = [];
+  let canary: Awaited<ReturnType<typeof start>>;
+  let production: Awaited<ReturnType<typeof start>>;
 
   const start = async (environment: "canary" | "production") => {
     const service = new WorkflowModule({
@@ -62,15 +42,19 @@ describeWithRedis("Workflow Environment namespace on a shared Redis", () => {
       { auth: never },
       { workflow: WorkflowRepository }
     >).workflow;
+    services.push(service);
     const processed: string[] = [];
     // Same job name and queue in both environments: only the prefix separates them.
-    const ping = service.job<{ id: string }>({ name: "ping" });
+    const ping = service.job<{ id: string; key?: string }>({
+      name: "ping",
+      id: ({ key, id }) => key ?? id,
+    });
     const registry = new WorkflowRegistry(service);
     registry.register(ping, async ({ id }) => {
       processed.push(id);
     });
     await registry.start();
-    return { environment: { service, registry, processed }, ping };
+    return { service, processed, ping };
   };
 
   beforeAll(async () => {
@@ -78,21 +62,21 @@ describeWithRedis("Workflow Environment namespace on a shared Redis", () => {
       new IORedis(redisUrl as string, { maxRetriesPerRequest: null }),
       connections
     );
-    const canary = await start("canary");
-    const production = await start("production");
-    environments = { canary: canary.environment, production: production.environment };
-    pingCanary = (id) => canary.ping.trigger({ id });
-    pingProduction = (id) => production.ping.trigger({ id });
+    canary = await start("canary");
+    production = await start("production");
   });
 
   afterAll(async () => {
-    for (const { registry, service } of Object.values(environments ?? {})) {
-      await registry.stop();
-      await service.close();
+    try {
+      const closed = await Promise.allSettled(services.map((service) => service.close()));
+      const keys = await redis.keys(`${slug}-*`);
+      if (keys.length > 0) await redis.del(...keys);
+      for (const result of closed) {
+        if (result.status === "rejected") throw result.reason;
+      }
+    } finally {
+      for (const connection of connections) connection.disconnect();
     }
-    const keys = await redis.keys(`${slug}-*`);
-    if (keys.length > 0) await redis.del(...keys);
-    for (const connection of connections) connection.disconnect();
   });
 
   const waitFor = async (condition: () => boolean, timeoutMs = 5_000) => {
@@ -104,11 +88,11 @@ describeWithRedis("Workflow Environment namespace on a shared Redis", () => {
   };
 
   it("processes a Canary job only on Canary's worker", async () => {
-    await pingCanary("from-canary");
-    await waitFor(() => environments.canary.processed.includes("from-canary"));
+    await canary.ping.trigger({ id: "from-canary" });
+    await waitFor(() => canary.processed.includes("from-canary"));
 
-    expect(environments.production.processed).not.toContain("from-canary");
-    expect(await environments.production.service.getJobCounts("main")).toMatchObject({
+    expect(production.processed).not.toContain("from-canary");
+    expect(await production.service.getJobCounts("main")).toMatchObject({
       waiting: 0,
       active: 0,
       completed: 0,
@@ -116,10 +100,28 @@ describeWithRedis("Workflow Environment namespace on a shared Redis", () => {
   });
 
   it("processes a Production job only on Production's worker", async () => {
-    await pingProduction("from-production");
-    await waitFor(() => environments.production.processed.includes("from-production"));
+    await production.ping.trigger({ id: "from-production" });
+    await waitFor(() => production.processed.includes("from-production"));
 
-    expect(environments.canary.processed).not.toContain("from-production");
+    expect(canary.processed).not.toContain("from-production");
+  });
+
+  it("retains the first payload when single and bulk triggers reuse a job ID", async () => {
+    const { ping, service, processed } = canary;
+    const key = "retained-ping";
+    expect(await ping.trigger({ key, id: "original" })).toBe(key);
+    await waitFor(() => processed.includes("original"));
+    expect(await ping.trigger({ key, id: "duplicate" })).toBe(key);
+    expect(await ping.triggerMany([{ key, id: "bulk-duplicate" }, { id: "next" }])).toEqual([
+      key,
+      "next",
+    ]);
+    // This queue has one worker. The next job runs after any earlier enqueues.
+    await waitFor(() => processed.includes("next"));
+    expect((await service.getJob("main", key))?.data).toEqual({ key, id: "original" });
+    expect(processed.filter((id) => id === "original")).toHaveLength(1);
+    expect(processed).not.toContain("duplicate");
+    expect(processed).not.toContain("bulk-duplicate");
   });
 
   it("keeps each environment's keys under its own prefix", async () => {

@@ -105,7 +105,7 @@ export class AIModule<
 
   override services({ repositories }: ModuleServicesContext<AIModuleDeps, AIModuleRepositories>) {
     const ideogram = repositories.ideogram
-      ? new IdeogramService({ ideogram: repositories.ideogram }, undefined as never)
+      ? new IdeogramService({ ideogram: repositories.ideogram })
       : undefined;
 
     const aiAllowances = new AIAllowanceService(

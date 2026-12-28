@@ -20,9 +20,6 @@ describe("auth.roles", () => {
         user: { roles: ["user", "admin"] },
         organization: {
           roles: ["member", "admin", "owner", "editor"],
-          managerRoles: ["admin", "owner"],
-          assignableRoles: ["member", "admin", "editor"],
-          defaultRole: "member",
         },
         team: { roles: ["member", "manager", "owner"], defaultRole: "member" },
       });

@@ -1,6 +1,6 @@
 import { ok } from "neverthrow";
 import { createServiceActor } from "../../../base/base.actor";
-import type { ServerEventBus } from "../../../base/server-event";
+import { createFakeBus } from "../../../test/auth.fixtures";
 import type { EmailService } from "../../email/email.service";
 import { defaultAuthGrants } from "../auth.grants";
 import type {
@@ -14,15 +14,6 @@ import { AuthService } from "../auth.service";
 
 const ENTERPRISE_ORG_ID = "org-enterprise";
 const PLAIN_ORG_ID = "org-plain";
-
-function createFakeBus(): ServerEventBus {
-  return {
-    emit() {},
-    batchEmit() {},
-    attach() {},
-    close() {},
-  };
-}
 
 function createChildAuth(fakes: {
   findById: AuthOrganizationRepository["findById"];
@@ -122,7 +113,12 @@ describe("AuthService.listChildOrganizations parent authorization", () => {
       expect(result.value).toEqual([]);
     }
     expect(findById).toHaveBeenCalledWith(ENTERPRISE_ORG_ID, undefined, ["type"]);
-    expect(queryList).toHaveBeenCalled();
+    expect(queryList.mock.calls[0][0].filters).toContainEqual({
+      columnId: "parentId",
+      type: "string",
+      method: "equals",
+      value: ENTERPRISE_ORG_ID,
+    });
   });
 });
 

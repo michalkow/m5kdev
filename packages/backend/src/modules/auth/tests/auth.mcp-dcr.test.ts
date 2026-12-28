@@ -61,8 +61,13 @@ describe("MCP DCR native-client rewrite", () => {
 
 describe("mountMcpDcrNativeClientInterop", () => {
   it("rewrites the register body before the next handler and restores on 201", async () => {
-    const restore = jest.fn(async () => undefined);
+    const events: string[] = [];
+    const restore = jest.fn(async () => {
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      events.push("restored");
+    });
     const result = await postOauthRegister({
+      onFinish: () => events.push("finished"),
       store: { restoreClientRedirectUrisBySoftwareId: restore },
       body: {
         redirect_uris: [
@@ -79,6 +84,7 @@ describe("mountMcpDcrNativeClientInterop", () => {
       software_id: "cursor-software",
       application_type: "native",
     });
+    expect(events).toEqual(["restored", "finished"]);
     expect(restore).toHaveBeenCalledWith({
       softwareId: "cursor-software",
       redirectUris: [
@@ -111,9 +117,14 @@ function isJsonObject(value: unknown): value is Record<string, unknown> {
 
 async function postOauthRegister(input: {
   store: McpDcrRestoreStore;
+  onFinish?: () => void;
   body: unknown;
 }): Promise<{ status: number; seenBody: Record<string, unknown> | undefined }> {
   const app = express();
+  app.use((_req, res, next) => {
+    if (input.onFinish) res.once("finish", input.onFinish);
+    next();
+  });
   mountMcpDcrNativeClientInterop({ app, store: input.store });
 
   let seenBody: Record<string, unknown> | undefined;
@@ -150,7 +161,7 @@ async function listenAndFetch(input: { app: Express; body: unknown }): Promise<R
           headers: { "content-type": "application/json" },
           body: JSON.stringify(input.body),
         });
-        await new Promise((r) => setTimeout(r, 20));
+        await response.arrayBuffer();
         resolve(response);
       } catch (error) {
         reject(error);

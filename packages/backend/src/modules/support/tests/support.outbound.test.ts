@@ -142,7 +142,7 @@ it("publishes a held reply in the detected language when detection completes bef
   }
 });
 
-it("replaces an in-flight translation after an explicit language change and publishes once", async () => {
+function providerGate() {
   let entered = () => {};
   let release = () => {};
   const started = new Promise<void>((resolve) => {
@@ -151,6 +151,11 @@ it("replaces an in-flight translation after an explicit language change and publ
   const gate = new Promise<void>((resolve) => {
     release = resolve;
   });
+  return { entered, release, started, gate };
+}
+
+it("replaces an in-flight translation after an explicit language change and publishes once", async () => {
+  const { entered, release, started, gate } = providerGate();
   const translated: string[] = [];
   const { support, pool } = await fixture({
     id: "local-outbound",
@@ -206,14 +211,7 @@ it("replaces an in-flight translation after an explicit language change and publ
 it.each([false, true])(
   "uses authored text when the new target matches, retaining preview consent (%s)",
   async (preview) => {
-    let entered = () => {};
-    let release = () => {};
-    const started = new Promise<void>((resolve) => {
-      entered = resolve;
-    });
-    const gate = new Promise<void>((resolve) => {
-      release = resolve;
-    });
+    const { entered, release, started, gate } = providerGate();
     const translated: string[] = [];
     const { support, pool } = await fixture({
       id: "local-outbound",
@@ -346,14 +344,7 @@ it("invalidates a ready preview when detection changes its language and requires
 });
 
 it("shows a held reply as failed when translation is disabled during the provider call", async () => {
-  let entered = () => {};
-  let release = () => {};
-  const started = new Promise<void>((resolve) => {
-    entered = resolve;
-  });
-  const gate = new Promise<void>((resolve) => {
-    release = resolve;
-  });
+  const { entered, release, started, gate } = providerGate();
   const { support, pool } = await fixture({
     id: "local-outbound",
     languages: ["en", "pl", "de"],
@@ -414,14 +405,7 @@ it("shows a held reply as failed when translation is disabled during the provide
 });
 
 it("keeps the new preview ready when the superseded provider call finishes last", async () => {
-  let entered = () => {};
-  let release = () => {};
-  const started = new Promise<void>((resolve) => {
-    entered = resolve;
-  });
-  const gate = new Promise<void>((resolve) => {
-    release = resolve;
-  });
+  const { entered, release, started, gate } = providerGate();
   const { support, pool } = await fixture({
     id: "local-outbound",
     languages: ["en", "pl", "de"],

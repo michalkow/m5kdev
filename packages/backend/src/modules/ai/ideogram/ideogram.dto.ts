@@ -12,9 +12,6 @@ import {
 export const ideogramAISchema = z.object({
   prompt: z.string().describe("Create a prompt for the image generation."),
   style_type: z.enum(ideogramStyleTypes).describe("Choose a style type for the image generation."),
-  // style_preset: z
-  //   .enum(ideogramStylePresets)
-  //   .describe("Choose a style preset for the image generation."),
 });
 
 export const ideogramV3GenerateInputSchema = z.object({

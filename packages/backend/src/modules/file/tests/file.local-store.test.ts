@@ -38,7 +38,7 @@ describe("LocalFileObjectStore", () => {
     expect(url.value).toBe("http://localhost:3000/file-s3-mock/app-bucket/folder/a.png");
   });
 
-  it("does not require AWS credentials to construct", () => {
+  it("returns the configured default bucket", () => {
     expect(store.getBucket()).toBe("app-bucket");
   });
 });

@@ -56,9 +56,7 @@ export function resolveAuthExperience(
   request?: Request,
   headers?: Headers
 ) {
-  const values = Object.fromEntries((headers ?? request?.headers ?? new Headers()).entries());
-  if (!values.host && request) values.host = new URL(request.url).host;
-  return registry.resolveRequest({ headers: values });
+  return registry.resolveRequest({ headers: authTransportHeaders(request, headers) });
 }
 
 /** Eligibility gate only; upstream jwtVerify still authenticates this JWT before any effect. */

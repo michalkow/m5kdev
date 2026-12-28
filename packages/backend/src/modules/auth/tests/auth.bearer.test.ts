@@ -34,8 +34,8 @@ it("signs in a native User and rejects the same bearer session after logout", as
       rateLimit: { enabled: false },
     },
   });
-  try {
-    const login = await auth.handler(
+  const signIn = () =>
+    auth.handler(
       new Request("http://localhost:8080/api/auth/sign-in/email", {
         method: "POST",
         headers: { "content-type": "application/json", origin: "http://localhost:8080" },
@@ -45,6 +45,8 @@ it("signs in a native User and rejects the same bearer session after logout", as
         }),
       })
     );
+  try {
+    const login = await signIn();
     expect(login.status).toBe(200);
     const token = login.headers.get("set-auth-token");
     expect(typeof token === "string" && token.includes(".")).toBe(true);
@@ -59,16 +61,7 @@ it("signs in a native User and rejects the same bearer session after logout", as
     );
     expect(logout.status).toBe(200);
     expect(await auth.api.getSession({ headers })).toBeNull();
-    const again = await auth.handler(
-      new Request("http://localhost:8080/api/auth/sign-in/email", {
-        method: "POST",
-        headers: { "content-type": "application/json", origin: "http://localhost:8080" },
-        body: JSON.stringify({
-          email: "native@local.test",
-          password: "Native-Example-Password-123",
-        }),
-      })
-    );
+    const again = await signIn();
     const nextHeaders = new Headers({
       authorization: `Bearer ${again.headers.get("set-auth-token")}`,
     });

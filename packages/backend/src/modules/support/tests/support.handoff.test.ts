@@ -15,6 +15,39 @@ const ctx = (userId: string, userRole = "user") => ({
 const staff = ctx("staff", "admin");
 const customer = ctx("user");
 
+async function fixture() {
+  const pool = createTestPool();
+  try {
+    const schema = { users, tags, taggings, ...tables };
+    await prepareExperienceTables(pool, schema);
+    const orm = drizzle(pool, { schema });
+    await orm.insert(users).values([
+      { id: "user", name: "Customer", email: "customer@fixture.test", emailVerified: true },
+      {
+        id: "staff",
+        name: "Staff",
+        email: "staff@fixture.test",
+        emailVerified: true,
+        role: "admin",
+      },
+    ]);
+    return { pool, orm, schema };
+  } catch (error) {
+    await pool.end();
+    throw error;
+  }
+}
+
+const budget = {
+  monthlyCalls: 5,
+  dailyUserCalls: 5,
+  concurrency: 1,
+  attempts: 1,
+  timeoutMs: 1000,
+  maxInputCharacters: 10000,
+  maxOutputCharacters: 10000,
+};
+
 it.each([
   {
     name: "regional template",
@@ -78,10 +111,7 @@ it.each([
     authoredLocale: "en-GB",
   })),
 ])("publishes one $name notice without counting it as an answer", async (scenario) => {
-  const pool = createTestPool();
-  const schema = { users, tags, taggings, ...tables };
-  await prepareExperienceTables(pool, schema);
-  const orm = drizzle(pool, { schema });
+  const { pool, orm, schema } = await fixture();
   let providerCalls = 0;
   const support = new SupportService(
     { support: new SupportRepository({ orm, schema }) },
@@ -101,16 +131,6 @@ it.each([
     }
   );
   try {
-    await orm.insert(users).values([
-      { id: "user", name: "Customer", email: "customer@fixture.test", emailVerified: true },
-      {
-        id: "staff",
-        name: "Staff",
-        email: "staff@fixture.test",
-        emailVerified: true,
-        role: "admin",
-      },
-    ]);
     const templates = {
       aiHandoffMessages: scenario.messages,
     };
@@ -121,18 +141,7 @@ it.each([
           nativeLocales: ["en"],
           fallbackLocale: "en",
           translation: { enabled: false },
-          ai: {
-            enabled: true,
-            budget: {
-              monthlyCalls: 5,
-              dailyUserCalls: 5,
-              concurrency: 1,
-              attempts: 1,
-              timeoutMs: 1000,
-              maxInputCharacters: 10000,
-              maxOutputCharacters: 10000,
-            },
-          },
+          ai: { enabled: true, budget },
           ...templates,
         },
         staff
@@ -238,10 +247,7 @@ it.each([
 ])(
   "confirms a person's explicit request once in $locale, including concurrent retries",
   async ({ locale, expected }): Promise<void> => {
-    const pool = createTestPool();
-    const schema = { users, tags, taggings, ...tables };
-    await prepareExperienceTables(pool, schema);
-    const orm = drizzle(pool, { schema });
+    const { pool, orm, schema } = await fixture();
     const support = new SupportService(
       { support: new SupportRepository({ orm, schema }) },
       {},
@@ -256,16 +262,6 @@ it.each([
       }
     );
     try {
-      await orm.insert(users).values([
-        { id: "user", name: "Customer", email: "customer@fixture.test", emailVerified: true },
-        {
-          id: "staff",
-          name: "Staff",
-          email: "staff@fixture.test",
-          emailVerified: true,
-          role: "admin",
-        },
-      ]);
       (
         await support.saveSettings(
           {
@@ -273,18 +269,7 @@ it.each([
             nativeLocales: ["en"],
             fallbackLocale: "en",
             translation: { enabled: false },
-            ai: {
-              enabled: true,
-              budget: {
-                monthlyCalls: 5,
-                dailyUserCalls: 5,
-                concurrency: 1,
-                attempts: 1,
-                timeoutMs: 1000,
-                maxInputCharacters: 10000,
-                maxOutputCharacters: 10000,
-              },
-            },
+            ai: { enabled: true, budget },
           },
           staff
         )

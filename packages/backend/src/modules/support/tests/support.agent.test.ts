@@ -73,7 +73,13 @@ it.each([
     const staff = ctx("staff", "admin");
     const searched: string[] = [];
     let caseId = "";
-    let additionalRequestAfterInvalidation = false;
+    const toolFailure = "toolFailure" in scenario && scenario.toolFailure;
+    const invalidate = "invalidate" in scenario ? scenario.invalidate : undefined;
+    const initialSearchSizes: number[] = [];
+    const reads: string[] = [];
+    let firstReservationError: unknown;
+    const reservations: string[] = [];
+    let returnedAnswer = false;
     const support: SupportService = new SupportService(
       { support: new SupportRepository({ orm, schema }) },
       {},
@@ -97,17 +103,23 @@ it.each([
         assistant: {
           id: "synthetic-agent",
           answer: async ({ question, documentation, reserveStep }) => {
-            expect(await documentation.search(question)).toEqual([]);
-            await reserveStep();
+            initialSearchSizes.push((await documentation.search(question)).length);
+            try {
+              await reserveStep();
+            } catch (error) {
+              firstReservationError = error;
+              throw error;
+            }
             const [result] = await documentation.search(scenario.query);
             const doc = await documentation.read(result.documentId).catch((error) => {
-              if (!scenario.toolFailure) throw error;
+              if (!toolFailure) throw error;
+              reads.push(error instanceof Error ? error.message : "unknown failure");
               return null;
             });
-            if (!scenario.toolFailure) expect(doc?.text).toBe(scenario.text);
-            if (scenario.invalidate === "takeover")
+            if (doc) reads.push(doc.text);
+            if (invalidate === "takeover")
               (await support.requestHuman({ id: caseId }, ctx("user")))._unsafeUnwrap();
-            if (scenario.invalidate === "redaction") {
+            if (invalidate === "redaction") {
               const view = (await support.getCase({ id: caseId }, ctx("user")))._unsafeUnwrap();
               (
                 await support.redactMessage(
@@ -116,16 +128,18 @@ it.each([
                 )
               )._unsafeUnwrap();
             }
-            if (scenario.invalidate === "withdrawal")
+            if (invalidate === "withdrawal")
               (await support.withdrawDocumentation({ version: "docs" }, staff))._unsafeUnwrap();
-            if (scenario.invalidate || scenario.toolFailure) {
+            if (invalidate || toolFailure) {
+              reservations.push("attempted");
               try {
                 await reserveStep();
-                additionalRequestAfterInvalidation = true;
-              } catch {
-                /* Mastra can consume a tool failure and continue. */
+                reservations.push("accepted");
+              } catch (error) {
+                reservations.push(error instanceof Error ? error.message : "unknown failure");
               }
             }
+            returnedAnswer = true;
             return {
               supported: true,
               text: scenario.text,
@@ -187,7 +201,7 @@ it.each([
                 concurrency: 1,
                 attempts: 1,
                 timeoutMs: 5000,
-                maxInputCharacters: scenario.toolFailure ? 2500 : 10000,
+                maxInputCharacters: toolFailure ? 2500 : 10000,
                 maxOutputCharacters: 10000,
               },
             },
@@ -204,19 +218,25 @@ it.each([
       caseId = request.id;
       (await support.processWork())._unsafeUnwrap();
       const view = (await support.getCase({ id: request.id }, ctx("user")))._unsafeUnwrap();
-      if (
-        scenario.daily === 1 ||
-        scenario.invalidCitation ||
-        scenario.invalidate ||
-        scenario.toolFailure
-      ) {
-        expect(additionalRequestAfterInvalidation).toBe(false);
+      expect(initialSearchSizes).toEqual([0]);
+      if (scenario.daily === 1)
+        expect(firstReservationError).toMatchObject({ reason: "usage-limit" });
+      else expect(firstReservationError).toBeUndefined();
+      expect(returnedAnswer).toBe(scenario.daily !== 1);
+      if (toolFailure) expect(reads).toEqual(["ai-input-too-large"]);
+      else expect(reads).toEqual(scenario.daily === 1 ? [] : [scenario.text]);
+      if (invalidate || toolFailure)
+        expect(reservations).toEqual([
+          "attempted",
+          toolFailure ? "ai-input-too-large" : "Support answer context changed",
+        ]);
+      if (scenario.daily === 1 || scenario.invalidCitation || invalidate || toolFailure) {
         expect(view.case.handling).toBe("human");
         expect(view.messages).toHaveLength(2);
         expect(view.messages[1]).toMatchObject({
           authorKind: "system",
           body:
-            scenario.invalidate === "takeover"
+            invalidate === "takeover"
               ? "Ktoś z naszego zespołu skontaktuje się z Tobą tutaj tak szybko, jak to możliwe."
               : "Nie mogę pomóc w tej sprawie. Członek naszego zespołu wsparcia skontaktuje się z Tobą tutaj.",
           citations: [],

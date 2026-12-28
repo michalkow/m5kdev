@@ -19,14 +19,10 @@ jest.mock("bullmq", () => ({
 
 const redis = { duplicate: () => redis, disconnect: jest.fn() } as unknown as IORedis;
 
-function workflowService(
-  appConfig: { environment: string; slug: string },
-  options: { prefix?: string } = {}
-) {
+function workflowService(appConfig: { environment: string; slug: string }) {
   const module = new WorkflowModule({
     queues: { fast: {}, slow: {} },
     defaultQueue: "fast",
-    ...options,
   });
   return module.services({
     repositories: { workflow: {} as WorkflowRepository },

@@ -5,7 +5,15 @@ import {
   connectCallbackInputSchema,
   connectStartInputSchema,
 } from "./connect.dto";
-import type { ConnectService } from "./connect.service";
+import type { ConnectFlowContext, ConnectService } from "./connect.service";
+
+function flowContext(
+  request: AuthRequest,
+  user: ConnectFlowContext["user"],
+  sessionId: string
+): ConnectFlowContext {
+  return { user, sessionId, experience: request.experience, request };
+}
 
 export function createConnectRouter(
   authMiddleware: AuthMiddleware,
@@ -23,12 +31,7 @@ export function createConnectRouter(
       provider: req.params.provider,
     });
     if (!input.success) return res.status(400).json({ message: "Invalid connection request" });
-    const result = await service.startAuth(input.data, {
-      user: req.user,
-      sessionId: req.session.id,
-      experience: req.experience,
-      request: req,
-    });
+    const result = await service.startAuth(input.data, flowContext(req, req.user, req.session.id));
     if (result.isErr())
       return res.status(result.error.getHTTPStatusCode()).json({ message: result.error.message });
     return res.json(result.value);
@@ -40,12 +43,7 @@ export function createConnectRouter(
       redirect: req.query.redirect,
     });
     if (!input.success) return res.status(400).json({ message: "Invalid connection request" });
-    const result = await service.startAuth(input.data, {
-      user: req.user,
-      sessionId: req.session.id,
-      experience: req.experience,
-      request: req,
-    });
+    const result = await service.startAuth(input.data, flowContext(req, req.user, req.session.id));
     if (result.isErr())
       return res.status(result.error.getHTTPStatusCode()).json({ message: result.error.message });
     return res.redirect(result.value.url);
@@ -57,12 +55,10 @@ export function createConnectRouter(
       provider: req.params.provider,
     });
     if (!input.success) return res.status(400).json({ message: "Invalid connection callback" });
-    const result = await service.handleCallback(input.data, {
-      user: req.user,
-      sessionId: req.session.id,
-      experience: req.experience,
-      request: req,
-    });
+    const result = await service.handleCallback(
+      input.data,
+      flowContext(req, req.user, req.session.id)
+    );
     if (result.isErr())
       return res.status(result.error.getHTTPStatusCode()).json({ message: result.error.message });
     return res.redirect(result.value.url);

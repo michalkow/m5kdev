@@ -78,8 +78,17 @@ describe("PostgreSQL embedding persistence", () => {
       indexName: "mastra_embeddings",
       embed: { embeddings: [[1, 0]], chunks: [{ text: "invalid" }] },
     });
-    expect(result.isErr()).toBe(true);
+    expect(result).toMatchObject({
+      error: { message: expect.stringMatching(/dimension mismatch/i) },
+    });
     expect((await runtime.describeIndex({ indexName: "mastra_embeddings" })).count).toBe(1);
+    const matches = await runtime.query({
+      indexName: "mastra_embeddings",
+      queryVector: [1, 0, 0],
+      includeVector: true,
+      topK: 1,
+    });
+    expect(matches).toMatchObject([{ id: "preserved", vector: [1, 0, 0] }]);
   });
 
   it("keeps personal Threads durable across storage restart and resource-scoped", async () => {

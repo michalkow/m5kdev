@@ -1,9 +1,8 @@
 import { UnrecoverableError } from "bullmq";
 import IORedis from "ioredis";
-import { ok } from "neverthrow";
+import { stubRepository, trackDuplicates } from "../../../test/jobs.redis";
 import { ServerError, setErrorReporter } from "../../../utils/errors";
 import { WorkflowRegistry } from "../workflow.registry";
-import type { WorkflowRepository } from "../workflow.repository";
 import { WorkflowService } from "../workflow.service";
 
 const redisUrl = process.env.TEST_REDIS_URL;
@@ -15,20 +14,11 @@ describeWithRedis("terminal workflow reporting on real BullMQ", (): void => {
     async (mode): Promise<void> => {
       const previousReporter = globalThis.m5ErrorReporter;
       const connections: IORedis[] = [];
-      function track(connection: IORedis): IORedis {
-        const duplicate = connection.duplicate.bind(connection);
-        connection.duplicate = (...args: Parameters<IORedis["duplicate"]>): IORedis =>
-          track(duplicate(...args));
-        connections.push(connection);
-        return connection;
-      }
-      const connection = track(new IORedis(redisUrl, { maxRetriesPerRequest: null }));
-      // Persistence is an external boundary; exercise real queues and workers.
-      const repository = new Proxy(
-        {},
-        { get: () => async () => ok(undefined) }
-      ) as WorkflowRepository;
-      const service = new WorkflowService(repository, {
+      const connection = trackDuplicates(
+        new IORedis(redisUrl as string, { maxRetriesPerRequest: null }),
+        connections
+      );
+      const service = new WorkflowService(stubRepository, {
         connection,
         prefix: `failure-test-${process.pid}-${mode}`,
         queues: { main: { concurrency: 1 } },
@@ -95,10 +85,12 @@ describeWithRedis("terminal workflow reporting on real BullMQ", (): void => {
         ]);
       } finally {
         if (timeout) clearTimeout(timeout);
-        await registry.stop();
-        await service.close();
-        for (const client of connections) client.disconnect();
-        setErrorReporter(previousReporter);
+        try {
+          await service.close();
+        } finally {
+          for (const client of connections) client.disconnect();
+          setErrorReporter(previousReporter);
+        }
       }
     }
   );

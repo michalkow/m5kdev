@@ -116,11 +116,9 @@ export class WorkflowRepository extends BaseRepository<Orm, Schema, Record<strin
     if (status) condition.push(inArray(this.schema.workflows.status, status));
     if (jobName) condition.push(eq(this.schema.workflows.jobName, jobName));
 
-    const workflowsResult = await this.throwableQuery(() =>
+    return this.throwableQuery(() =>
       this.orm.select().from(this.schema.workflows).where(condition.join())
     );
-    if (workflowsResult.isErr()) return err(workflowsResult.error);
-    return ok(workflowsResult.value);
   }
 
   /**
@@ -215,7 +213,7 @@ export class WorkflowRepository extends BaseRepository<Orm, Schema, Record<strin
   ): ServerResultAsync<WorkflowReadOutputSchema[]> {
     if (data.length === 0) return ok([]);
     const now = new Date();
-    const wfsResult = await this.throwableQuery(() =>
+    return this.throwableQuery(() =>
       this.orm
         .insert(this.schema.workflows)
         .values(
@@ -239,8 +237,6 @@ export class WorkflowRepository extends BaseRepository<Orm, Schema, Record<strin
         })
         .returning()
     );
-    if (wfsResult.isErr()) return err(wfsResult.error);
-    return ok(wfsResult.value);
   }
 
   async started({
@@ -407,7 +403,7 @@ export class WorkflowRepository extends BaseRepository<Orm, Schema, Record<strin
     before: Date;
     limit: number;
   }): ServerResultAsync<WorkflowReadOutputSchema[]> {
-    const rowsResult = await this.throwableQuery(() =>
+    return this.throwableQuery(() =>
       this.orm
         .select()
         .from(this.schema.workflows)
@@ -421,8 +417,6 @@ export class WorkflowRepository extends BaseRepository<Orm, Schema, Record<strin
         .orderBy(asc(this.schema.workflows.updatedAt))
         .limit(limit)
     );
-    if (rowsResult.isErr()) return err(rowsResult.error);
-    return ok(rowsResult.value);
   }
 
   /** Bump `updatedAt` after confirming the job is still alive in Redis. */

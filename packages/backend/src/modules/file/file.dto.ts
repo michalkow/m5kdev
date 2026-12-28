@@ -1,8 +1,14 @@
 import { z } from "zod";
 import { createZodSchemas } from "../base/base.dto";
 import { files } from "./file.db";
+import { toFileLocator } from "./file.types";
 
 const { insertSchema, output, input } = createZodSchemas(files);
+
+const fileLocatorSchema = z.union([
+  z.object({ fileId: z.string() }),
+  z.object({ bucket: z.string(), key: z.string() }),
+]);
 
 const fileLocatorFields = {
   fileId: z.string().optional(),
@@ -14,9 +20,7 @@ function xorFileLocator(
   val: { fileId?: string; bucket?: string; key?: string },
   ctx: z.RefinementCtx
 ): void {
-  const hasId = Boolean(val.fileId);
-  const hasBucketKey = Boolean(val.bucket && val.key);
-  if (hasId === hasBucketKey) {
+  if (!toFileLocator(val)) {
     ctx.addIssue({
       code: "custom",
       message: "Provide fileId or bucket and key, not both",
@@ -55,14 +59,8 @@ export const fileSchemas = {
         etag: z.string().optional(),
       })
       .superRefine(xorFileLocator),
-    get: z.union([
-      z.object({ fileId: z.string() }),
-      z.object({ bucket: z.string(), key: z.string() }),
-    ]),
-    getDownloadUrl: z.union([
-      z.object({ fileId: z.string() }),
-      z.object({ bucket: z.string(), key: z.string() }),
-    ]),
+    get: fileLocatorSchema,
+    getDownloadUrl: fileLocatorSchema,
     create: insertSchema.omit({
       id: true,
       createdAt: true,
@@ -82,9 +80,6 @@ export const fileSchemas = {
         metadata: z.record(z.string(), z.unknown()).nullable().optional(),
       })
       .superRefine(xorFileLocator),
-    delete: z.union([
-      z.object({ fileId: z.string() }),
-      z.object({ bucket: z.string(), key: z.string() }),
-    ]),
+    delete: fileLocatorSchema,
   },
 };

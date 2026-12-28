@@ -4,13 +4,11 @@ import {
   defineCapabilities,
 } from "@m5kdev/commons/modules/billing/billing.entitlements";
 import { createExpressMiddleware } from "@trpc/server/adapters/express";
-import { sql } from "drizzle-orm";
 import { createServiceActor } from "../../../base/base.actor";
 import {
   billingCatalog,
   billingFixture,
   billingQuery,
-  billingSchema,
   readBillingTRPC,
 } from "../../../test/billing.fixtures";
 
@@ -42,9 +40,6 @@ it.each([false, true])(
   async (shared) => {
     const f = await billingFixture({ shared, catalog: productCatalog });
     try {
-      await f.orm.execute(
-        sql`CREATE UNIQUE INDEX billing_test_plan_organization_environment_unique ON ${billingSchema.billingTestPlanAssignments} (organization_id, environment)`
-      );
       const admin = { actor: createServiceActor({ userId: "internal-admin", userRole: "admin" }) };
       await f.billing.setAdminTestPlan(
         { organizationId: "org_one", testPlanName: "Suite test" },

@@ -97,8 +97,8 @@ it("answers from applicable released docs and suppresses an answer after a human
         ai: {
           enabled: true,
           budget: {
-            monthlyCalls: 5,
-            dailyUserCalls: 4,
+            monthlyCalls: 6,
+            dailyUserCalls: 5,
             maxInputCharacters: 20000,
             maxOutputCharacters: 20000,
             concurrency: 1,
@@ -122,7 +122,7 @@ it("answers from applicable released docs and suppresses an answer after a human
       }
     );
     if (created.isErr()) throw created.error;
-    await support.processWork();
+    (await support.processWork())._unsafeUnwrap();
     expect(subjects).toEqual([["user", "acme"]]);
     const view = await support.getCase({ id: created.value.id }, ctx("user"));
     if (view.isErr()) throw view.error;
@@ -226,12 +226,11 @@ it("answers from applicable released docs and suppresses an answer after a human
       text: "Repeats redacted context",
       citations: ["https://help.local/password/"],
     });
-    await redactionWork;
+    (await redactionWork)._unsafeUnwrap();
     const redactedView = await support.getCase({ id: created.value.id }, ctx("user"));
     if (redactedView.isErr()) throw redactedView.error;
-    expect(redactedView.value.messages.map((message) => message.body)).not.toContain(
-      "Repeats redacted context"
-    );
+    for (const message of redactedView.value.messages)
+      expect(message.body).not.toContain("Repeats redacted context");
     expect(redactedView.value.case.handling).toBe("human");
     const takeoverCase = await support.createCase(
       { clientId: "takeover-race", subject: "Password", body: "Reset password" },
@@ -246,18 +245,21 @@ it("answers from applicable released docs and suppresses an answer after a human
     const handoff = await support.requestHuman({ id: takeoverCase.value.id }, ctx("user"));
     if (handoff.isErr()) throw handoff.error;
     release({ supported: true, text: "Stale answer", citations: ["https://help.local/password/"] });
-    await running;
+    (await running)._unsafeUnwrap();
     const final = await support.getCase({ id: takeoverCase.value.id }, ctx("user"));
     if (final.isErr()) throw final.error;
     expect(final.value.case.handling).toBe("human");
-    expect(final.value.messages.map((message) => message.body)).not.toContain("Stale answer");
-    await support.withdrawDocumentation({ version: "release-1" }, ctx("staff", "admin"));
+    for (const message of final.value.messages) expect(message.body).not.toContain("Stale answer");
+    gate = false;
+    const callsBeforeWithdrawal = subjects.length;
+    (await support.withdrawDocumentation({ version: "release-1" }, staff))._unsafeUnwrap();
     const unsupported = await support.createCase(
       { clientId: "withdrawn", subject: "No docs", body: "Reset password" },
       ctx("user")
     );
     if (unsupported.isErr()) throw unsupported.error;
-    await support.processWork();
+    (await support.processWork())._unsafeUnwrap();
+    expect(subjects).toHaveLength(callsBeforeWithdrawal);
     const handedOff = await support.getCase({ id: unsupported.value.id }, ctx("user"));
     if (handedOff.isErr()) throw handedOff.error;
     expect(handedOff.value.case.handling).toBe("human");

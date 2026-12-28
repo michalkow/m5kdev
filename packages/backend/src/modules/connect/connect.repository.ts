@@ -27,11 +27,9 @@ export class ConnectRepository extends BaseTableRepository<
     if (data.inactive) conditions.push(isNotNull(this.schema.connect.revokedAt));
     conditions.push(eq(this.schema.connect.userId, data.userId));
 
-    const rowsResult = await this.throwableQuery(() =>
+    return this.throwableQuery(() =>
       db.select().from(this.schema.connect).where(conditions.join())
     );
-    if (rowsResult.isErr()) return rowsResult;
-    return ok(rowsResult.value);
   }
 
   async upsert(data: ConnectInsert, tx?: Orm) {

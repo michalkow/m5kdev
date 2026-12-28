@@ -4,7 +4,7 @@ import {
   defineCapabilities,
 } from "@m5kdev/commons/modules/billing/billing.entitlements";
 import { transformer } from "@m5kdev/commons/utils/trpc";
-import { eq, sql } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import {
   billingCatalog,
   billingFixture,
@@ -31,10 +31,6 @@ it("protects Test-plan assignment at HTTP and exposes real organization access w
     },
   });
   try {
-    // Disposable fixture tables derive columns from Drizzle; reproduce the compound constraint used by assignment upsert.
-    await f.orm.execute(
-      sql`CREATE UNIQUE INDEX billing_test_plan_organization_environment_unique ON ${billingSchema.billingTestPlanAssignments} (organization_id, environment)`
-    );
     const owner = await f.login("radar");
     await f.activate(owner);
     const denied = await f.visit("radar.example.test", "/trpc/billing.setAdminTestPlan", {

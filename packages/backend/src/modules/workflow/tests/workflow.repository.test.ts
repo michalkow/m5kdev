@@ -1,7 +1,8 @@
 import { eq } from "drizzle-orm";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import { drizzle } from "drizzle-orm/node-postgres";
-import { createTestPool, prepareTestSchema } from "../../../test/postgresql";
+import { prepareWorkflowSchema } from "../../../test/jobs.postgresql";
+import { createTestPool } from "../../../test/postgresql";
 import { workflows } from "../workflow.db";
 import { WorkflowRepository } from "../workflow.repository";
 
@@ -18,29 +19,7 @@ describe("WorkflowRepository.started", () => {
   );
 
   beforeAll(async () => {
-    const namespace = await prepareTestSchema(client);
-    await client.query(`
-      CREATE TABLE "${namespace}".workflows (
-        id TEXT PRIMARY KEY NOT NULL,
-        user_id TEXT,
-        environment TEXT NOT NULL DEFAULT 'production',
-        job_id TEXT NOT NULL UNIQUE,
-        job_name TEXT NOT NULL,
-        queue_name TEXT NOT NULL,
-        timeout INTEGER,
-        tags TEXT[] DEFAULT '{}',
-        input JSONB,
-        output JSONB,
-        status TEXT NOT NULL,
-        error TEXT,
-        retries INTEGER NOT NULL DEFAULT 0,
-        finished_at TIMESTAMPTZ,
-        processed_at TIMESTAMPTZ,
-        created_at TIMESTAMPTZ NOT NULL,
-        updated_at TIMESTAMPTZ NOT NULL,
-        UNIQUE (environment, queue_name, job_id)
-      );
-    `);
+    await prepareWorkflowSchema(client);
   });
 
   afterAll(async () => {
@@ -79,22 +58,16 @@ describe("WorkflowRepository.started", () => {
   });
 
   it("on conflict, backfills userId when a second started() supplies it", async () => {
-    await repo.started({
-      jobId: "backfill-1",
-      jobName: "n",
-      queueName: "q",
-    });
-    const missingUser = await repo.read({ jobId: "backfill-1", userId: "u1" });
-    expect(missingUser.isErr()).toBe(true);
+    const run = { jobId: "backfill-1", jobName: "n", queueName: "q" };
+    const lookup = { jobId: run.jobId, userId: "u1" };
+    const first = (await repo.started(run))._unsafeUnwrap();
+    expect(first.userId).toBeNull();
+    expect(first.id).toEqual(expect.any(String));
+    expect((await repo.read(lookup))._unsafeUnwrapErr().code).toBe("NOT_FOUND");
 
-    await repo.started({
-      jobId: "backfill-1",
-      jobName: "n",
-      queueName: "q",
-      userId: "u1",
-    });
-    const found = await repo.read({ jobId: "backfill-1", userId: "u1" });
-    expect(found.isOk()).toBe(true);
+    const second = (await repo.started({ ...run, userId: lookup.userId }))._unsafeUnwrap();
+    expect(second).toMatchObject({ id: first.id, userId: lookup.userId });
+    expect((await repo.read(lookup))._unsafeUnwrap()).toMatchObject({ id: first.id, ...lookup });
   });
 
   it("updates to running when row already exists", async () => {

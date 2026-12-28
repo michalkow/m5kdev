@@ -19,7 +19,7 @@ import {
 } from "@m5kdev/commons/modules/billing/billing.utils";
 import type { QueryInput } from "@m5kdev/commons/modules/schemas/query.schema";
 import type { InferSelectModel } from "drizzle-orm";
-import { and, count, desc, eq, inArray, isNull, like, ne, type SQL } from "drizzle-orm";
+import { and, count, desc, eq, inArray, isNull, like, ne } from "drizzle-orm";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import { err, ok } from "neverthrow";
 import type { Stripe } from "stripe";
@@ -28,6 +28,7 @@ import { posthogCapture } from "../../utils/posthog";
 import * as auth from "../auth/auth.db";
 import type { ServerResult, ServerResultAsync } from "../base/base.dto";
 import { BaseTableRepository } from "../base/base.repository";
+import { OPEN_SUBSCRIPTION_STATUSES } from "./billing.constants";
 import * as billing from "./billing.db";
 import { mergeSessionCreateParams } from "./billing.merge";
 
@@ -36,14 +37,6 @@ type Schema = typeof schema;
 type Orm = NodePgDatabase<Schema>;
 
 const ACCESS_STATUSES = ["active", "trialing", "past_due"] as const;
-const OPEN_STATUSES: readonly string[] = [
-  "active",
-  "trialing",
-  "past_due",
-  "unpaid",
-  "paused",
-  "incomplete",
-];
 
 type OrganizationRow = InferSelectModel<Schema["organizations"]>;
 type CustomerIdField = "stripeCustomerId" | "stripeSandboxCustomerId";
@@ -304,7 +297,7 @@ export class BillingRepository extends BaseTableRepository<
     const trialPlan = this.trialPlanFor(currency);
     if (!trialPlan) return this.error("INTERNAL_SERVER_ERROR", "Trial plan not found");
     const quantity = this.seatBilling ? (trialPlan.freeTrial?.seats ?? 1) : 1;
-    const stripeSubscription = await this.createSubscription({
+    return this.createSubscription({
       customerId,
       priceId,
       trialDays,
@@ -312,10 +305,6 @@ export class BillingRepository extends BaseTableRepository<
       organizationId,
       memberId,
     });
-    if (stripeSubscription.isErr()) return err(stripeSubscription.error);
-    if (!stripeSubscription.value)
-      return this.error("INTERNAL_SERVER_ERROR", "Failed to create trial subscription");
-    return ok(stripeSubscription.value);
   }
 
   createSubscription({
@@ -544,13 +533,6 @@ export class BillingRepository extends BaseTableRepository<
     });
   }
 
-  private currentEnvironmentWhere(referenceId: string): SQL | undefined {
-    return and(
-      eq(this.schema.subscriptions.referenceId, referenceId),
-      eq(this.schema.subscriptions.environment, this.environment)
-    );
-  }
-
   private listLatestSubscriptions(referenceIds: readonly string[], statuses?: readonly string[]) {
     return this.throwableQuery(() =>
       this.orm
@@ -580,21 +562,9 @@ export class BillingRepository extends BaseTableRepository<
   }
 
   async getOpenSubscription(referenceId: string): ServerResultAsync<BillingSchema | null> {
-    const subscriptionResult = await this.throwableQuery(() =>
-      this.orm
-        .select()
-        .from(this.schema.subscriptions)
-        .where(
-          and(
-            this.currentEnvironmentWhere(referenceId),
-            inArray(this.schema.subscriptions.status, [...OPEN_STATUSES])
-          )
-        )
-        .orderBy(desc(this.schema.subscriptions.createdAt))
-        .limit(1)
-    );
-    if (subscriptionResult.isErr()) return err(subscriptionResult.error);
-    return ok(subscriptionResult.value[0] ?? null);
+    const result = await this.listLatestSubscriptions([referenceId], OPEN_SUBSCRIPTION_STATUSES);
+    if (result.isErr()) return err(result.error);
+    return ok(result.value[0] ?? null);
   }
 
   async findSubscriptionByStripeId(
@@ -751,7 +721,9 @@ export class BillingRepository extends BaseTableRepository<
         stripeCustomerId: this.customerIdOf(organization),
         billingExempt: organization.billingExempt,
         allowCardlessTrial: organization.allowCardlessTrial,
-        openSubscription: Boolean(subscription && OPEN_STATUSES.includes(subscription.status)),
+        openSubscription: Boolean(
+          subscription && OPEN_SUBSCRIPTION_STATUSES.includes(subscription.status)
+        ),
         subscription,
         accessInputs: {
           organization: { id: organization.id, billingExempt: organization.billingExempt },

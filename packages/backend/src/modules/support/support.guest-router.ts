@@ -4,6 +4,7 @@ import { z } from "zod";
 import type { ServerResultAsync } from "../../base/base.dto";
 import { getSupportGuestProduct } from "./support.config";
 import { supportSchemas } from "./support.dto";
+import { invalidSupportRequest, registerSupportOperation, sendSupportResult } from "./support.http";
 import type { SupportService } from "./support.service";
 import type { SupportContext, SupportGuestConfig } from "./support.types";
 
@@ -58,89 +59,31 @@ export function createSupportGuestRouter(
         return;
       }
       const parsed = inputSchema.safeParse(input(req));
-      if (!parsed.success) {
-        res.status(400).json({
-          code: "BAD_REQUEST",
-          message: "Invalid support request",
-          issues: parsed.error.issues,
-        });
-        return;
-      }
+      if (!parsed.success) return invalidSupportRequest(res, parsed.error);
       const result = await handle(
         parsed.data,
         { guest: { product: productOf(req), token: token ?? "" } },
         req
       );
-      if (result.isErr())
-        res.status(result.error.getHTTPStatusCode()).json({
-          code: result.error.code,
-          message: result.error.is5xxError()
-            ? "Support is temporarily unavailable"
-            : result.error.message,
-        });
-      else res.json(result.value);
+      sendSupportResult(res, result);
     };
     router[method](path, endpoint);
-    const toJson = (schema: z.ZodType): Record<string, unknown> =>
-      z.toJSONSchema(schema, {
-        unrepresentable: "any",
-        override: ({ zodSchema, jsonSchema }) => {
-          if (zodSchema._zod.def.type === "date")
-            Object.assign(jsonSchema, { type: "string", format: "date-time" });
-        },
-      });
-    const inputJson = z.toJSONSchema(inputSchema, { io: "input", unrepresentable: "any" });
-    const properties = { ...inputJson.properties };
-    if (path.includes(":id")) delete properties.id;
-    const required = (inputJson.required ?? []).filter((key) => key !== "id");
-    const parameters: Record<string, unknown>[] = path.includes(":id")
-      ? [{ name: "id", in: "path", required: true, schema: { type: "string" } }]
-      : [];
-    if (method === "get")
-      for (const [name, schema] of Object.entries(properties))
-        parameters.push({ name, in: "query", required: required.includes(name), schema });
-    const wirePath = path.replace(":id", "{id}");
-    paths[wirePath] ??= {};
-    paths[wirePath][method] = {
+    registerSupportOperation(
+      paths,
+      method,
+      path,
       operationId,
-      parameters,
-      security: publicAccess ? [] : [{ guestToken: [] }],
-      ...(method === "post"
-        ? {
-            requestBody: {
-              required: true,
-              content: { "application/json": { schema: { ...inputJson, properties, required } } },
-            },
-          }
-        : {}),
-      responses: {
-        "200": {
-          description: "Successful operation",
-          content: { "application/json": { schema: toJson(outputSchema) } },
-        },
-        "400": { description: "Invalid input" },
-        "401": { description: "Missing, expired or invalid token" },
-        "403": { description: "Operation forbidden" },
-        "404": { description: "Content unavailable" },
-        "409": { description: "Idempotency or version conflict" },
-        "429": { description: "Allowance reached" },
-      },
-    };
+      inputSchema,
+      outputSchema,
+      publicAccess ? "public" : "guest"
+    );
   };
-  const sessionSchema = z
-    .object({
-      email: z.email().max(254),
-      name: z.string().trim().min(1).max(200).optional(),
-      externalId: z.string().trim().min(1).max(200).optional(),
-      uiLocale: z.string().min(2).max(35).optional(),
-    })
-    .strict();
   // req.ip follows Express's configured trusted-proxy policy, never a body/header override.
   register(
     "post",
     "/sessions",
     "createGuestSession",
-    sessionSchema,
+    supportSchemas.input.guestContact.strict(),
     z.object({ token: z.string(), expiresAt: z.date() }),
     (req) => req.body,
     (input, ctx, req) =>

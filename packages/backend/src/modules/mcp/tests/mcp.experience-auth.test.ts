@@ -78,6 +78,18 @@ async function fixture(
   return {
     auth,
     close: () => client.end(),
+    signJWT(host: string, payload: Record<string, unknown>) {
+      const api = auth.api as unknown as {
+        signJWT(input: {
+          headers: Headers;
+          body: { payload: Record<string, unknown> };
+        }): Promise<{ token: string }>;
+      };
+      return api.signJWT({
+        headers: new Headers({ host, origin: `https://${host}` }),
+        body: { payload },
+      });
+    },
     signIn: async () => {
       const orm = drizzle(client, { schema });
       await orm.insert(authTables.users).values({
@@ -167,18 +179,10 @@ describe("canonical MCP identity with dynamic auth domains", () => {
       return nativeFetch(input, init);
     });
     try {
-      const api = f.auth.api as unknown as {
-        signJWT(input: {
-          headers: Headers;
-          body: { payload: Record<string, unknown> };
-        }): Promise<{ token: string }>;
-      };
-      const issued = await api.signJWT({
-        headers: new Headers({
-          host: "horeka.example.test",
-          origin: "https://horeka.example.test",
-        }),
-        body: { payload: { sub: "person", aud: resource, client_id: "client" } },
+      const issued = await f.signJWT("horeka.example.test", {
+        sub: "person",
+        aud: resource,
+        client_id: "client",
       });
       expect(JSON.parse(Buffer.from(issued.token.split(".")[1], "base64url").toString()).iss).toBe(
         ISSUER
@@ -229,20 +233,10 @@ describe("canonical MCP identity with dynamic auth domains", () => {
   it("signs framework tokens on another brand with the canonical issuer and advertised key", async () => {
     const f = await fixture();
     try {
-      const api = f.auth.api as unknown as {
-        signJWT(input: {
-          headers: Headers;
-          body: { payload: Record<string, unknown> };
-        }): Promise<{ token: string }>;
-      };
-      const issued = await api.signJWT({
-        headers: new Headers({
-          host: "horeka.example.test",
-          origin: "https://horeka.example.test",
-        }),
-        body: {
-          payload: { sub: "person-1", aud: RESOURCE, client_id: "client-1" },
-        },
+      const issued = await f.signJWT("horeka.example.test", {
+        sub: "person-1",
+        aud: RESOURCE,
+        client_id: "client-1",
       });
       const [header, payload, signature] = issued.token.split(".");
       expect(JSON.parse(Buffer.from(payload, "base64url").toString()).iss).toBe(ISSUER);
@@ -405,34 +399,30 @@ describe("canonical MCP identity with dynamic auth domains", () => {
     "uses actual framework-issued custom-path/canonical tokens for discovery/JWKS/protected requests %j",
     async (options) => {
       const before = process.env.VITE_SERVER_URL;
-      process.env.VITE_SERVER_URL = "https://wrong-brand.example.test";
-      const f = await fixture(options);
-      const server = await protectedServer(f.auth);
-      const nativeFetch = globalThis.fetch;
-      const seen: string[] = [];
-      const boundary = jest.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
-        const url = input instanceof Request ? input.url : String(input);
-        if (url === `${options.expected}/jwks`) {
-          seen.push(url);
-          return f.auth.handler(new Request(url));
-        }
-        return nativeFetch(input, init);
-      });
+      let closeFixture: (() => Promise<void>) | undefined;
+      let closeServer: (() => Promise<void>) | undefined;
+      let restoreFetch: (() => void) | undefined;
       try {
-        const api = f.auth.api as unknown as {
-          signJWT(input: {
-            headers: Headers;
-            body: { payload: Record<string, unknown> };
-          }): Promise<{ token: string }>;
-        };
-        const issued = await api.signJWT({
-          headers: new Headers({
-            host: "radar.example.test",
-            origin: "https://radar.example.test",
-          }),
-          body: {
-            payload: { sub: "person-1", aud: RESOURCE, client_id: "client-1" },
-          },
+        process.env.VITE_SERVER_URL = "https://wrong-brand.example.test";
+        const f = await fixture(options);
+        closeFixture = f.close;
+        const server = await protectedServer(f.auth);
+        closeServer = server.close;
+        const nativeFetch = globalThis.fetch;
+        const seen: string[] = [];
+        const boundary = jest.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+          const url = input instanceof Request ? input.url : String(input);
+          if (url === `${options.expected}/jwks`) {
+            seen.push(url);
+            return f.auth.handler(new Request(url));
+          }
+          return nativeFetch(input, init);
+        });
+        restoreFetch = () => boundary.mockRestore();
+        const issued = await f.signJWT("radar.example.test", {
+          sub: "person-1",
+          aud: RESOURCE,
+          client_id: "client-1",
         });
         expect(
           JSON.parse(Buffer.from(issued.token.split(".")[1], "base64url").toString()).iss
@@ -466,15 +456,30 @@ describe("canonical MCP identity with dynamic auth domains", () => {
         expect(await response.text()).toContain("Canonical MCP");
         expect(seen).toEqual([`${options.expected}/jwks`]);
       } finally {
-        boundary.mockRestore();
-        await server.close();
-        await f.close();
         if (before === undefined) delete process.env.VITE_SERVER_URL;
         else process.env.VITE_SERVER_URL = before;
+        restoreFetch?.();
+        try {
+          await closeServer?.();
+        } finally {
+          await closeFixture?.();
+        }
       }
     }
   );
 });
+
+function presentationCookie(response: Response): string {
+  expect([200, 302]).toContain(response.status);
+  const cookie = response.headers
+    .getSetCookie()
+    .find((value) => value.startsWith("m5kdev_mcp_presentation_"));
+  if (!cookie) throw new Error("Missing MCP presentation cookie");
+  expect(cookie).toContain("HttpOnly");
+  const pair = cookie.split(";")[0];
+  expect(pair).toMatch(/^m5kdev_mcp_presentation_[^=]+=.+$/);
+  return pair;
+}
 
 it.each(["default", "entered"] as const)(
   "keeps %s MCP presentation without changing the canonical issuer",
@@ -500,11 +505,7 @@ it.each(["default", "entered"] as const)(
       );
       expect(new URL(destination).pathname).toBe("/login");
       if (presentation === "entered") {
-        const cookie = response.headers
-          .getSetCookie()
-          .find((value) => value.startsWith("m5kdev_mcp_presentation_"));
-        expect(cookie).toContain("HttpOnly");
-        const pair = cookie?.split(";")[0] ?? "";
+        const pair = presentationCookie(response);
         expect((await f.auth.handler(new Request(url, { headers: { cookie: pair } }))).status).toBe(
           response.status
         );
@@ -524,11 +525,8 @@ it.each(["default", "entered"] as const)(
         const second = await f.auth.handler(
           new Request(url.replace("state=original", "state=second"))
         );
-        const secondPair =
-          second.headers
-            .getSetCookie()
-            .find((value) => value.startsWith("m5kdev_mcp_presentation_"))
-            ?.split(";")[0] ?? "";
+        expect(second.status).toBe(response.status);
+        const secondPair = presentationCookie(second);
         expect(secondPair.split("=")[0]).not.toBe(pair.split("=")[0]);
         const crossed = `${secondPair.split("=")[0]}=${pair.slice(pair.indexOf("=") + 1)}`;
         expect(
@@ -542,11 +540,8 @@ it.each(["default", "entered"] as const)(
         ).toBe(400);
         const nonceUrl = url.replace("nonce=first-nonce", "nonce=second-nonce");
         const nonceStarted = await f.auth.handler(new Request(nonceUrl));
-        const noncePair =
-          nonceStarted.headers
-            .getSetCookie()
-            .find((value) => value.startsWith("m5kdev_mcp_presentation_"))
-            ?.split(";")[0] ?? "";
+        expect(nonceStarted.status).toBe(response.status);
+        const noncePair = presentationCookie(nonceStarted);
         expect(noncePair.split("=")[0]).not.toBe(pair.split("=")[0]);
         const nonceCrossed = `${noncePair.split("=")[0]}=${pair.slice(pair.indexOf("=") + 1)}`;
         expect(

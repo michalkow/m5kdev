@@ -65,10 +65,14 @@ it("recovers committed changes and keeps read state monotonic", async () => {
     ctx("alice")
   );
   if (marked.isErr()) throw marked.error;
-  await support.markRead(
-    { id: created.value.id, throughSequence: 1, messageIds: [] },
-    ctx("alice")
-  );
+  expect(marked.value.sequence).toBe(reply.value.sequence);
+  const older = (
+    await support.markRead(
+      { id: created.value.id, throughSequence: 1, messageIds: [] },
+      ctx("alice")
+    )
+  )._unsafeUnwrap();
+  expect(older.sequence).toBe(marked.value.sequence);
   const foreign = await support.markRead(
     {
       id: created.value.id,
@@ -331,9 +335,11 @@ it("shares only the Support catalog and ignores a snooze after resolution", asyn
   if (resolved.isErr()) throw resolved.error;
   const wake = await support.wakeSnoozed(new Date(Date.now() + 120000));
   if (wake.isErr()) throw wake.error;
+  expect(wake.value).toBe(0);
   const view = await support.getCase({ id: created.value.id }, ctx("alice"));
   if (view.isErr()) throw view.error;
   expect(view.value.case.status).toBe("resolved");
+  expect(view.value.case.version).toBe(resolved.value.version);
 });
 
 it("offers editable one-click feedback only for a genuine resolved cycle", async () => {

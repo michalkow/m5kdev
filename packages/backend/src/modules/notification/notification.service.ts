@@ -1,10 +1,15 @@
 import { experienceIdSchema } from "@m5kdev/commons/modules/app/experience.schema";
-import type {
-  NotificationChannel,
-  NotificationKind,
-  NotificationPlatform,
-  NotificationProvider,
-  NotificationSendStatus,
+import {
+  NOTIFICATION_DEFAULT_EMAIL_DELAY_MS,
+  NOTIFICATION_DEFAULT_MOBILE_PUSH_DELAY_MS,
+  NOTIFICATION_DEFAULT_WEB_PUSH_DELAY_MS,
+  NOTIFICATION_EMAIL_JOB_NAME,
+  NOTIFICATION_MOBILE_PUSH_JOB_NAME,
+  NOTIFICATION_WEB_PUSH_JOB_NAME,
+  type NotificationChannel,
+  type NotificationKind,
+  type NotificationPlatform,
+  type NotificationProvider,
 } from "@m5kdev/commons/modules/notification/notification.constants";
 import type { NotificationRegisterDeviceInput } from "@m5kdev/commons/modules/notification/notification.schema";
 import { err, ok } from "neverthrow";
@@ -26,7 +31,11 @@ import {
   sendFcmNotification,
   sendWebPushNotification,
 } from "./notification.providers";
-import type { NotificationInstanceRow, NotificationRepository } from "./notification.repository";
+import type {
+  NotificationInstanceRow,
+  NotificationRepository,
+  NotificationSendLogRow,
+} from "./notification.repository";
 
 export interface NotificationServiceJobPayload {
   readonly notificationId: string;
@@ -55,12 +64,17 @@ export interface NotificationServiceOptions {
   kinds?: readonly NotificationKind[];
 }
 
-const NOTIFICATION_WEB_PUSH_JOB_NAME = "notification.webPush";
-const NOTIFICATION_MOBILE_PUSH_JOB_NAME = "notification.mobilePush";
-const NOTIFICATION_EMAIL_JOB_NAME = "notification.email";
-const NOTIFICATION_DEFAULT_WEB_PUSH_DELAY_MS = 2 * 60 * 1000;
-const NOTIFICATION_DEFAULT_MOBILE_PUSH_DELAY_MS = 5 * 60 * 1000;
-const NOTIFICATION_DEFAULT_EMAIL_DELAY_MS = 15 * 60 * 1000;
+function sendLogBatch(notification: NotificationInstanceRow, channel: NotificationChannel) {
+  return {
+    batchId: uuidv4(),
+    notificationId: notification.id,
+    userId: notification.userId,
+    channel,
+    title: notification.title,
+    body: notification.body,
+    data: notification.data,
+  };
+}
 
 function platformToProvider(platform: NotificationPlatform): NotificationProvider {
   if (platform === "web") return "web";
@@ -254,25 +268,7 @@ export class NotificationService extends BasePermissionService<
   async listMySendLogs(
     ctx: Context,
     input?: { batchId?: string; limit?: number }
-  ): ServerResultAsync<
-    {
-      id: string;
-      batchId: string;
-      notificationId: string;
-      userId: string;
-      deviceId: string | null;
-      channel: NotificationChannel;
-      provider: NotificationProvider | null;
-      title: string;
-      body: string;
-      data: Record<string, unknown> | null;
-      status: NotificationSendStatus;
-      error: string | null;
-      jobId: string | null;
-      createdAt: Date;
-      updatedAt: Date;
-    }[]
-  > {
+  ): ServerResultAsync<NotificationSendLogRow[]> {
     const readGuard = this.accessGuard(ctx.actor, "read", { userId: ctx.actor.userId });
     if (readGuard.isErr()) return err(readGuard.error);
 
@@ -521,25 +517,9 @@ export class NotificationService extends BasePermissionService<
     if (existing.value.length > 0) return ok();
 
     const kind = this.kindsById.get(notification.kind);
-    const fail = async (error: string): ServerResultAsync<void> => {
-      const logged = await this.repository.notification.insertSendLogs([
-        {
-          batchId: uuidv4(),
-          notificationId: notification.id,
-          userId: notification.userId,
-          deviceId: null,
-          channel: "email",
-          provider: null,
-          title: notification.title,
-          body: notification.body,
-          data: notification.data,
-          status: "failed",
-          error,
-        },
-      ]);
-      if (logged.isErr()) return err(logged.error);
-      return ok();
-    };
+    const batch = { ...sendLogBatch(notification, "email"), deviceId: null, provider: null };
+    const fail = (error: string) =>
+      this.repository.notification.insertSendLogs([{ ...batch, status: "failed", error }]);
 
     if (!this.emailSender) {
       return fail("EmailModule is not registered");
@@ -607,19 +587,7 @@ export class NotificationService extends BasePermissionService<
     }
 
     const logged = await this.repository.notification.insertSendLogs([
-      {
-        batchId: uuidv4(),
-        notificationId: notification.id,
-        userId: notification.userId,
-        deviceId: null,
-        channel: "email",
-        provider: null,
-        title: notification.title,
-        body: notification.body,
-        data: notification.data,
-        status: "sent",
-        error: null,
-      },
+      { ...batch, status: "sent", error: null },
     ]);
     if (logged.isErr()) return err(logged.error);
     return this.repository.notification.stampEmailedAt(notification.id);
@@ -705,65 +673,28 @@ export class NotificationService extends BasePermissionService<
       input.platforms.includes(device.platform)
     );
 
-    const batchId = uuidv4();
+    const batch = sendLogBatch(instance.value, input.channel);
     if (channelDevices.length === 0) {
-      const logged = await this.repository.notification.insertSendLogs([
-        {
-          batchId,
-          notificationId: instance.value.id,
-          userId: instance.value.userId,
-          deviceId: null,
-          channel: input.channel,
-          provider: null,
-          title: instance.value.title,
-          body: instance.value.body,
-          data: instance.value.data,
-          status: "failed",
-          error: "No enabled Device",
-        },
+      return this.repository.notification.insertSendLogs([
+        { ...batch, deviceId: null, provider: null, status: "failed", error: "No enabled Device" },
       ]);
-      if (logged.isErr()) return err(logged.error);
-      return ok();
     }
 
     let anySent = false;
     for (const device of channelDevices) {
       const provider = platformToProvider(device.platform);
+      const attempt = { ...batch, deviceId: device.id, provider };
       try {
         await this.sendToDevice(device, instance.value);
         anySent = true;
         const logged = await this.repository.notification.insertSendLogs([
-          {
-            batchId,
-            notificationId: instance.value.id,
-            userId: instance.value.userId,
-            deviceId: device.id,
-            channel: input.channel,
-            provider,
-            title: instance.value.title,
-            body: instance.value.body,
-            data: instance.value.data,
-            status: "sent",
-            error: null,
-          },
+          { ...attempt, status: "sent", error: null },
         ]);
         if (logged.isErr()) return err(logged.error);
       } catch (cause) {
         const message = cause instanceof Error ? cause.message : String(cause);
         const logged = await this.repository.notification.insertSendLogs([
-          {
-            batchId,
-            notificationId: instance.value.id,
-            userId: instance.value.userId,
-            deviceId: device.id,
-            channel: input.channel,
-            provider,
-            title: instance.value.title,
-            body: instance.value.body,
-            data: instance.value.data,
-            status: "failed",
-            error: message,
-          },
+          { ...attempt, status: "failed", error: message },
         ]);
         if (logged.isErr()) return err(logged.error);
         if (providerForPermanentTokenFailure(provider, cause)) {

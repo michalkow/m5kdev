@@ -31,7 +31,7 @@ export type AuthRequest = Request & {
 
 export type AuthMiddleware = (req: AuthRequest, res: Response, next: NextFunction) => void;
 
-export function createAuthMiddleware(auth: BetterAuth): AuthMiddleware {
+function sessionMiddleware(auth: BetterAuth, allow?: (user: User) => boolean): AuthMiddleware {
   return (req: AuthRequest, res: Response, next: NextFunction) => {
     res.set("Cache-Control", "private, no-store");
     auth.api
@@ -39,10 +39,11 @@ export function createAuthMiddleware(auth: BetterAuth): AuthMiddleware {
         headers: fromNodeHeaders(req.headers),
       })
       .then((data) => {
-        if (!data?.user || !data?.session) {
+        const user = data?.user as User | undefined;
+        if (!user || !data?.session || (allow && !allow(user))) {
           res.status(401).json({ message: "Unauthorized" });
         } else {
-          req.user = data.user as User;
+          req.user = user;
           req.session = data.session as Session;
           runWithActorTelemetry(
             {
@@ -64,36 +65,10 @@ export function createAuthMiddleware(auth: BetterAuth): AuthMiddleware {
   };
 }
 
+export function createAuthMiddleware(auth: BetterAuth): AuthMiddleware {
+  return sessionMiddleware(auth);
+}
+
 export function createRoleAuthMiddleware(auth: BetterAuth): (role: string) => AuthMiddleware {
-  return (role: string) => (req: AuthRequest, res: Response, next: NextFunction) => {
-    res.set("Cache-Control", "private, no-store");
-    auth.api
-      .getSession({
-        headers: fromNodeHeaders(req?.headers),
-      })
-      .then((data) => {
-        const user = (data?.user as User) || null;
-        if (!data?.session || user?.role !== role) {
-          res.status(401).json({ message: "Unauthorized" });
-        } else {
-          req.user = user;
-          req.session = data?.session as Session;
-          runWithActorTelemetry(
-            {
-              userId: req.user.id,
-              organizationId: req.session.activeOrganizationId ?? undefined,
-            },
-            () =>
-              runWithPosthogRequestState(
-                { disableCapture: Boolean(req.session?.impersonatedBy) },
-                () => next()
-              )
-          );
-        }
-      })
-      .catch((error) => {
-        captureSessionFailure(error);
-        res.status(500).json({ message: "Unable to authenticate" });
-      });
-  };
+  return (role) => sessionMiddleware(auth, (user) => user.role === role);
 }

@@ -2,12 +2,12 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import type { Pool } from "pg";
-import type { Logger } from "pino";
 import { createElement, type FunctionComponent } from "react";
 import { Resend } from "resend";
 import { createBackendApp } from "../../../app";
 import { createAppI18n } from "../../../i18n/app-i18n";
 import { experienceConfig } from "../../../test/experience.fixtures";
+import { Template, templates } from "../../../test/mail.templates";
 import { createTestPool } from "../../../test/postgresql";
 import { EmailModule } from "../email.module";
 import { EmailService, type EmailTemplates, type EmailTranslateFn } from "../email.service";
@@ -24,67 +24,18 @@ jest.mock("better-auth/node", () => ({
   fromNodeHeaders: (headers: unknown) => headers,
 }));
 
-const Template: FunctionComponent<Record<string, unknown>> = ({ previewText }) =>
-  previewText as never;
-
-const templates: EmailTemplates = {
-  accountDeletion: {
-    id: "account-deletion",
-    react: Template,
-  },
-  verification: {
-    id: "verification",
-    react: Template,
-  },
-  waitlistConfirmation: {
-    id: "waitlist-confirmation",
-    react: Template,
-  },
-  passwordReset: {
-    id: "password-reset",
-    react: Template,
-  },
-  systemWaitlistNotification: {
-    id: "system-waitlist-notification",
-    react: Template,
-  },
-  waitlistInvite: {
-    id: "waitlist-invite",
-    react: Template,
-  },
-  waitlistUserInvite: {
-    id: "waitlist-user-invite",
-    react: Template,
-  },
-  organizationInvite: {
-    id: "organization-invite",
-    react: Template,
-  },
-};
-
 const authTemplates: EmailTemplates = {
-  accountDeletion: {
-    id: "account-deletion",
-    react: Template,
-  },
-  verification: {
-    id: "verification",
-    react: Template,
-  },
-  passwordReset: {
-    id: "password-reset",
-    react: Template,
-  },
-  organizationInvite: {
-    id: "organization-invite",
-    react: Template,
-  },
+  accountDeletion: templates.accountDeletion,
+  verification: templates.verification,
+  passwordReset: templates.passwordReset,
+  organizationInvite: templates.organizationInvite,
 };
 
 describe("EmailService", () => {
   it("uses app config links in log mode without requiring Resend", async () => {
+    const render = jest.fn(Template);
     const service = new EmailService({
-      templates,
+      templates: { ...templates, waitlistInvite: { id: "waitlist-invite", react: render } },
       appConfig: {
         name: "Example App",
         urls: {
@@ -96,27 +47,25 @@ describe("EmailService", () => {
         from: "no-reply@example.com",
       },
     });
-    service.logger = {
-      level: "info",
-      fatal: jest.fn(),
-      error: jest.fn(),
-      warn: jest.fn(),
-      info: jest.fn(),
-      debug: jest.fn(),
-      trace: jest.fn(),
-      silent: jest.fn(),
-    } as unknown as Logger<string, boolean>;
-
-    const result = await service.sendWaitlistInvite("person@example.com", "abc123");
-
-    expect(result.isOk()).toBe(true);
-    expect(service.logger.info).toHaveBeenCalledWith(
-      expect.objectContaining({
-        templateId: "waitlist-invite",
-        subject: "waitlistInvite",
-      }),
-      "Email delivery skipped in log mode"
-    );
+    const info = jest.spyOn(service.logger, "info").mockImplementation(() => undefined);
+    try {
+      const result = await service.sendWaitlistInvite("person@example.com", "abc123");
+      expect(result.isOk()).toBe(true);
+      expect(render).not.toHaveBeenCalled();
+      expect(info).toHaveBeenCalledWith(
+        expect.objectContaining({
+          to: "person@example.com",
+          templateId: "waitlist-invite",
+          subject: "waitlistInvite",
+          props: expect.objectContaining({
+            url: "http://localhost:5173/signup?code=abc123&email=person%40example.com",
+          }),
+        }),
+        "Email delivery skipped in log mode"
+      );
+    } finally {
+      info.mockRestore();
+    }
   });
 
   it("stores rendered email payloads in store mode", async () => {
@@ -186,6 +135,7 @@ describe("EmailService", () => {
             verification: {
               subject: "Verify your email",
               previewText: "Verify your email address",
+              action: "Confirm your address",
             },
           },
         },
@@ -197,7 +147,7 @@ describe("EmailService", () => {
           id: "verification",
           subject: "verification.subject",
           previewText: "verification.previewText",
-          react: Template,
+          react: ({ t }) => (t as EmailTranslateFn)("verification.action"),
         },
       };
 
@@ -224,23 +174,13 @@ describe("EmailService", () => {
 
       expect(result.isOk()).toBe(true);
 
-      const files = await fs.readdir(outputDirectory);
-      const first = files[0];
-      if (!first) {
-        throw new Error("Expected rendered email to be stored");
-      }
-
-      const payload = JSON.parse(await fs.readFile(path.join(outputDirectory, first), "utf8")) as {
-        subject: string;
-        previewText: string;
-        props: {
-          htmlLang: string;
-        };
-      };
-
-      expect(payload.subject).toBe("Verify your email");
-      expect(payload.previewText).toBe("Verify your email address");
-      expect(payload.props.htmlLang).toBe("en-GB");
+      const payload = await service.findLatestStoredEmail({ to: "person@example.com" });
+      expect(payload).toMatchObject({
+        subject: "Verify your email",
+        previewText: "Verify your email address",
+        props: { htmlLang: "en-GB" },
+      });
+      expect(payload?.html).toContain("Confirm your address");
     } finally {
       await fs.rm(outputDirectory, { recursive: true, force: true });
     }
@@ -296,21 +236,11 @@ describe("EmailService", () => {
 
       expect(result.isOk()).toBe(true);
 
-      const files = await fs.readdir(outputDirectory);
-      const first = files[0];
-      if (!first) {
-        throw new Error("Expected rendered email to be stored");
-      }
-
-      const payload = JSON.parse(await fs.readFile(path.join(outputDirectory, first), "utf8")) as {
-        subject: string;
-        props: {
-          htmlLang: string;
-        };
-      };
-
-      expect(payload.subject).toBe("Verify your email (UK)");
-      expect(payload.props.htmlLang).toBe("en-GB");
+      const payload = await service.findLatestStoredEmail({ to: "person@example.com" });
+      expect(payload).toMatchObject({
+        subject: "Verify your email (UK)",
+        props: { htmlLang: "en-GB" },
+      });
     } finally {
       await fs.rm(outputDirectory, { recursive: true, force: true });
     }
@@ -345,17 +275,8 @@ describe("EmailService", () => {
 
       expect(result.isOk()).toBe(true);
 
-      const files = await fs.readdir(outputDirectory);
-      const first = files[0];
-      if (!first) {
-        throw new Error("Expected rendered email to be stored");
-      }
-
-      const payload = JSON.parse(await fs.readFile(path.join(outputDirectory, first), "utf8")) as {
-        subject: string;
-      };
-
-      expect(payload.subject).toBe("verification.subject");
+      const payload = await service.findLatestStoredEmail({ to: "person@example.com" });
+      expect(payload?.subject).toBe("verification.subject");
     } finally {
       await fs.rm(outputDirectory, { recursive: true, force: true });
     }
@@ -369,7 +290,13 @@ describe("EmailService", () => {
         react: Template,
       },
     };
-    expect(withKind.notificationInbox?.id).toBe("notification-inbox");
+    const service = new EmailService({ templates: withKind });
+    expect(
+      service.hasTemplate({ scope: "any", templateKey: "notificationInbox" })._unsafeUnwrap()
+    ).toBe(true);
+    expect(
+      service.hasTemplate({ scope: "any", templateKey: "waitlistInvite" })._unsafeUnwrap()
+    ).toBe(false);
   });
 
   it("fails sendWaitlistInvite when the waitlist Email template is missing", async () => {
@@ -396,7 +323,7 @@ describe("EmailService", () => {
   });
 });
 
-describe("createEmailBackendModule", () => {
+describe("EmailModule", () => {
   let client: Pool;
 
   beforeEach(() => {
@@ -830,9 +757,11 @@ describe("Experience email delivery", () => {
     const send = jest.spyOn(resend.emails, "send").mockResolvedValue({
       data: { id: "delivery-1" },
       error: null,
+      headers: null,
     });
+    const render = jest.fn(BrandedTemplate);
     const service = new EmailService({
-      templates: { ...templates, report: { id: "report", react: BrandedTemplate } },
+      templates: { ...templates, report: { id: "report", react: render } },
       appConfig: { experienceRegistry: build().appConfig.experienceRegistry },
       templateSets: { assistant: templates, partner: templates },
       resend,
@@ -850,6 +779,7 @@ describe("Experience email delivery", () => {
       }
     );
     expect(result.isOk()).toBe(true);
+    expect(render).not.toHaveBeenCalled();
     expect(send).toHaveBeenCalledTimes(1);
     expect(send).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -857,6 +787,7 @@ describe("Experience email delivery", () => {
         from: "Gastro Raider <radar@example.test>",
         subject: "Report",
         react: expect.objectContaining({
+          type: render,
           props: expect.objectContaining({
             brand: expect.objectContaining({ name: "Gastro Raider" }),
             url: "https://radar.example.test/reports/7",

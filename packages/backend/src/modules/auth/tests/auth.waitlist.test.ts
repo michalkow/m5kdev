@@ -1,6 +1,6 @@
 import { ok } from "neverthrow";
 import { createServiceActor } from "../../../base/base.actor";
-import type { ServerEventBus } from "../../../base/server-event";
+import { adminCtx, createFakeBus } from "../../../test/auth.fixtures";
 import type { EmailService } from "../../email/email.service";
 import { defaultAuthGrants } from "../auth.grants";
 import type {
@@ -14,15 +14,6 @@ import { AuthService } from "../auth.service";
 
 const USER_ID = "user-1";
 
-function createFakeBus(): ServerEventBus {
-  return {
-    emit() {},
-    batchEmit() {},
-    attach() {},
-    close() {},
-  };
-}
-
 function userCtx() {
   return {
     actor: createServiceActor({
@@ -30,15 +21,6 @@ function userCtx() {
       userRole: "user",
     }),
     user: { id: USER_ID, email: "pat@example.com", name: "Pat", locale: "en" },
-  } as never;
-}
-
-function adminCtx() {
-  return {
-    actor: createServiceActor({
-      userId: "admin-1",
-      userRole: "admin",
-    }),
   } as never;
 }
 
@@ -74,7 +56,7 @@ describe("AuthService Waitlist codes", () => {
     createWaitlistCode?: AuthWaitlistRepository["createWaitlistCode"];
     inviteToWaitlist?: AuthWaitlistRepository["inviteToWaitlist"];
     queryList?: AuthWaitlistRepository["queryList"];
-    create?: AuthWaitlistRepository["create"];
+    register?: AuthWaitlistRepository["register"];
   }): AuthService {
     return new AuthService(
       {
@@ -89,12 +71,7 @@ describe("AuthService Waitlist codes", () => {
             fakes.createWaitlistCode ?? jest.fn().mockResolvedValue(ok(mintedRow())),
           inviteToWaitlist: fakes.inviteToWaitlist ?? jest.fn().mockResolvedValue(ok(emailedRow())),
           queryList: fakes.queryList ?? jest.fn().mockResolvedValue(ok({ rows: [] })),
-          register: async (input: { email: string }) => {
-            const created = await (
-              fakes.create ?? jest.fn().mockResolvedValue(ok({ id: "join-1", email: "a@b.c" }))
-            )(input);
-            return created.isErr() ? created : ok({ entry: created.value, created: true });
-          },
+          register: fakes.register,
         } as unknown as AuthWaitlistRepository,
         organization: {} as AuthOrganizationRepository,
       },
@@ -180,6 +157,12 @@ describe("AuthService Waitlist codes", () => {
 
     const own = await ownAuth.listWaitlist({}, userCtx());
     expect(own.isOk()).toBe(true);
+    expect(ownQueryList.mock.calls[0][0].filters).toContainEqual({
+      columnId: "userId",
+      type: "string",
+      method: "equals",
+      value: USER_ID,
+    });
     if (own.isOk()) {
       expect(own.value[0]).toEqual(expect.objectContaining({ code: "minted-code" }));
     }
@@ -195,20 +178,23 @@ describe("AuthService Waitlist codes", () => {
   });
 
   it("does not return a code when joining the Waitlist", async () => {
-    const create = jest.fn().mockResolvedValue(
+    const register = jest.fn().mockResolvedValue(
       ok({
-        id: "join-1",
-        email: "join@example.com",
-        name: null,
-        status: "WAITLIST",
-        code: "should-not-leak",
-        createdAt: new Date(),
-        updatedAt: null,
-        expiresAt: null,
-        userId: null,
+        created: true,
+        entry: {
+          id: "join-1",
+          email: "join@example.com",
+          name: null,
+          status: "WAITLIST",
+          code: "should-not-leak",
+          createdAt: new Date(),
+          updatedAt: null,
+          expiresAt: null,
+          userId: null,
+        },
       })
     );
-    const auth = createAuth({ create });
+    const auth = createAuth({ register });
 
     const result = await auth.joinWaitlist({ email: "join@example.com" }, {} as never);
     expect(result.isOk()).toBe(true);

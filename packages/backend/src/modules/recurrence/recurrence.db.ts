@@ -35,16 +35,14 @@ export const recurrenceRules = appDatabaseSchema.table("recurrence_rules", {
     onDelete: "cascade",
   }),
 
-  // Required: frequency
   freq: integer("freq").notNull(),
 
   // Start date; base for recurrence and source for missing instance params
   dtstart: timestamp("dtstart", { withTimezone: true, mode: "date" }),
 
-  // Interval between each freq iteration (default 1)
   interval: integer("interval").notNull().default(1),
 
-  // Week start: MO, TU, WE, ... or integer 0–6
+  // Week start (0–6)
   wkst: integer("wkst"),
 
   // How many occurrences to generate
@@ -71,10 +69,9 @@ export const recurrenceRules = appDatabaseSchema.table("recurrence_rules", {
   // BYWEEKNO: week number(s) (ISO8601)
   byweekno: jsonb("byweekno").$type<number | number[]>(),
 
-  // BYWEEKDAY: weekday(s) 0–6, or nth e.g. { weekday: 4, n: 1 } for first Friday
+  // Weekday numbers (0–6)
   byweekday: jsonb("byweekday").$type<number | number[]>(),
 
-  // BYHOUR, BYMINUTE, BYSECOND
   byhour: jsonb("byhour").$type<number | number[]>(),
   byminute: jsonb("byminute").$type<number | number[]>(),
   bysecond: jsonb("bysecond").$type<number | number[]>(),

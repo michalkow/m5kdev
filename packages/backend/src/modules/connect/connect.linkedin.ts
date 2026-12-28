@@ -1,15 +1,7 @@
-import type { ConnectProfile, ConnectProvider } from "./connect.types";
+import type { ConnectProvider } from "./connect.types";
+import { fetchOpenIdProfile } from "./connect.userinfo";
 
-interface LinkedInUserInfoResponse {
-  sub: string; // Subject identifier (user ID)
-  name?: string; // Full name
-  given_name?: string; // First name
-  family_name?: string; // Last name
-  picture?: string; // Profile picture URL
-  locale?: string;
-  email?: string;
-  email_verified?: boolean;
-}
+const LINKEDIN_USERINFO_URL = "https://api.linkedin.com/v2/userinfo";
 
 export function createLinkedInProvider(
   options: Partial<
@@ -31,44 +23,15 @@ export function createLinkedInProvider(
     clientSecret,
     redirectUri: options.redirectUri,
     redirectUris: options.redirectUris,
-    // LinkedIn OpenID Connect scopes
     scopes: ["openid", "profile", "w_member_social"],
     // LinkedIn doesn't support PKCE - disable it
     supportsPKCE: false,
-    // LinkedIn OpenID Connect endpoints
     issuerConfig: {
       issuer: "https://www.linkedin.com",
       authorization_endpoint: "https://www.linkedin.com/oauth/v2/authorization",
       token_endpoint: "https://www.linkedin.com/oauth/v2/accessToken",
-      userinfo_endpoint: "https://api.linkedin.com/v2/userinfo",
+      userinfo_endpoint: LINKEDIN_USERINFO_URL,
     },
-    async mapProfile(accessToken: string): Promise<ConnectProfile> {
-      // Use OpenID Connect userinfo endpoint
-      const response = await fetch("https://api.linkedin.com/v2/userinfo", {
-        headers: {
-          Authorization: `Bearer ${accessToken}`,
-        },
-      });
-
-      if (!response.ok) {
-        throw new Error(`LinkedIn API error: ${response.status} ${response.statusText}`);
-      }
-
-      const data = (await response.json()) as LinkedInUserInfoResponse;
-
-      return {
-        providerAccountId: data.sub,
-        displayName: data.name,
-        avatarUrl: data.picture,
-        accountType: "user",
-        metadata: {
-          givenName: data.given_name,
-          familyName: data.family_name,
-          locale: data.locale,
-          email: data.email,
-          emailVerified: data.email_verified,
-        },
-      };
-    },
+    mapProfile: (accessToken) => fetchOpenIdProfile(LINKEDIN_USERINFO_URL, "LinkedIn", accessToken),
   };
 }

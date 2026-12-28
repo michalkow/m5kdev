@@ -10,6 +10,8 @@ it("repairs only a safe object failing an essential local URL check", async () =
       apiKey: "test",
       fetch: async (_url, init) => {
         bodies.push(String(init?.body));
+        if (bodies.length === 1)
+          return Response.json({ error: { code: 503, message: "offline" } }, { status: 503 });
         return Response.json({
           id: "g",
           model: "m",
@@ -22,32 +24,34 @@ it("repairs only a safe object failing an essential local URL check", async () =
         });
       },
     }),
-    { async start() {}, async finish() {} }
+    { async start() {}, async finish() {} },
+    { modelFailureThreshold: 1 }
   );
-  const calls = jest.spyOn(models, "language");
   const safeSchema = z.object({ url: z.string() });
   const strictSchema = z.object({ url: z.url() });
-  const value = await models.operation({ kind: "platform" }, "link", () =>
-    validateOutput(
-      models,
-      {
-        task: "structured",
-        safeSchema,
-        strictSchema,
-        repairBudget: 1,
-        repairModels: ["repair"],
-        adjustForHealth: false,
-      },
-      "Find the source",
-      { url: "broken" }
-    )
-  );
-  expect(value).toEqual({ url: "https://example.test" });
-  expect(calls.mock.calls[0]?.[0]).toMatchObject({ models: ["repair"], adjustForHealth: false });
-  expect(bodies).toHaveLength(1);
-  expect(bodies[0]).toContain("Find the source");
-  expect(bodies[0]).toContain("invalid_format");
-  expect(bodies[0]).toContain("broken");
+  const repair = (adjustForHealth: boolean) =>
+    models.operation({ kind: "platform" }, "link", () =>
+      validateOutput<typeof strictSchema>(
+        models,
+        {
+          task: "structured",
+          safeSchema,
+          strictSchema,
+          repairBudget: 1,
+          repairModels: ["repair", "fallback"],
+          adjustForHealth,
+        },
+        "Find the source",
+        { url: "broken" }
+      )
+    );
+  await expect(repair(true)).rejects.toThrow("strict validation");
+  await expect(repair(true)).resolves.toEqual({ url: "https://example.test" });
+  await expect(repair(false)).resolves.toEqual({ url: "https://example.test" });
+  expect(bodies.map((body) => JSON.parse(body).model)).toEqual(["repair", "fallback", "repair"]);
+  expect(bodies[2]).toContain("Find the source");
+  expect(bodies[2]).toContain("invalid_format");
+  expect(bodies[2]).toContain("broken");
 });
 
 it("reports strict failure without a repair and distinguishes malformed structure", async () => {

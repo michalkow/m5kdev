@@ -123,7 +123,6 @@ export async function getActiveOrganization<O extends Orm, S extends Schema>(
   const [lastSession] = await orm
     .select({
       activeOrganizationId: schema.sessions.activeOrganizationId,
-      activeOrganizationRole: schema.sessions.activeOrganizationRole,
       activeOrganizationType: schema.sessions.activeOrganizationType,
       activeOrganizationMemberId: schema.sessions.activeOrganizationMemberId,
     })
@@ -133,7 +132,6 @@ export async function getActiveOrganization<O extends Orm, S extends Schema>(
     .limit(1);
   if (lastSession) {
     organizationId = lastSession.activeOrganizationId ?? undefined;
-    organizationRole = lastSession.activeOrganizationRole ?? undefined;
     organizationType = lastSession.activeOrganizationType ?? undefined;
     organizationMemberId = lastSession.activeOrganizationMemberId ?? undefined;
   }
@@ -239,6 +237,21 @@ export class OrganizationCurrencyError extends Error {
   }
 }
 
+export async function listOwnedOrganizationCurrencies(db: Orm, schema: Schema, userId: string) {
+  const rows = await db
+    .select({ currency: schema.organizations.currency })
+    .from(schema.members)
+    .innerJoin(schema.organizations, eq(schema.members.organizationId, schema.organizations.id))
+    .where(
+      and(
+        eq(schema.members.userId, userId),
+        eq(schema.members.role, "owner"),
+        isNull(schema.members.deletedAt)
+      )
+    );
+  return rows.map((row) => row.currency);
+}
+
 export async function createOrganizationWithOwner<O extends Orm, S extends Schema>(
   orm: O,
   schema: S,
@@ -261,20 +274,9 @@ export async function createOrganizationWithOwner<O extends Orm, S extends Schem
   return await orm.transaction(async (tx) => {
     let organizationCurrency: string | undefined;
     if (currency) {
-      const owned = await tx
-        .select({ currency: schema.organizations.currency })
-        .from(schema.members)
-        .innerJoin(schema.organizations, eq(schema.members.organizationId, schema.organizations.id))
-        .where(
-          and(
-            eq(schema.members.userId, user.id),
-            eq(schema.members.role, "owner"),
-            isNull(schema.members.deletedAt)
-          )
-        );
       const resolved = resolveOrganizationCurrency({
         requested: currency.requested,
-        ownedCurrencies: owned.map((row) => row.currency),
+        ownedCurrencies: await listOwnedOrganizationCurrencies(tx, schema, user.id),
         defaultCurrency: currency.defaultCurrency,
         allowedCurrencies: currency.allowedCurrencies,
       });

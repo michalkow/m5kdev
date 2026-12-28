@@ -2,7 +2,6 @@ import type { PgVector } from "@mastra/pg";
 import type { InferInsertModel, InferSelectModel } from "drizzle-orm";
 import { and, eq, gte, lt, sql } from "drizzle-orm";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
-import { err, ok } from "neverthrow";
 import { users } from "../auth/auth.db";
 import type { ServerResultAsync } from "../base/base.dto";
 import { BaseExternaRepository, BaseTableRepository } from "../base/base.repository";
@@ -116,14 +115,12 @@ export class AiVectorRepository extends BaseExternaRepository {
     };
     metadata?: Record<string, unknown>;
   }): ServerResultAsync<string[]> {
-    const result = await this.throwablePromise(() =>
+    return this.throwablePromise(() =>
       this.vectorStore.upsert({
         indexName: params.indexName,
         vectors: params.embed.embeddings,
         metadata: params.embed.chunks.map((chunk) => ({ ...params.metadata, text: chunk.text })),
       })
     );
-    if (result.isErr()) return err(result.error);
-    return ok(result.value);
   }
 }

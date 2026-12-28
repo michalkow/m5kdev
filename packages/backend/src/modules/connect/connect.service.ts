@@ -21,6 +21,9 @@ import {
 import type { ConnectRepository } from "./connect.repository";
 import type { ConnectProvider, ResolvedConnectProvider } from "./connect.types";
 
+const INVALID_CONNECTION_LINK =
+  "This connection link is invalid or has expired. Start again from the same website.";
+
 export type ConnectFlowContext = {
   user: Pick<User, "id">;
   sessionId: string;
@@ -32,7 +35,7 @@ export class ConnectService extends BasePermissionService<
   { connect: ConnectRepository },
   Record<string, never>
 > {
-  private providers = new Map<string, ConnectProvider>();
+  private readonly providers: Map<string, ConnectProvider>;
   private readonly oauthStates = new OAuthStateStore();
   private readonly callbacks = new Map<string, Map<string, ResolvedConnectProvider>>();
 
@@ -144,11 +147,7 @@ export class ConnectService extends BasePermissionService<
 
   override handleUnknownError(error: unknown) {
     if (error instanceof ExperienceContextError)
-      return this.error(
-        "BAD_REQUEST",
-        "This connection link is invalid or has expired. Start again from the same website.",
-        { cause: error }
-      ).error;
+      return this.error("BAD_REQUEST", INVALID_CONNECTION_LINK, { cause: error }).error;
     return super.handleUnknownError(error);
   }
 
@@ -197,11 +196,7 @@ export class ConnectService extends BasePermissionService<
         userId: ctx.user.id,
         state: input.state,
       });
-      if (!state)
-        return this.error(
-          "BAD_REQUEST",
-          "This connection link is invalid or has expired. Start again from the same website."
-        );
+      if (!state) return this.error("BAD_REQUEST", INVALID_CONNECTION_LINK);
       const experience = registry.get(state.experienceId);
       if (ctx.experience && experience.id !== ctx.experience.id)
         throw new ExperienceContextError("Conflicting Connection Experience");

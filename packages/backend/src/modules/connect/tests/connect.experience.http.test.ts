@@ -226,7 +226,7 @@ describe("Experience-bound Connection HTTP flow", () => {
     }
   });
 
-  it("rejects authorization extras that replace the state or registered callback", async () => {
+  it.each(["state", "redirect_uri"])("rejects an authorization extra replacing %s", async (key) => {
     const pool = createTestPool();
     let shutdown: (() => Promise<void>) | undefined;
     try {
@@ -236,10 +236,7 @@ describe("Experience-bound Connection HTTP flow", () => {
             clientId: "recorded-client",
             clientSecret: "recorded-secret",
           }),
-          authorizationExtraParams: {
-            state: "poisoned",
-            redirect_uri: "https://unregistered.example.test/callback",
-          },
+          authorizationExtraParams: { [key]: "poisoned" },
         };
         const built = createBackendApp(
           {
@@ -250,7 +247,7 @@ describe("Experience-bound Connection HTTP flow", () => {
           [new ConnectModule([provider])]
         );
         shutdown = built.shutdown;
-      }).toThrow("Reserved OAuth authorization parameter");
+      }).toThrow(`Reserved OAuth authorization parameter: ${key}`);
     } finally {
       await shutdown?.();
       await pool.end();
@@ -387,26 +384,32 @@ describe("Experience-bound Connection HTTP flow", () => {
         await f.visit("radar.example.test", connectListPath, { cookie })
       );
       const firstId = firstList.result.data[0].id;
+      expect(firstList.result.data[0].lastRefreshedAt).toBeNull();
       const reconnect = await f.visit("radar.example.test", "/connections/recording/start", {
         cookie,
       });
       const secondState = new URL(String(reconnect.headers.get("location"))).searchParams.get(
         "state"
       );
-      expect(
-        (
-          await f.visit(
-            "radar.example.test",
-            `/connections/recording/callback?state=${secondState}&code=reconnected`,
-            { cookie }
-          )
-        ).status
-      ).toBe(302);
+      const callback = await f.visit(
+        "radar.example.test",
+        `/connections/recording/callback?state=${secondState}&code=reconnected`,
+        { cookie }
+      );
+      expect(callback.status).toBe(302);
+      expect(callback.headers.get("location")).toBe(
+        "https://radar.example.test/?connect_success=true&provider=recording"
+      );
+      expect(f.exchanges).toHaveLength(2);
+      expect(f.exchanges[1]?.get("code")).toBe("reconnected");
       const secondList = await readConnectTRPC(
         await f.visit("radar.example.test", connectListPath, { cookie })
       );
       expect(secondList.result.data).toHaveLength(1);
-      expect(secondList.result.data[0].id).toBe(firstId);
+      expect(secondList.result.data[0]).toMatchObject({
+        id: firstId,
+        lastRefreshedAt: expect.any(Date),
+      });
       const otherCookie = await f.login("radar", "other");
       const forbidden = await f.visit("radar.example.test", "/trpc/connect.delete", {
         cookie: otherCookie,
@@ -616,10 +619,26 @@ describe("Experience-bound Connection HTTP flow", () => {
         await f.visit("api.example.test", connectListPath, { cookie })
       );
       const id = listed.result.data[0].id;
+      const repository = f.built.modules.connect.repositories.connect;
+      const previous = await repository.update({
+        id,
+        accessToken: "previous-access-token",
+        refreshToken: "previous-refresh-token",
+      });
+      if (previous.isErr()) throw previous.error;
       const refreshed = await f.built.modules.connect.services.connect.refreshToken(id);
       expect(refreshed.isOk()).toBe(true);
       expect(f.exchanges.at(-1)?.get("grant_type")).toBe("refresh_token");
       expect(f.exchanges.at(-1)?.get("redirect_uri")).toBeNull();
+      expect(f.exchanges.at(-1)?.get("refresh_token")).toBe("previous-refresh-token");
+      const stored = await repository.findById(id);
+      if (stored.isErr()) throw stored.error;
+      expect(stored.value).toMatchObject({
+        id,
+        accessToken: "recorded-access-token",
+        refreshToken: "recorded-refresh-token",
+        lastRefreshedAt: expect.any(Date),
+      });
       expect(
         (
           await f.visit("api.example.test", "/trpc/connect.delete", {

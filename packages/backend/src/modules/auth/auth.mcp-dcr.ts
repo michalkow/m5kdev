@@ -40,7 +40,7 @@ export function rewriteMcpDcrRedirects(input: {
 
   const httpUris = input.redirectUris.filter((uri) => !isCustomSchemeRedirectUri(uri));
   const registrationUris = httpUris.length > 0 ? [...httpUris] : [NATIVE_LOOPBACK_PLACEHOLDER];
-  const restoredUris = httpUris.length > 0 ? [...httpUris, ...customUris] : [...customUris];
+  const restoredUris = [...httpUris, ...customUris];
   const softwareId =
     typeof input.softwareId === "string" && input.softwareId.length > 0
       ? input.softwareId

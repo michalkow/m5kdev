@@ -19,6 +19,7 @@ import { type BackendAppMetadata, createBackendApp } from "../../../app";
 import { resolveOrganizationActor } from "../../../base/base.actor";
 import { BaseService } from "../../../base/base.service";
 import { experienceConfig, prepareExperienceTables } from "../../../test/experience.fixtures";
+import { trackDuplicates } from "../../../test/jobs.redis";
 import { createTestPool } from "../../../test/postgresql";
 import * as authSchema from "../../auth/auth.db";
 import { AuthModule } from "../../auth/auth.module";
@@ -119,14 +120,6 @@ class InvitationReminder extends BaseService<
       }
     );
   }
-}
-
-function trackDuplicates(connection: IORedis, created: IORedis[]): IORedis {
-  const duplicate = connection.duplicate.bind(connection);
-  connection.duplicate = ((...args: Parameters<IORedis["duplicate"]>) =>
-    trackDuplicates(duplicate(...args), created)) as IORedis["duplicate"];
-  created.push(connection);
-  return connection;
 }
 
 const redisUrl = process.env.TEST_REDIS_URL;
@@ -357,11 +350,14 @@ describeWithRedis("Delayed communications through real Workflow and Email", () =
     });
   });
   afterEach(async () => {
-    for (const shutdown of shutdowns.splice(0)) await shutdown();
-    const keys = await redis.keys(`${prefix}:*`);
-    if (keys.length) await redis.del(...keys);
-    for (const connection of connections.splice(0)) connection.disconnect();
-    await fs.rm(outputDirectory, { recursive: true, force: true });
+    try {
+      for (const shutdown of shutdowns.splice(0)) await shutdown();
+      const keys = await redis.keys(`${prefix}:*`);
+      if (keys.length) await redis.del(...keys);
+    } finally {
+      for (const connection of connections.splice(0)) connection.disconnect();
+      await fs.rm(outputDirectory, { recursive: true, force: true });
+    }
   });
   afterAll(async () => {
     await client.end();
@@ -587,22 +583,6 @@ describeWithRedis("Delayed communications through real Workflow and Email", () =
         organizationId: "organization",
       });
     }
-    const evidence = "/tmp/m5kdev-implement-88/bugbot-artifacts/notification";
-    await fs.mkdir(evidence, { recursive: true });
-    await fs.cp(outputDirectory, `${evidence}/emails`, { recursive: true });
-    await fs.writeFile(
-      `${evidence}/summary.json`,
-      JSON.stringify(
-        {
-          ids,
-          contexts: policy.mock.calls.map(([context]) => context),
-          jobs: jobs.map((job) => ({ name: job.name, data: job.data })),
-          emails: stored,
-        },
-        null,
-        2
-      )
-    );
   });
 
   it("queues ids only and renders delayed A/B messages using reloaded locale after interleaved sends", async () => {

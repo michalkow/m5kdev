@@ -1,6 +1,8 @@
+import { eq } from "drizzle-orm";
 import { ok } from "neverthrow";
 import { createServiceActor } from "../../../base/base.actor";
-import type { ServerEventBus } from "../../../base/server-event";
+import { withAuthDatabase } from "../../../test/auth.database.fixtures";
+import { adminCtx, createFakeBus } from "../../../test/auth.fixtures";
 import type { EmailService } from "../../email/email.service";
 import { defaultAuthGrants } from "../auth.grants";
 import type {
@@ -17,33 +19,20 @@ const MEMBER_ID = "member-1";
 const ORG_ID = "org-1";
 const EMAIL = "pat@example.com";
 
-function createFakeBus(): ServerEventBus {
-  return {
-    emit() {},
-    batchEmit() {},
-    attach() {},
-    close() {},
-  };
-}
-
-function userCtx(overrides: { userId?: string; userRole?: string } = {}) {
+function userCtx(overrides: { userId?: string; userRole?: string; email?: string } = {}) {
   const userId = overrides.userId ?? USER_ID;
   return {
     actor: createServiceActor({
       userId,
       userRole: overrides.userRole ?? "user",
     }),
-    user: { id: userId, email: EMAIL, name: "Pat", role: overrides.userRole ?? "user" },
+    user: {
+      id: userId,
+      email: overrides.email ?? EMAIL,
+      name: "Pat",
+      role: overrides.userRole ?? "user",
+    },
     session: { id: "session-1", userId },
-  } as never;
-}
-
-function adminCtx() {
-  return {
-    actor: createServiceActor({
-      userId: "admin-1",
-      userRole: "admin",
-    }),
   } as never;
 }
 
@@ -66,16 +55,11 @@ describe("AuthService.closeUser", () => {
     findById: AuthUserRepository["findById"];
     update: AuthUserRepository["update"];
     listLiveOwnedOrganizations: AuthOrganizationRepository["listLiveOwnedOrganizations"];
-    listLiveNonOwnerMemberships?: AuthOrganizationRepository["listLiveNonOwnerMemberships"];
     removeOrganizationMember?: AuthOrganizationRepository["removeOrganizationMember"];
     countLiveUserAdmins?: AuthUserRepository["countLiveUserAdmins"];
     revokeUserCredentials?: AuthUserRepository["revokeUserCredentials"];
     countLiveMembers?: AuthOrganizationRepository["countLiveMembers"];
-    listLiveChildOrganizations?: AuthOrganizationRepository["listLiveChildOrganizations"];
-    listLiveNonOwnerMembers?: AuthOrganizationRepository["listLiveNonOwnerMembers"];
     updateOrganization?: AuthOrganizationRepository["update"];
-    clearActiveOrganizationSessions?: AuthOrganizationRepository["clearActiveOrganizationSessions"];
-    listPendingByOrganization?: AuthInvitationRepository["listPendingByOrganization"];
     listOwnedOrganizations?: AuthOrganizationRepository["listOwnedOrganizations"];
     purgeUser?: AuthUserRepository["purgeUser"];
     hooks?: ConstructorParameters<typeof AuthService>[5];
@@ -92,24 +76,19 @@ describe("AuthService.closeUser", () => {
           purgeUser: fakes.purgeUser ?? jest.fn().mockResolvedValue(ok({ id: USER_ID })),
         } as unknown as AuthUserRepository,
         invitation: {
-          listPendingByOrganization:
-            fakes.listPendingByOrganization ?? jest.fn().mockResolvedValue(ok([])),
+          listPendingByOrganization: jest.fn().mockResolvedValue(ok([])),
         } as unknown as AuthInvitationRepository,
         waitlist: {} as AuthWaitlistRepository,
         organization: {
           listLiveOwnedOrganizations: fakes.listLiveOwnedOrganizations,
-          listLiveNonOwnerMemberships:
-            fakes.listLiveNonOwnerMemberships ?? jest.fn().mockResolvedValue(ok([])),
+          listLiveNonOwnerMemberships: jest.fn().mockResolvedValue(ok([])),
           removeOrganizationMember:
             fakes.removeOrganizationMember ?? jest.fn().mockResolvedValue(ok({ id: MEMBER_ID })),
           countLiveMembers: fakes.countLiveMembers ?? jest.fn().mockResolvedValue(ok(1)),
-          listLiveChildOrganizations:
-            fakes.listLiveChildOrganizations ?? jest.fn().mockResolvedValue(ok([])),
-          listLiveNonOwnerMembers:
-            fakes.listLiveNonOwnerMembers ?? jest.fn().mockResolvedValue(ok([])),
+          listLiveChildOrganizations: jest.fn().mockResolvedValue(ok([])),
+          listLiveNonOwnerMembers: jest.fn().mockResolvedValue(ok([])),
           update: fakes.updateOrganization ?? jest.fn(),
-          clearActiveOrganizationSessions:
-            fakes.clearActiveOrganizationSessions ?? jest.fn().mockResolvedValue(ok(undefined)),
+          clearActiveOrganizationSessions: jest.fn().mockResolvedValue(ok(undefined)),
           listOwnedOrganizations:
             fakes.listOwnedOrganizations ?? jest.fn().mockResolvedValue(ok([])),
         } as unknown as AuthOrganizationRepository,
@@ -143,6 +122,7 @@ describe("AuthService.closeUser", () => {
     expect(result.value).toEqual({ id: USER_ID, closedAt });
     expect(revokeUserCredentials).toHaveBeenCalledWith(USER_ID);
     expect(emit).not.toHaveBeenCalled();
+    expect(update).toHaveBeenCalledWith({ id: USER_ID, closedAt: expect.any(Date) });
     expect(update).toHaveBeenCalledWith(expect.not.objectContaining({ banned: true }));
   });
 
@@ -184,68 +164,53 @@ describe("AuthService.closeUser", () => {
   });
 
   it("does not un-Close owned Organizations when Restoring the User", async () => {
-    const closedAt = new Date("2026-10-10T12:00:00.000Z");
-    const updateOrganization = jest.fn();
-    const auth = createCloseAuth({
-      findById: jest
-        .fn()
-        .mockResolvedValueOnce(ok(liveUser()))
-        .mockResolvedValueOnce(ok(liveUser({ closedAt }))),
-      update: jest
-        .fn()
-        .mockResolvedValueOnce(ok(liveUser({ closedAt })))
-        .mockResolvedValueOnce(ok(liveUser({ closedAt: null }))),
-      listLiveOwnedOrganizations: jest.fn().mockResolvedValue(ok([])),
-      updateOrganization,
+    await withAuthDatabase(async ({ auth, orm, schema, organization, seedOrganization }) => {
+      await seedOrganization();
+      const update = jest.spyOn(organization, "update");
+      const closed = await auth.closeUser({ email: EMAIL }, userCtx());
+      if (closed.isErr()) throw closed.error;
+      const [owned] = await orm.select().from(schema.organizations);
+      expect(owned).toMatchObject({ id: ORG_ID, closedAt: expect.any(Date) });
+      expect(update).toHaveBeenCalledWith({ id: ORG_ID, closedAt: owned.closedAt });
+
+      const restored = await auth.restoreUser({ id: USER_ID }, adminCtx());
+      expect(restored).toEqual(ok({ id: USER_ID, closedAt: null }));
+      expect(update).toHaveBeenCalledTimes(1);
+      expect(await orm.select().from(schema.organizations)).toEqual([owned]);
+      expect(await orm.select().from(schema.members)).toMatchObject([
+        { userId: USER_ID, role: "owner", deletedAt: null },
+      ]);
     });
-
-    const closed = await auth.closeUser({ email: EMAIL }, userCtx());
-    expect(closed.isOk()).toBe(true);
-
-    const restored = await auth.restoreUser({ id: USER_ID }, adminCtx());
-    expect(restored.isOk()).toBe(true);
-    expect(updateOrganization).not.toHaveBeenCalled();
   });
 
   it("leaves non-Owner Memberships and does not revive them on Restore", async () => {
-    const closedAt = new Date("2026-10-10T12:00:00.000Z");
-    const removeOrganizationMember = jest.fn().mockResolvedValue(ok({ id: MEMBER_ID }));
-    const update = jest
-      .fn()
-      .mockResolvedValueOnce(ok(liveUser({ closedAt })))
-      .mockResolvedValueOnce(ok(liveUser({ closedAt: null })));
-    const auth = createCloseAuth({
-      findById: jest
-        .fn()
-        .mockResolvedValueOnce(ok(liveUser()))
-        .mockResolvedValueOnce(ok(liveUser({ closedAt }))),
-      update,
-      listLiveOwnedOrganizations: jest.fn().mockResolvedValue(ok([])),
-      listLiveNonOwnerMemberships: jest.fn().mockResolvedValue(
-        ok([
-          {
-            id: MEMBER_ID,
-            organizationId: ORG_ID,
-            userId: USER_ID,
-            role: "member",
-          },
-        ])
-      ),
-      removeOrganizationMember,
-    });
+    await withAuthDatabase(async ({ auth, orm, schema, organization, seedOrganization }) => {
+      await seedOrganization();
+      await orm.insert(schema.members).values({
+        id: MEMBER_ID,
+        organizationId: ORG_ID,
+        userId: "user-2",
+        role: "member",
+        name: "Alex",
+        email: "active@example.com",
+      });
+      const remove = jest.spyOn(organization, "removeOrganizationMember");
+      const closed = await auth.closeUser(
+        { email: "active@example.com" },
+        userCtx({ userId: "user-2", email: "active@example.com" })
+      );
+      if (closed.isErr()) throw closed.error;
+      expect(remove).toHaveBeenCalledWith({ organizationId: ORG_ID, memberId: MEMBER_ID });
+      const membership = () =>
+        orm.select().from(schema.members).where(eq(schema.members.id, MEMBER_ID));
+      const left = await membership();
+      expect(left).toMatchObject([{ userId: "user-2", deletedAt: expect.any(Date) }]);
 
-    const closed = await auth.closeUser({ email: EMAIL }, userCtx());
-    expect(closed.isOk()).toBe(true);
-    expect(removeOrganizationMember).toHaveBeenCalledWith({
-      organizationId: ORG_ID,
-      memberId: MEMBER_ID,
+      const restored = await auth.restoreUser({ id: "user-2" }, adminCtx());
+      expect(restored).toEqual(ok({ id: "user-2", closedAt: null }));
+      expect(remove).toHaveBeenCalledTimes(1);
+      expect(await membership()).toEqual(left);
     });
-
-    const restored = await auth.restoreUser({ id: USER_ID }, adminCtx());
-    expect(restored.isOk()).toBe(true);
-    if (restored.isErr()) return;
-    expect(restored.value).toEqual({ id: USER_ID, closedAt: null });
-    expect(removeOrganizationMember).toHaveBeenCalledTimes(1);
   });
 
   it("refuses Close of the last User-role admin", async () => {

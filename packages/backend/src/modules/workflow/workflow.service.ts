@@ -13,6 +13,7 @@ import type IORedis from "ioredis";
 import { ok } from "neverthrow";
 import { v4 as uuidv4 } from "uuid";
 import type { z } from "zod";
+import { isServerResult } from "../../utils/result";
 import { Base } from "../base/base.abstract";
 import type { ServerResult, ServerResultAsync } from "../base/base.dto";
 import type { WorkflowRepository } from "./workflow.repository";
@@ -37,17 +38,6 @@ const DEFAULT_RECONCILE_PATTERN = "*/5 * * * *";
 const DEFAULT_RECONCILE_GRACE_SECONDS = 60;
 const DEFAULT_RECONCILE_BATCH = 100;
 export const RECONCILE_CRON_NAME = "workflow.reconcile";
-
-function isServerResult<T>(value: unknown): value is ServerResult<T> {
-  return (
-    typeof value === "object" &&
-    value !== null &&
-    "isErr" in value &&
-    typeof (value as { isErr: unknown }).isErr === "function" &&
-    "isOk" in value &&
-    typeof (value as { isOk: unknown }).isOk === "function"
-  );
-}
 
 function wrapJobHandler(
   config: ResolvedJobConfig,
@@ -80,15 +70,17 @@ function wrapJobHandler(
     const result = await fn(input);
 
     if (config.validateOutput && config.outputSchema) {
-      const value = isServerResult(result) ? (result.isOk() ? result.value : undefined) : result;
-      if (isServerResult(result) && result.isErr()) {
-        return result;
+      const wrapped = isServerResult(result);
+      let value = result;
+      if (wrapped) {
+        if (result.isErr()) return result;
+        value = result.value;
       }
       const parsed = config.outputSchema.safeParse(value);
       if (!parsed.success) {
         throw new Error(parsed.error.message);
       }
-      return isServerResult(result) ? ok(parsed.data) : parsed.data;
+      return wrapped ? ok(parsed.data) : parsed.data;
     }
 
     return result;
@@ -148,8 +140,6 @@ export class WorkflowService extends Base {
     }
   }
 
-  // -- Cron definition API --
-
   cron(config: WorkflowCronConfig): WorkflowCronDefinition {
     if (this.cronsByName.has(config.name)) {
       throw new Error(`Cron "${config.name}" is already defined on this WorkflowService`);
@@ -190,8 +180,6 @@ export class WorkflowService extends Base {
     this.cronsByName.set(config.name, definition);
     return definition;
   }
-
-  // -- Job definition API --
 
   job<Payload>(
     config: WorkflowJobConfig<Payload, true> & { awaitable: true }
@@ -262,8 +250,6 @@ export class WorkflowService extends Base {
     return definition as WorkflowJobDefinition<Payload, void, Awaitable>;
   }
 
-  // -- Read/list (absorbed from old service) --
-
   async statuses(
     input: WorkflowStatusesInputSchema & { userId: string }
   ): ServerResultAsync<WorkflowStatusesOutputSchema> {
@@ -287,8 +273,6 @@ export class WorkflowService extends Base {
   ): ServerResultAsync<WorkflowListOutputSchema> {
     return this.workflowRepository.list(input);
   }
-
-  // -- Queue inspection --
 
   getQueues(): string[] {
     return [...this.queues.keys()];
@@ -323,8 +307,6 @@ export class WorkflowService extends Base {
     const queue = this.getQueue(queueName);
     return queue.getJobs([status], start, end);
   }
-
-  // -- Worker creation (internal, for registry only) --
 
   /**
    * @internal Intended for {@link WorkflowRegistry} only. Each worker is added to `this.workers`
@@ -364,7 +346,7 @@ export class WorkflowService extends Base {
     resolved: ResolvedCronConfig
   ): Promise<Job | undefined> {
     const queue = this.getQueue(queueName);
-    const mergedOpts = this.mergeCronTemplateJobOptions(resolved);
+    const mergedOpts = this.mergeJobOptions(resolved);
     const job = await queue.upsertJobScheduler(
       cronName,
       { pattern },
@@ -397,8 +379,6 @@ export class WorkflowService extends Base {
     const queue = this.getQueue(queueName);
     return queue.removeJobScheduler(schedulerId);
   }
-
-  // -- Lifecycle --
 
   /**
    * @internal Closes all BullMQ workers created through {@link _createWorker}. Prefer
@@ -442,8 +422,6 @@ export class WorkflowService extends Base {
     this.connection.disconnect();
   }
 
-  // -- Private helpers --
-
   private getQueue(queueName: string): Queue {
     const queue = this.queues.get(queueName);
     if (!queue) {
@@ -452,8 +430,16 @@ export class WorkflowService extends Base {
     return queue;
   }
 
+  private getQueueEvents(queueName: string): QueueEvents {
+    const events = this.queueEvents.get(queueName);
+    if (!events) {
+      throw new Error(`QueueEvents not found for queue "${queueName}"`);
+    }
+    return events;
+  }
+
   private mergeJobOptions(
-    resolved: ResolvedJobConfig,
+    resolved: Pick<ResolvedJobConfig, "queueName" | "jobOptions">,
     overrides?: TriggerOverrides
   ): import("bullmq").JobsOptions {
     const queueDefaults = this.queueConfigs[resolved.queueName]?.defaultJobOptions ?? {};
@@ -465,18 +451,6 @@ export class WorkflowService extends Base {
       ...queueDefaults,
       ...resolved.jobOptions,
       ...overrides?.jobOptions,
-    };
-  }
-
-  private mergeCronTemplateJobOptions(resolved: ResolvedCronConfig): import("bullmq").JobsOptions {
-    const queueDefaults = this.queueConfigs[resolved.queueName]?.defaultJobOptions ?? {};
-
-    return {
-      removeOnComplete: { age: 24 * 3600 },
-      removeOnFail: { age: 7 * 24 * 3600 },
-      ...this.config.defaults?.jobOptions,
-      ...queueDefaults,
-      ...resolved.jobOptions,
     };
   }
 
@@ -540,10 +514,7 @@ export class WorkflowService extends Base {
     }
 
     if (resolved.awaitable) {
-      const events = this.queueEvents.get(resolved.queueName);
-      if (!events) {
-        throw new Error(`QueueEvents not found for queue "${resolved.queueName}"`);
-      }
+      const events = this.getQueueEvents(resolved.queueName);
 
       // waitUntilFinished enforces the ttl itself; the job keeps running in
       // Redis on timeout — the DB row will reflect its real outcome later.
@@ -603,10 +574,7 @@ export class WorkflowService extends Base {
     this.logLifecyclePersistFailure(addedMany, "bulk", resolved.queueName, "added");
 
     if (resolved.awaitable) {
-      const events = this.queueEvents.get(resolved.queueName);
-      if (!events) {
-        throw new Error(`QueueEvents not found for queue "${resolved.queueName}"`);
-      }
+      const events = this.getQueueEvents(resolved.queueName);
 
       const concurrency = resolved.awaitConcurrency;
       const results = new Array<Result>(jobs.length);
@@ -639,30 +607,14 @@ export class WorkflowService extends Base {
    * err Results are already captured at creation, so we only add job context here.
    */
   private logLifecyclePersistFailure(
-    result: unknown,
+    result: ServerResult<unknown>,
     jobId: string,
     queueName: string,
     event: string
   ): void {
-    // duck-typed: repositories return neverthrow Results, but stubs/overrides may not
-    if (!result || typeof (result as { isErr?: unknown }).isErr !== "function") return;
-    if (!(result as { isErr(): boolean }).isErr()) return;
-    const error = (result as { error: unknown }).error;
+    if (!result.isErr()) return;
     this.logger.warn(
-      {
-        jobId,
-        queueName,
-        event,
-        err: error,
-        ...(error instanceof Error
-          ? {}
-          : error && typeof error === "object"
-            ? {
-                code: (error as { code?: unknown }).code,
-                origin: (error as { origin?: unknown }).origin,
-              }
-            : {}),
-      },
+      { jobId, queueName, event, err: result.error },
       `Failed to persist job ${event} event`
     );
   }
@@ -732,8 +684,6 @@ export class WorkflowService extends Base {
       this.logger.warn({ jobId, queueName }, "Job stalled; BullMQ will retry or fail it");
     });
   }
-
-  // -- Reconciliation --
 
   /**
    * Re-syncs stale non-terminal DB rows from BullMQ (the source of truth).

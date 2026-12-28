@@ -24,11 +24,9 @@ describe("Named browser Billing operations", () => {
         ],
       ] as const) {
         const result = await run();
-        expect(result.isErr()).toBe(true);
-        if (result.isErr()) {
-          expect(result.error.code).toBe("FORBIDDEN");
-          expect(result.error.context).toMatchObject({ procedure: name });
-        }
+        const error = result._unsafeUnwrapErr();
+        expect(error.code).toBe("FORBIDDEN");
+        expect(error.context).toMatchObject({ procedure: name });
       }
       expect(f.creates).toEqual([]);
       expect(f.portalCreates).toEqual([]);
@@ -40,11 +38,9 @@ describe("Named browser Billing operations", () => {
     const f = await billingFixture({ legacy: true });
     try {
       const result = await f.billing.completeCheckout({ kind: "success" }, { user });
-      expect(result.isErr()).toBe(true);
-      if (result.isErr()) {
-        expect(result.error.code).toBe("FORBIDDEN");
-        expect(result.error.context).toMatchObject({ procedure: "completeCheckout" });
-      }
+      const error = result._unsafeUnwrapErr();
+      expect(error.code).toBe("FORBIDDEN");
+      expect(error.context).toMatchObject({ procedure: "completeCheckout" });
       expect(f.synced).toEqual([]);
       expect(f.retrieved).toEqual([]);
     } finally {

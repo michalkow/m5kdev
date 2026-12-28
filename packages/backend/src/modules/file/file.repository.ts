@@ -126,7 +126,7 @@ export class FileRepository extends BaseTableRepository<
 
   async listPendingCreatedBefore(before: Date, tx?: Orm): ServerResultAsync<FileRow[]> {
     const db = tx ?? this.orm;
-    const result = await this.throwableQuery(() =>
+    return this.throwableQuery(() =>
       db
         .select()
         .from(this.schema.files)
@@ -138,13 +138,11 @@ export class FileRepository extends BaseTableRepository<
           )
         )
     );
-    if (result.isErr()) return err(result.error);
-    return ok(result.value);
   }
 
   async listDeletedBefore(before: Date, tx?: Orm): ServerResultAsync<FileRow[]> {
     const db = tx ?? this.orm;
-    const result = await this.throwableQuery(() =>
+    return this.throwableQuery(() =>
       db
         .select()
         .from(this.schema.files)
@@ -152,8 +150,6 @@ export class FileRepository extends BaseTableRepository<
           and(eq(this.schema.files.status, "DELETED"), lt(this.schema.files.deletedAt, before))
         )
     );
-    if (result.isErr()) return err(result.error);
-    return ok(result.value);
   }
 
   async updateOriginalNameAndMetadata(
@@ -211,8 +207,16 @@ export class FileRepository extends BaseTableRepository<
 export class FileS3Repository extends BaseExternaRepository implements FileObjectStore {
   private s3: S3Client | undefined;
 
-  private resolveBucket(bucket?: string): string | undefined {
-    return bucket ?? process.env.AWS_S3_BUCKET;
+  private resolveTarget(
+    bucket?: string
+  ): ServerResult<{ client: S3Client; resolvedBucket: string }> {
+    const client = this.getClient();
+    if (client.isErr()) return err(client.error);
+    const resolvedBucket = bucket ?? process.env.AWS_S3_BUCKET;
+    if (!resolvedBucket) {
+      return this.error("INTERNAL_SERVER_ERROR", "S3 bucket is not configured");
+    }
+    return ok({ client: client.value, resolvedBucket });
   }
 
   private getClient(): ServerResult<S3Client> {
@@ -247,22 +251,15 @@ export class FileS3Repository extends BaseExternaRepository implements FileObjec
     expiresIn = 60 * 5,
     bucket?: string
   ): ServerResultAsync<string> {
-    const client = this.getClient();
-    if (client.isErr()) return err(client.error);
-    const resolvedBucket = this.resolveBucket(bucket);
-    if (!resolvedBucket) {
-      return this.error("INTERNAL_SERVER_ERROR", "S3 bucket is not configured");
-    }
+    const target = this.resolveTarget(bucket);
+    if (target.isErr()) return err(target.error);
+    const { client, resolvedBucket } = target.value;
     const command = new PutObjectCommand({
       Bucket: resolvedBucket,
       Key: key,
       ContentType: filetype,
     });
-    const urlResult = await this.throwablePromise(() =>
-      getSignedUrl(client.value, command, { expiresIn })
-    );
-    if (urlResult.isErr()) return urlResult;
-    return ok(urlResult.value);
+    return this.throwablePromise(() => getSignedUrl(client, command, { expiresIn }));
   }
 
   async getS3DownloadUrl(
@@ -270,21 +267,14 @@ export class FileS3Repository extends BaseExternaRepository implements FileObjec
     expiresIn = 60 * 5,
     bucket?: string
   ): ServerResultAsync<string> {
-    const client = this.getClient();
-    if (client.isErr()) return err(client.error);
-    const resolvedBucket = this.resolveBucket(bucket);
-    if (!resolvedBucket) {
-      return this.error("INTERNAL_SERVER_ERROR", "S3 bucket is not configured");
-    }
+    const target = this.resolveTarget(bucket);
+    if (target.isErr()) return err(target.error);
+    const { client, resolvedBucket } = target.value;
     const command = new GetObjectCommand({
       Bucket: resolvedBucket,
       Key: key,
     });
-    const urlResult = await this.throwablePromise(() =>
-      getSignedUrl(client.value, command, { expiresIn })
-    );
-    if (urlResult.isErr()) return urlResult;
-    return ok(urlResult.value);
+    return this.throwablePromise(() => getSignedUrl(client, command, { expiresIn }));
   }
 
   async getS3Object(
@@ -292,17 +282,14 @@ export class FileS3Repository extends BaseExternaRepository implements FileObjec
     bucket?: string,
     maxBytes?: number
   ): ServerResultAsync<FileObjectBody> {
-    const client = this.getClient();
-    if (client.isErr()) return err(client.error);
-    const resolvedBucket = this.resolveBucket(bucket);
-    if (!resolvedBucket) {
-      return this.error("INTERNAL_SERVER_ERROR", "S3 bucket is not configured");
-    }
+    const target = this.resolveTarget(bucket);
+    if (target.isErr()) return err(target.error);
+    const { client, resolvedBucket } = target.value;
     const command = new GetObjectCommand({
       Bucket: resolvedBucket,
       Key: key,
     });
-    const dataResult = await this.throwablePromise(() => client.value.send(command));
+    const dataResult = await this.throwablePromise(() => client.send(command));
     if (dataResult.isErr()) return err(dataResult.error);
     const body = dataResult.value.Body;
     if (!body || typeof body.transformToByteArray !== "function") {
@@ -338,51 +325,42 @@ export class FileS3Repository extends BaseExternaRepository implements FileObjec
     contentType: string,
     bucket?: string
   ): ServerResultAsync<void> {
-    const client = this.getClient();
-    if (client.isErr()) return err(client.error);
-    const resolvedBucket = this.resolveBucket(bucket);
-    if (!resolvedBucket) {
-      return this.error("INTERNAL_SERVER_ERROR", "S3 bucket is not configured");
-    }
+    const target = this.resolveTarget(bucket);
+    if (target.isErr()) return err(target.error);
+    const { client, resolvedBucket } = target.value;
     const command = new PutObjectCommand({
       Bucket: resolvedBucket,
       Key: key,
       Body: body,
       ContentType: contentType,
     });
-    const result = await this.throwablePromise(() => client.value.send(command));
+    const result = await this.throwablePromise(() => client.send(command));
     if (result.isErr()) return err(result.error);
     return ok(undefined);
   }
 
   async deleteS3Object(key: string, bucket?: string): ServerResultAsync<void> {
-    const client = this.getClient();
-    if (client.isErr()) return err(client.error);
-    const resolvedBucket = this.resolveBucket(bucket);
-    if (!resolvedBucket) {
-      return this.error("INTERNAL_SERVER_ERROR", "S3 bucket is not configured");
-    }
+    const target = this.resolveTarget(bucket);
+    if (target.isErr()) return err(target.error);
+    const { client, resolvedBucket } = target.value;
     const command = new DeleteObjectCommand({
       Bucket: resolvedBucket,
       Key: key,
     });
-    const result = await this.throwablePromise(() => client.value.send(command));
+    const result = await this.throwablePromise(() => client.send(command));
     if (result.isErr()) return err(result.error);
     return ok(undefined);
   }
 
   async headS3Object(key: string, bucket?: string): ServerResultAsync<boolean> {
-    const client = this.getClient();
-    if (client.isErr()) return err(client.error);
-    const resolvedBucket = this.resolveBucket(bucket);
-    if (!resolvedBucket) {
-      return this.error("INTERNAL_SERVER_ERROR", "S3 bucket is not configured");
-    }
+    const target = this.resolveTarget(bucket);
+    if (target.isErr()) return err(target.error);
+    const { client, resolvedBucket } = target.value;
     const command = new HeadObjectCommand({
       Bucket: resolvedBucket,
       Key: key,
     });
-    const result = await this.throwablePromise(() => client.value.send(command));
+    const result = await this.throwablePromise(() => client.send(command));
     if (result.isErr()) return ok(false);
     return ok(true);
   }

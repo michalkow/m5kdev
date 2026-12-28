@@ -1,6 +1,5 @@
 import type { InferInsertModel, InferSelectModel } from "drizzle-orm";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
-import { ok } from "neverthrow";
 import type { ServerResultAsync } from "../base/base.dto";
 import { BaseTableRepository } from "../base/base.repository";
 import { recurrence, recurrenceRules } from "./recurrence.db";
@@ -35,7 +34,7 @@ export class RecurrenceRepository extends BaseTableRepository<
   ): ServerResultAsync<CreateWithRulesResult> {
     const db = tx ?? this.orm;
 
-    const txResult = await this.throwableQuery(() =>
+    return this.throwableQuery(() =>
       db.transaction(async (trx) => {
         const [createdRecurrence] = await trx.insert(this.table).values(recurrenceData).returning();
         if (!createdRecurrence) throw new Error("Failed to create recurrence");
@@ -56,8 +55,6 @@ export class RecurrenceRepository extends BaseTableRepository<
         return { recurrence: createdRecurrence, rules: insertedRules };
       })
     );
-    if (txResult.isErr()) return txResult;
-    return ok(txResult.value);
   }
 }
 

@@ -2,72 +2,31 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { ok } from "neverthrow";
-import { v4 as uuidv4 } from "uuid";
-import type { OrganizationActor } from "../../base/base.actor";
+import { fileInventory, fileNotFound, organizationActor } from "../../../test/jobs.file";
 import type { ServerResultAsync } from "../../base/base.dto";
 import { defaultFileGrants } from "../file.grants";
 import { LocalFileObjectStore } from "../file.local-store";
-import type { FileRepository, FileRow } from "../file.repository";
+import type { FileRepository } from "../file.repository";
 import { FileService } from "../file.service";
 
-function organizationActor(overrides: Partial<OrganizationActor> = {}): OrganizationActor {
-  return {
+function memoryFileRepository() {
+  const inventory = fileInventory({
     userId: "user-1",
-    userRole: "user",
-    organizationId: "org-1",
-    organizationRole: "member",
     memberId: "member-1",
-    teamId: null,
-    teamRole: null,
-    ...overrides,
-  };
-}
-
-function memoryFileRepository(): FileRepository {
-  const rows = new Map<string, FileRow>();
+    organizationId: "org-1",
+    originalName: "shot.png",
+    originalExtension: "png",
+    contentType: "image/png",
+    sizeBytes: 5,
+    status: "UPLOADED",
+    uploadedAt: new Date(),
+  });
+  const { rows } = inventory;
   return {
-    async create(data: Partial<FileRow>): ServerResultAsync<FileRow> {
-      const row = {
-        id: uuidv4(),
-        createdAt: new Date(),
-        updatedAt: null,
-        deletedAt: null,
-        userId: data.userId ?? "user-1",
-        memberId: data.memberId ?? "member-1",
-        organizationId: data.organizationId ?? "org-1",
-        bucket: data.bucket ?? "app-bucket",
-        key: data.key ?? `key-${uuidv4()}`,
-        originalName: data.originalName ?? "shot.png",
-        originalExtension: data.originalExtension ?? "png",
-        contentType: data.contentType ?? "image/png",
-        sizeBytes: data.sizeBytes ?? 5,
-        etag: data.etag ?? null,
-        checksumSha256: data.checksumSha256 ?? null,
-        metadata: data.metadata ?? null,
-        status: data.status ?? "UPLOADED",
-        uploadedAt: data.uploadedAt ?? new Date(),
-      } satisfies FileRow;
-      rows.set(row.id, row);
-      return ok(row);
-    },
-    async findActiveById(id: string): ServerResultAsync<FileRow | undefined> {
-      const row = rows.get(id);
-      if (!row || row.deletedAt) return ok(undefined);
-      return ok(row);
-    },
-    async findActiveByBucketAndKey(
-      bucket: string,
-      key: string
-    ): ServerResultAsync<FileRow | undefined> {
-      return ok(
-        [...rows.values()].find((item) => item.bucket === bucket && item.key === key && !item.deletedAt)
-      );
-    },
+    ...inventory,
     async softDeleteUploadById(id: string): ServerResultAsync<{ id: string }> {
       const row = rows.get(id);
-      if (!row || row.deletedAt) {
-        return ok({ id });
-      }
+      if (!row || row.deletedAt) return fileNotFound();
       rows.set(id, {
         ...row,
         status: "DELETED",
@@ -76,7 +35,7 @@ function memoryFileRepository(): FileRepository {
       });
       return ok({ id });
     },
-  } as FileRepository;
+  };
 }
 
 describe("FileService.delete", () => {
@@ -95,7 +54,7 @@ describe("FileService.delete", () => {
     });
     const files = memoryFileRepository();
     const service = new FileService(
-      { file: files, fileS3: store },
+      { file: files as unknown as FileRepository, fileS3: store },
       {},
       defaultFileGrants,
       { buckets: ["app-bucket"], purgeObjectOnDelete }
@@ -103,70 +62,63 @@ describe("FileService.delete", () => {
     return { files, store, service };
   }
 
-  it("hides the File and deletes the S3 object when Workflow is absent", async () => {
-    const { store, service } = await setup(true);
-    const put = await service.putObject({
-      body: Buffer.from("bye"),
-      contentType: "image/png",
-      originalName: "bye.png",
-      userId: "user-1",
-      memberId: "member-1",
-      organizationId: "org-1",
-    });
-    if (put.isErr()) return;
+  it.each([
+    { immediate: true, remains: false },
+    { immediate: false, remains: true },
+  ])(
+    "soft-deletes the File with purgeObjectOnDelete=$immediate",
+    async ({ immediate, remains }) => {
+      const { files, store, service } = await setup(immediate);
+      const put = (
+        await service.putObject({
+          body: Buffer.from("bye"),
+          contentType: "image/png",
+          originalName: "bye.png",
+          userId: "user-1",
+          memberId: "member-1",
+          organizationId: "org-1",
+        })
+      )._unsafeUnwrap();
+      const ctx = { actor: organizationActor(), user: { id: "user-1" } };
+      const locator = { fileId: put.id };
+      expect((await store.headS3Object(put.key, put.bucket))._unsafeUnwrap()).toBe(true);
 
-    const deleted = await service.delete(
-      { fileId: put.value.id },
-      { actor: organizationActor(), user: { id: "user-1" } }
-    );
-    expect(deleted.isOk()).toBe(true);
+      expect((await service.delete(locator, ctx))._unsafeUnwrap()).toEqual({ id: put.id });
+      expect(files.row(put.id)).toMatchObject({ status: "DELETED", deletedAt: expect.any(Date) });
+      expect((await service.get(locator, ctx))._unsafeUnwrapErr().code).toBe("NOT_FOUND");
+      expect((await store.headS3Object(put.key, put.bucket))._unsafeUnwrap()).toBe(remains);
+    }
+  );
 
-    const got = await service.get(
-      { fileId: put.value.id },
-      { actor: organizationActor(), user: { id: "user-1" } }
-    );
-    expect(got.isErr()).toBe(true);
-    if (got.isOk()) return;
-    expect(got.error.code).toBe("NOT_FOUND");
-
-    const head = await store.headS3Object(put.value.key, put.value.bucket);
-    expect(head.isOk() && head.value).toBe(false);
-  });
-
-  it("keeps the S3 object when Workflow will purge later", async () => {
-    const { store, service } = await setup(false);
-    const put = await service.putObject({
-      body: Buffer.from("keep"),
-      contentType: "image/png",
-      originalName: "keep.png",
-      userId: "user-1",
-      memberId: "member-1",
-      organizationId: "org-1",
-    });
-    if (put.isErr()) return;
-
-    await service.delete(
-      { fileId: put.value.id },
-      { actor: organizationActor(), user: { id: "user-1" } }
-    );
-    const head = await store.headS3Object(put.value.key, put.value.bucket);
-    expect(head.isOk() && head.value).toBe(true);
-  });
+  it.each([{ sealedAt: new Date() }, { sourceKey: "inbox/original" }])(
+    "denies deletion of shared Support Files even by the owner (%j)",
+    async (attributes) => {
+      const { files, service } = await setup();
+      const file = files.seed(attributes);
+      const deleted = await service.delete(
+        { fileId: file.id },
+        { actor: organizationActor(), user: { id: "user-1" } }
+      );
+      expect(deleted._unsafeUnwrapErr().code).toBe("FORBIDDEN");
+      expect(files.row(file.id)?.deletedAt).toBeNull();
+    }
+  );
 
   it("denies another member with delete: own", async () => {
     const { service } = await setup();
-    const put = await service.putObject({
-      body: Buffer.from("own"),
-      contentType: "image/png",
-      originalName: "own.png",
-      userId: "user-1",
-      memberId: "member-1",
-      organizationId: "org-1",
-    });
-    if (put.isErr()) return;
+    const put = (
+      await service.putObject({
+        body: Buffer.from("own"),
+        contentType: "image/png",
+        originalName: "own.png",
+        userId: "user-1",
+        memberId: "member-1",
+        organizationId: "org-1",
+      })
+    )._unsafeUnwrap();
 
     const deleted = await service.delete(
-      { fileId: put.value.id },
+      { fileId: put.id },
       {
         actor: organizationActor({ userId: "user-2", memberId: "member-2" }),
         user: { id: "user-2" },

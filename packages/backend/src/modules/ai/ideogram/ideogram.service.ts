@@ -5,7 +5,6 @@ import type { IdeogramRepository } from "./ideogram.repository";
 
 export class IdeogramService extends BaseService<{ ideogram: IdeogramRepository }, never> {
   async generate(input: IdeogramV3GenerateInput): ServerResultAsync<IdeogramV3GenerateOutput> {
-    const result = await this.repository.ideogram.generate(input);
-    return result;
+    return this.repository.ideogram.generate(input);
   }
 }
