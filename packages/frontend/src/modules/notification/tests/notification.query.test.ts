@@ -1,6 +1,12 @@
-import { QueryClient } from "@tanstack/react-query";
+import { QueryClient, type QueryFunctionContext } from "@tanstack/react-query";
+import { initTRPC } from "@trpc/server";
+import { createTRPCOptionsProxy } from "@trpc/tanstack-react-query";
 import {
+  createNotificationInboxQuery,
+  createNotificationPreferencesQuery,
   handleNotificationInboxServerEvent,
+  invalidateNotificationInbox,
+  invalidateNotificationPreferences,
   notificationInboxQueryKey,
   notificationPreferencesQueryKey,
   shouldInvalidateNotificationInbox,
@@ -16,18 +22,56 @@ describe("notification query keys", () => {
     );
   });
 
-  it("keeps Organization A inbox rows when switching to Organization B", () => {
+  it("passes cancellation to the original query function", async () => {
     const queryClient = new QueryClient();
-    queryClient.setQueryData(notificationInboxQueryKey("org-a"), [{ title: "Org A" }]);
-    queryClient.setQueryData(notificationInboxQueryKey("org-b"), [{ title: "Org B" }]);
-
-    expect(queryClient.getQueryData(notificationInboxQueryKey("org-a"))).toEqual([
-      { title: "Org A" },
-    ]);
-    expect(queryClient.getQueryData(notificationInboxQueryKey("org-b"))).toEqual([
-      { title: "Org B" },
-    ]);
+    const aborted = jest.fn();
+    const options = createNotificationInboxQuery({
+      organizationId: "org-a",
+      listOptions: {
+        queryKey: ["inbox"],
+        queryFn: ({ signal }: QueryFunctionContext) =>
+          new Promise<void>((resolve) => {
+            signal.addEventListener("abort", () => {
+              aborted();
+              resolve();
+            });
+          }),
+      },
+    });
+    const pending = queryClient.fetchQuery(options);
+    await queryClient.cancelQueries({ queryKey: options.queryKey });
+    await expect(pending).rejects.toThrow();
+    expect(aborted).toHaveBeenCalledTimes(1);
+    queryClient.clear();
   });
+
+  it.each([
+    ["listMyInbox", createNotificationInboxQuery, invalidateNotificationInbox],
+    ["getMyPreferences", createNotificationPreferencesQuery, invalidateNotificationPreferences],
+  ] as const)(
+    "executes %s through tRPC and invalidates only the active cache",
+    async (name, build, invalidate) => {
+      const queryClient = new QueryClient();
+      const t = initTRPC.create();
+      const router = t.router({
+        notification: t.router({
+          listMyInbox: t.procedure.query(() => "listMyInbox"),
+          getMyPreferences: t.procedure.query(() => "getMyPreferences"),
+        }),
+      });
+      const trpc = createTRPCOptionsProxy({ router, ctx: {}, queryClient });
+      const listOptions = trpc.notification[name].queryOptions();
+      const a = build({ organizationId: "org-a", listOptions });
+      const b = build({ organizationId: "org-b", listOptions });
+      expect(build({ organizationId: null, listOptions }).enabled).toBe(false);
+      await expect(queryClient.fetchQuery(a)).resolves.toBe(name);
+      await expect(queryClient.fetchQuery(b)).resolves.toBe(name);
+      invalidate(queryClient, "org-a");
+      expect(queryClient.getQueryState(a.queryKey)?.isInvalidated).toBe(true);
+      expect(queryClient.getQueryState(b.queryKey)?.isInvalidated).toBe(false);
+      queryClient.clear();
+    }
+  );
 });
 
 describe("handleNotificationInboxServerEvent", () => {

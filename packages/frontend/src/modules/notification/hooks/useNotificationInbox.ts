@@ -30,9 +30,7 @@ export function useNotificationInbox(): {
     },
   });
 
-  const listOptions = notification.listMyInbox.queryOptions(undefined, {
-    enabled: Boolean(organizationId),
-  });
+  const listOptions = notification.listMyInbox.queryOptions();
   const inboxQuery = useQuery(
     createNotificationInboxQuery({
       organizationId,
