@@ -20,6 +20,7 @@ import {
   resetTokenFrom,
   seedOrganizations,
   signUp,
+  submitLogin,
   verifyLatestEmail,
 } from "./helpers";
 
@@ -711,7 +712,11 @@ test("Close account from preferences refuses login until Admin Restore", async (
   await expect(row.getByText(/^active$/i)).toBeVisible();
 
   await logout(page);
-  await login(page, email, password);
+  await submitLogin(page, email, password);
+  await expect(page.getByRole("heading", { name: "Choose your organization" })).toBeVisible();
+  const session = await authFetch(page, profile, "/api/auth/get-session");
+  expect(session.json).toMatchObject({ user: { email } });
+  expect((await getUserState(request, profile, email)).organizations).toEqual([]);
 });
 
 test("admin can create and switch to a child organization from an enterprise org", async ({

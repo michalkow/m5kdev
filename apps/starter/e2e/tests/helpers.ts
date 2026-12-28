@@ -257,23 +257,24 @@ export async function signUp(page: Page, email: string, password: string) {
   await page.getByRole("button", { name: /sign up/i }).click();
 }
 
-export async function login(page: Page, email: string, password: string) {
+export async function submitLogin(page: Page, email: string, password: string) {
   await page.goto("/login");
   await page.locator('[name="login-email"]').fill(email);
   await page.locator('[name="login-password"]').fill(password);
   await page.getByRole("button", { name: /^login$/i }).click();
+}
+
+export async function login(page: Page, email: string, password: string) {
+  await submitLogin(page, email, password);
   await expect(page.getByTestId("session-email")).toContainText(email);
 }
 
 export async function expectLoginRejected(page: Page, email: string, password: string) {
-  await page.goto("/login");
-  await page.locator('[name="login-email"]').fill(email);
-  await page.locator('[name="login-password"]').fill(password);
   const responsePromise = page.waitForResponse(
     (response) =>
       response.url().includes("/api/auth/sign-in/email") && response.request().method() === "POST"
   );
-  await page.getByRole("button", { name: /^login$/i }).click();
+  await submitLogin(page, email, password);
   const response = await responsePromise;
   expect(
     response.ok(),

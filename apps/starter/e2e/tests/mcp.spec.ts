@@ -53,6 +53,9 @@ test("authenticate through MCP OAuth and call list-organizations, list-posts, an
       "create-post",
       "list-organizations",
       "list-posts",
+      // m5k:workflows:start
+      "workflow_get_status",
+      // m5k:workflows:end
     ]);
 
     const listedOrganizations = await callMcpTool({
