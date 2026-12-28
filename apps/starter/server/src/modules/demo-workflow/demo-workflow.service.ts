@@ -5,11 +5,8 @@ import type { WorkflowService } from "@m5kdev/backend/modules/workflow/workflow.
 import type { FireAndForgetJobDefinition } from "@m5kdev/backend/modules/workflow/workflow.types";
 import type { Context } from "@m5kdev/backend/utils/trpc";
 import { workflowTriggerOutputSchema } from "@m5kdev/commons/modules/workflow/workflow.schema";
-import { ok } from "neverthrow";
-
-// App-specific Server event contract
-
 import { DEMO_WORKFLOW_SERVER_EVENT_RESOURCE } from "@starter-app/shared/modules/demo-workflow/demo-workflow.constants";
+import { ok } from "neverthrow";
 
 const DEMO_PING_JOB_NAME = "demo.ping";
 

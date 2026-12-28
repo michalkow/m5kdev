@@ -2,12 +2,10 @@
 
 import { CtaButton } from "@m5kdev/email/components/CtaButton";
 import { EmailLayout } from "@m5kdev/email/components/EmailLayout";
-import type { EmailTranslateFn, OrganizationInviteTemplateProps } from "@m5kdev/email/types";
+import type { OrganizationInviteTemplateProps } from "@m5kdev/email/types";
 import { Heading, Text } from "@react-email/components";
 
-function resolveT(t?: EmailTranslateFn): EmailTranslateFn {
-  return t ?? ((key: string) => key);
-}
+import { resolveT } from "../translate";
 
 export default function OrganizationInviteEmail({
   previewText,

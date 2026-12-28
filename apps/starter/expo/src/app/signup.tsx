@@ -13,11 +13,8 @@ import { AuthScaffold } from "../components/AuthScaffold";
 import { FormTextField } from "../components/FormTextField";
 import { StatusText } from "../components/StatusText";
 import { isWaitlistProfile } from "../config";
+import { singleParam } from "../lib/singleParam";
 import { useTRPCClient } from "../lib/trpc";
-
-function singleParam(value: string | string[] | undefined) {
-  return typeof value === "string" ? value : undefined;
-}
 
 export default function SignupScreen() {
   const authClient = useAuthClient();

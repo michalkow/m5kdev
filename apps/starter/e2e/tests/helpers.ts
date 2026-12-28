@@ -1,8 +1,9 @@
 import type { BackendTRPCRouter } from "@m5kdev/backend/types";
 import { transformer } from "@m5kdev/commons/utils/trpc";
-import type { APIRequestContext, Page, TestInfo } from "@playwright/test";
+import type { APIRequestContext, Page, Response, TestInfo } from "@playwright/test";
 import { expect } from "@playwright/test";
 import { createTRPCClient, httpBatchLink } from "@trpc/client";
+import { type E2EProfile, profileUrls } from "../servers";
 
 export type Profile = "standard" | "waitlist" | "expoStandard" | "expoWaitlist";
 
@@ -71,35 +72,20 @@ export type AuthFetchResult = {
   json: unknown;
 };
 
+function createProfile(profile: E2EProfile, expo = false) {
+  return {
+    ...profileUrls(profile, expo),
+    adminEmail: `admin.${profile}@auth-e2e.local`,
+    adminPassword: "password1234",
+  };
+}
+
 export const profiles = {
-  standard: {
-    webUrl: "http://127.0.0.1:15173",
-    serverUrl: "http://127.0.0.1:18180",
-    adminEmail: "admin.standard@auth-e2e.local",
-    adminPassword: "password1234",
-  },
-  waitlist: {
-    webUrl: "http://127.0.0.1:15174",
-    serverUrl: "http://127.0.0.1:18181",
-    adminEmail: "admin.waitlist@auth-e2e.local",
-    adminPassword: "password1234",
-  },
-  expoStandard: {
-    webUrl: "http://127.0.0.1:15183",
-    serverUrl: "http://127.0.0.1:18182",
-    adminEmail: "admin.standard@auth-e2e.local",
-    adminPassword: "password1234",
-  },
-  expoWaitlist: {
-    webUrl: "http://127.0.0.1:15184",
-    serverUrl: "http://127.0.0.1:18183",
-    adminEmail: "admin.waitlist@auth-e2e.local",
-    adminPassword: "password1234",
-  },
-} as const satisfies Record<
-  Profile,
-  { webUrl: string; serverUrl: string; adminEmail: string; adminPassword: string }
->;
+  standard: createProfile("standard"),
+  waitlist: createProfile("waitlist"),
+  expoStandard: createProfile("standard", true),
+  expoWaitlist: createProfile("waitlist", true),
+} satisfies Record<Profile, ReturnType<typeof createProfile>>;
 
 export function profileFrom(testInfo: TestInfo): Profile {
   if (testInfo.project.name === "expo-waitlist") return "expoWaitlist";
@@ -132,6 +118,24 @@ export async function latestEmail(
   return (await response.json()) as StoredEmail;
 }
 
+export async function expectWaitlistEmails(
+  request: APIRequestContext,
+  profile: Profile,
+  email: string
+) {
+  const confirmation = await latestEmail(request, profile, {
+    to: email,
+    templateId: "waitlist-confirmation",
+  });
+  expect(confirmation.subject).toContain("waitlist");
+
+  const systemNotification = await latestEmail(request, profile, {
+    to: "ops@auth-e2e.local",
+    templateId: "system-waitlist-notification",
+  });
+  expect(systemNotification.props.email).toBe(email);
+}
+
 export async function getUserState(request: APIRequestContext, profile: Profile, email: string) {
   const url = new URL(`${profiles[profile].serverUrl}/__auth-e2e/user.json`);
   url.searchParams.set("email", email);
@@ -140,6 +144,43 @@ export async function getUserState(request: APIRequestContext, profile: Profile,
     throw new Error(`${response.status()} ${response.statusText()}: ${await response.text()}`);
   }
   return (await response.json()) as UserHarnessState;
+}
+
+export async function expectAdditionalMembership(
+  request: APIRequestContext,
+  profile: Profile,
+  email: string,
+  organizationId: string,
+  memberId: string | undefined
+) {
+  expect(memberId).toBeTruthy();
+  await expect
+    .poll(async () => (await getUserState(request, profile, email)).organizations.length)
+    .toBe(2);
+
+  const state = await getUserState(request, profile, email);
+  expect(state.organizations).toContainEqual(
+    expect.objectContaining({ id: organizationId, memberId })
+  );
+  expect(state.latestSession).toMatchObject({
+    activeOrganizationId: organizationId,
+    activeOrganizationMemberId: memberId,
+  });
+}
+
+export async function expectMembership(
+  request: APIRequestContext,
+  profile: Profile,
+  email: string,
+  organizationId: string,
+  expected: { memberId: string | undefined } | { role: string } | null
+) {
+  await expect
+    .poll(async () => {
+      const state = await getUserState(request, profile, email);
+      return state.organizations.find((organization) => organization.id === organizationId) ?? null;
+    })
+    .toEqual(expected === null ? null : expect.objectContaining(expected));
 }
 
 export async function createProvisionedClaimUser(
@@ -178,23 +219,25 @@ export async function seedOrganizations(
   if (!response.ok()) {
     throw new Error(`${response.status()} ${response.statusText()}: ${await response.text()}`);
   }
-  return (await response.json()) as {
-    organizations: Array<{ id: string; name: string; slug: string }>;
-  };
+  await response.json();
 }
 
 export async function verifyLatestEmail(
   request: APIRequestContext,
   profile: Profile,
-  email: string
+  email: string,
+  { followRedirects = false } = {}
 ) {
   const verification = await latestEmail(request, profile, {
     to: email,
     templateId: "verification",
   });
-  const response = await request.get(emailUrl(verification), { maxRedirects: 0 });
+  const response = await request.get(
+    emailUrl(verification),
+    followRedirects ? {} : { maxRedirects: 0 }
+  );
   expect(
-    response.ok() || (response.status() >= 300 && response.status() < 400),
+    response.ok() || (!followRedirects && response.status() >= 300 && response.status() < 400),
     `${response.status()} ${response.statusText()}: ${await response.text()}`
   ).toBe(true);
 }
@@ -276,6 +319,75 @@ export async function authFetch(
     },
     { options, path, serverUrl: profiles[profile].serverUrl }
   );
+}
+
+export async function expectBetterAuthInviteForbidden(
+  page: Page,
+  profile: Profile,
+  organizationId: string,
+  email: string
+) {
+  const response = await authFetch(page, profile, "/api/auth/organization/invite-member", {
+    method: "POST",
+    body: {
+      organizationId,
+      email,
+      role: "member",
+    },
+  });
+  expect(response.ok, `${response.status} ${response.statusText}: ${response.text}`).toBe(false);
+  expect(response.status).toBe(403);
+}
+
+export async function expectInvalidTokens(
+  resetResponse: Response,
+  request: APIRequestContext,
+  profile: Profile
+) {
+  expect(resetResponse.status(), await resetResponse.text()).toBe(400);
+  expect(await resetResponse.json()).toMatchObject({ code: "INVALID_TOKEN" });
+
+  const callback = `${profiles[profile].webUrl}/login`;
+  const verificationUrl = new URL("/api/auth/verify-email", profiles[profile].serverUrl);
+  verificationUrl.searchParams.set("token", "invalid-verification-token");
+  verificationUrl.searchParams.set("callbackURL", callback);
+  const verification = await request.get(verificationUrl.href, { maxRedirects: 0 });
+  expect(verification.status()).toBe(302);
+  expect(verification.headers().location).toBe(`${callback}?error=INVALID_TOKEN`);
+}
+
+export async function expectOtherSessionRevoked(
+  page: Page,
+  request: APIRequestContext,
+  profile: Profile,
+  email: string,
+  password: string
+) {
+  // The request fixture has a cookie jar separate from the signed-in page.
+  const { serverUrl, webUrl } = profiles[profile];
+  const signIn = await request.post(`${serverUrl}/api/auth/sign-in/email`, {
+    headers: { Origin: webUrl },
+    data: { email, password },
+  });
+  expect(signIn.ok()).toBe(true);
+  // Read the session store even while the signed cookie cache is still fresh.
+  const path = "/api/auth/list-sessions?disableCookieCache=true";
+  const listFromOtherSession = () => request.get(`${serverUrl}${path}`);
+  expect((await listFromOtherSession()).status()).toBe(200);
+  const list = await authFetch(page, profile, path);
+  expect(list.ok, `${list.status} ${list.statusText}: ${list.text}`).toBe(true);
+  expect(Array.isArray(list.json)).toBe(true);
+  expect(list.json).toHaveLength(2);
+
+  const revoke = await authFetch(page, profile, "/api/auth/revoke-other-sessions", {
+    method: "POST",
+    body: {},
+  });
+  expect(revoke.ok, `${revoke.status} ${revoke.statusText}: ${revoke.text}`).toBe(true);
+  expect((await listFromOtherSession()).status()).toBe(401);
+  const remaining = await authFetch(page, profile, path);
+  expect(remaining.status).toBe(200);
+  expect(remaining.json).toHaveLength(1);
 }
 
 export async function logout(page: Page) {

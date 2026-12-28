@@ -215,7 +215,7 @@ _Avoid_: Workflow, cron
 ### Deployment
 
 **Deployment environment**:
-Where the app runs, named by `APP_ENV`: `local`, `development`, `staging`, `canary`, or `production`. Development and Production always exist; Staging and Canary are optional. Each deployed environment follows one Git branch and is deployed by GitHub Actions on merge. Canary and Production share the Production database.
+Where the app runs, named by `APP_ENV`: `local`, `development`, `staging`, `canary`, or `production`. Development and Production always exist. Staging and Canary are optional. Each deployed environment follows one Git branch. With GitHub Actions enabled, a merge into that branch triggers deployment. Canary and Production share the Production database.
 _Avoid_: `NODE_ENV` as the environment (it is `production` on every deployed app); stage; tier
 
 **Environment namespace**:

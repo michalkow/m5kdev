@@ -87,18 +87,17 @@ export function parseBackendModulesAnswer(options: {
 }): string[] {
   const trimmed = options.answer.trim().toLowerCase();
   if (!trimmed || trimmed === "none" || trimmed === "n") return [];
-  const allowed = new Map(options.choices.map((choice) => [choice.id, choice.id]));
+  const allowed = new Set(options.choices.map((choice) => choice.id));
   const selected: string[] = [];
   for (const raw of trimmed.split(",")) {
     const id = raw.trim();
     if (!id) continue;
-    const resolved = allowed.get(id);
-    if (!resolved) {
+    if (!allowed.has(id)) {
       throw new Error(
         `Unknown Backend Module "${id}". Use comma-separated ids from the prompt, or none.`
       );
     }
-    if (!selected.includes(resolved)) selected.push(resolved);
+    if (!selected.includes(id)) selected.push(id);
   }
   return selected;
 }
@@ -112,7 +111,7 @@ export async function resolveCreateCommandOptions(
     requireInteractive(resolved.yes);
     resolved.appName = resolved.yes
       ? resolved.targetDirectory
-        ? toDisplayName(pathBaseName(resolved.targetDirectory))
+        ? pathBaseName(resolved.targetDirectory)
         : DEFAULT_APP_NAME
       : await promptValue(
           "App name",
@@ -151,15 +150,14 @@ export async function resolveCreateCommandOptions(
     }
   }
 
-  if (resolved.docsHosting === undefined) {
+  let docsHosting: string | undefined = resolved.docsHosting;
+  if (docsHosting === undefined) {
     requireInteractive(resolved.yes);
-    resolved.docsHosting = resolved.yes
+    docsHosting = resolved.yes
       ? "landing"
-      : parseDocumentationHosting(
-          await promptValue("Documentation hosting — landing, server, or standalone", "landing")
-        );
+      : await promptValue("Documentation hosting — landing, server, or standalone", "landing");
   }
-  resolved.docsHosting = parseDocumentationHosting(resolved.docsHosting);
+  resolved.docsHosting = parseDocumentationHosting(docsHosting);
   if (resolved.platform === "landing" && resolved.docsHosting === "server") {
     throw new Error(
       "Server documentation hosting requires a product server; choose landing or standalone."
@@ -223,7 +221,7 @@ export async function resolveHarnessAndModuleOptions(options: {
       resolved.modules = parseBackendModulesAnswer({ answer, choices });
     }
   }
-  return { testHarness: Boolean(resolved.testHarness), modules: resolved.modules ?? [] };
+  return { testHarness: resolved.testHarness, modules: resolved.modules };
 }
 
 export async function resolveEnvironmentsOption(options: {

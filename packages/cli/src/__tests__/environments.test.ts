@@ -47,7 +47,10 @@ describe("optional Deployment environments", () => {
       const exists = (relative: string) =>
         fs.stat(path.join(result.targetDirectory, relative)).then(
           () => true,
-          () => false
+          (error: NodeJS.ErrnoException) => {
+            if (error.code === "ENOENT") return false;
+            throw error;
+          }
         );
       const read = (relative: string) =>
         fs.readFile(path.join(result.targetDirectory, relative), "utf8");
@@ -55,15 +58,17 @@ describe("optional Deployment environments", () => {
         scripts: Record<string, string>;
       };
 
+      const bareDeploy = spawnSync("sh", ["-c", rootPackage.scripts["app:deploy"] ?? ""], {
+        cwd: result.targetDirectory,
+        encoding: "utf8",
+      });
+      expect(bareDeploy.status).toBe(1);
+
       for (const environment of OPTIONAL) {
         const enabled = (environments as readonly string[]).includes(environment);
         expect(await exists(`apps/shared/fly.${environment}.toml`)).toBe(enabled);
         expect(await exists(`apps/shared/.env.${environment}.example`)).toBe(enabled);
         expect(rootPackage.scripts[`app:deploy:${environment}`] !== undefined).toBe(enabled);
-        const bareDeploy = spawnSync("sh", ["-c", rootPackage.scripts["app:deploy"] ?? ""], {
-          cwd: result.targetDirectory,
-          encoding: "utf8",
-        });
         expect(bareDeploy.stderr.includes(environment)).toBe(enabled);
         if (enabled) {
           expect(await read(`apps/shared/fly.${environment}.toml`)).toContain(

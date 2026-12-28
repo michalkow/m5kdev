@@ -2,12 +2,10 @@
 
 import { CtaButton } from "@m5kdev/email/components/CtaButton";
 import { EmailLayout } from "@m5kdev/email/components/EmailLayout";
-import type { Brand, EmailTranslateFn } from "@m5kdev/email/types";
+import type { VerificationTemplateProps } from "@m5kdev/email/types";
 import { Heading, Text } from "@react-email/components";
 
-function resolveT(t?: EmailTranslateFn): EmailTranslateFn {
-  return t ?? ((key: string) => key);
-}
+import { resolveT } from "../translate";
 
 export default function VerificationEmail({
   previewText,
@@ -15,13 +13,7 @@ export default function VerificationEmail({
   brand,
   t,
   htmlLang,
-}: {
-  previewText: string;
-  url: string;
-  brand: Brand;
-  t?: EmailTranslateFn;
-  htmlLang?: string;
-}) {
+}: VerificationTemplateProps) {
   const translate = resolveT(t);
 
   return (

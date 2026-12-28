@@ -77,14 +77,14 @@ export class PostsService extends BasePermissionService<
       action: "write",
       entityStep: "post",
     })
-    .handle(async ({ input, state }) => {
-      const content = input.content?.trim() ?? state.post.content;
+    .handle(async ({ input }) => {
+      const content = input.content.trim();
 
       return this.repository.posts.update({
         id: input.id,
-        title: input.title ? input.title.trim() : state.post.title,
+        title: input.title.trim(),
         excerpt: createExcerpt(input.excerpt, content),
-        content: content.trim(),
+        content,
       });
     });
 

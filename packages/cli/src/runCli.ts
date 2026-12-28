@@ -31,12 +31,7 @@ const BOOLEAN_FLAGS = new Set([
 export async function runCli(argv: readonly string[]): Promise<void> {
   const parsed = parseCli(argv);
 
-  if (
-    !parsed.command ||
-    parsed.command === "--help" ||
-    parsed.command === "-h" ||
-    parsed.command === "help"
-  ) {
+  if (!parsed.command || parsed.command === "--help" || parsed.command === "-h") {
     printHelp();
     return;
   }
@@ -164,16 +159,7 @@ async function runUpdate(parsed: ParsedCli): Promise<void> {
   } else {
     console.log("Preflight diagnostics (before template changes):");
     printDiagnosticReport(result.preflight);
-    const blockedBeforeApplication =
-      result.conflicts.length > 0 ||
-      result.verification.some((check) => check.id === "preflight" && check.status === "blocked");
-    const action = blockedBeforeApplication
-      ? "Blocked"
-      : result.dryRun
-        ? "Planned"
-        : result.applied
-          ? "Applied"
-          : "Blocked";
+    const action = result.conflicts.length > 0 ? "Blocked" : result.dryRun ? "Planned" : "Applied";
     console.log(`${action} template update ${result.fromVersion} -> ${result.targetVersion}.`);
     for (const change of result.changes) {
       console.log(`  ${change.kind.padEnd(6)} ${change.path} — ${change.reason}`);

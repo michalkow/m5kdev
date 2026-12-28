@@ -4,8 +4,7 @@ export function slugify(value: string): string {
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-+/g, "")
-    .replace(/-+$/g, "")
-    .replace(/-{2,}/g, "-");
+    .replace(/-+$/g, "");
 
   return slug || "post";
 }

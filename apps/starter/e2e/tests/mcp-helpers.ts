@@ -20,24 +20,20 @@ export interface McpOAuthDiscovery {
   resource: string;
   authorizationEndpoint: string;
   tokenEndpoint: string;
-  scopes: string[];
 }
 
 export interface McpOAuthSession {
   accessToken: string;
-  redirectUri: string;
   close(): Promise<void>;
 }
 
 interface AuthorizationServerMetadata {
   authorization_endpoint: string;
   token_endpoint: string;
-  scopes_supported: string[];
 }
 
 interface ProtectedResourceMetadata {
   resource?: string;
-  scopes_supported: string[];
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -46,11 +42,6 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function readString(value: unknown): string | undefined {
   return typeof value === "string" && value.length > 0 ? value : undefined;
-}
-
-function readStringArray(value: unknown): string[] {
-  if (!Array.isArray(value)) return [];
-  return value.filter((entry): entry is string => typeof entry === "string" && entry.length > 0);
 }
 
 function pkce(): { verifier: string; challenge: string } {
@@ -83,17 +74,15 @@ function parseAuthorizationServerMetadata(value: unknown): AuthorizationServerMe
   return {
     authorization_endpoint: authorizationEndpoint,
     token_endpoint: tokenEndpoint,
-    scopes_supported: readStringArray(value.scopes_supported),
   };
 }
 
 function parseProtectedResourceMetadata(value: unknown): ProtectedResourceMetadata {
   if (!isRecord(value)) {
-    return { scopes_supported: [] };
+    return {};
   }
   return {
     resource: readString(value.resource),
-    scopes_supported: readStringArray(value.scopes_supported),
   };
 }
 
@@ -110,17 +99,10 @@ export async function discoverMcpOAuth(serverUrl: string): Promise<McpOAuthDisco
     )
   );
   const resource = protectedResource.resource ?? mcpResourceUrl(serverUrl);
-  const scopes =
-    protectedResource.scopes_supported.length > 0
-      ? protectedResource.scopes_supported
-      : authorizationServer.scopes_supported.length > 0
-        ? authorizationServer.scopes_supported
-        : ["openid"];
   return {
     resource,
     authorizationEndpoint: authorizationServer.authorization_endpoint,
     tokenEndpoint: authorizationServer.token_endpoint,
-    scopes,
   };
 }
 
@@ -281,7 +263,6 @@ export async function authorizeMcpClient(input: {
     });
     return {
       accessToken,
-      redirectUri: callback.redirectUri,
       close: callback.close,
     };
   } catch (error) {
@@ -347,48 +328,56 @@ async function readMcpJsonRpc(response: APIResponse): Promise<unknown> {
   }
 }
 
-function mcpToolCallParams(input: {
-  name: string;
-  arguments?: Record<string, unknown>;
-}): Record<string, unknown> {
-  return {
-    name: input.name,
-    arguments: input.arguments ?? {},
-    _meta: {
-      "io.modelcontextprotocol/protocolVersion": MCP_PROTOCOL_VERSION,
-      "io.modelcontextprotocol/clientCapabilities": {},
-      "io.modelcontextprotocol/clientInfo": {
-        name: "starter-e2e",
-        version: "1.0.0",
-      },
-    },
-  };
-}
-
-export async function callMcpTool(input: {
+interface McpSession {
   request: APIRequestContext;
   serverUrl: string;
   accessToken: string;
+}
+
+interface ToolCall {
   name: string;
   arguments?: Record<string, unknown>;
-}): Promise<unknown> {
-  const response = await input.request.post(`${input.serverUrl}${MCP_HTTP_PATH}`, {
+}
+
+async function requestTools(session: McpSession, call?: ToolCall) {
+  const method = call ? "tools/call" : "tools/list";
+  const response = await session.request.post(`${session.serverUrl}${MCP_HTTP_PATH}`, {
     headers: {
-      authorization: `Bearer ${input.accessToken}`,
+      authorization: `Bearer ${session.accessToken}`,
       accept: "application/json",
       "content-type": "application/json",
       "mcp-protocol-version": MCP_PROTOCOL_VERSION,
-      "mcp-method": "tools/call",
-      "mcp-name": input.name,
+      "mcp-method": method,
+      ...(call && { "mcp-name": call.name }),
     },
     data: {
       jsonrpc: "2.0",
       id: 1,
-      method: "tools/call",
-      params: mcpToolCallParams({ name: input.name, arguments: input.arguments }),
+      method,
+      params: {
+        ...(call && { name: call.name, arguments: call.arguments ?? {} }),
+        _meta: {
+          "io.modelcontextprotocol/protocolVersion": MCP_PROTOCOL_VERSION,
+          "io.modelcontextprotocol/clientCapabilities": {},
+          "io.modelcontextprotocol/clientInfo": { name: "starter-e2e", version: "1.0.0" },
+        },
+      },
     },
   });
-  const result = unwrapJsonRpc(await readMcpJsonRpc(response));
+  return unwrapJsonRpc(await readMcpJsonRpc(response));
+}
+
+export async function listMcpTools(session: McpSession) {
+  const result = await requestTools(session);
+  if (!isRecord(result) || !Array.isArray(result.tools)) throw new Error("Missing MCP tools");
+  return result.tools.map((tool: unknown) => {
+    if (!isRecord(tool) || typeof tool.name !== "string") throw new Error("Missing MCP tool name");
+    return tool.name;
+  });
+}
+
+export async function callMcpTool(input: McpSession & ToolCall): Promise<unknown> {
+  const result = await requestTools(input, input);
   const toolText = readToolText(result);
   if (toolText.isError) {
     throw new Error(toolText.text ?? `MCP call ${input.name} failed`);

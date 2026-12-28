@@ -1,8 +1,4 @@
-export function formatDate(value: Date | null | undefined): string {
-  if (!value) {
-    return "Not scheduled";
-  }
-
+export function formatDate(value: Date): string {
   return new Intl.DateTimeFormat(undefined, {
     dateStyle: "medium",
     timeStyle: "short",

@@ -10,7 +10,7 @@ import {
   type VerificationCheck,
 } from "./diagnostics";
 import { diagnoseManagedRepo } from "./doctor";
-import { collectTemplateFiles } from "./fs";
+import { collectTemplateFiles, runInstall } from "./fs";
 import {
   getMigrationRegistry,
   getPendingMigrations,
@@ -248,13 +248,6 @@ const LIVENESS_CHECK_BLOCK = `
 `;
 
 /**
- * Apps that predate Deployment environments deploy from `apps/shared/fly.toml`.
- * Fly configs are `ignore` on update, so add the per-environment files the
- * deploy workflow now reads: Production keeps the existing Fly app (its name,
- * region and machines) plus the /livez check; Development comes from the
- * template. `fly.toml` is left for the maintainer to delete.
- */
-/**
  * The Kernel requires `APP_ENV` and `APP_SLUG` at boot, but local env files are
  * `ignore` on update. Append only the keys a file lacks; never change a value.
  */
@@ -293,6 +286,13 @@ async function planDeploymentEnvironmentKeys(options: {
   }
 }
 
+/**
+ * Apps that predate Deployment environments deploy from `apps/shared/fly.toml`.
+ * Fly configs are `ignore` on update, so add the per-environment files the
+ * deploy workflow now reads: Production keeps the existing Fly app (its name,
+ * region and machines) plus the /livez check; Development comes from the
+ * template. `fly.toml` is left for the maintainer to delete.
+ */
 async function planPerEnvironmentFlyFiles(options: {
   repoRoot: string;
   templateRoot: string;
@@ -509,7 +509,7 @@ export async function updateManagedRepo(options: UpdateCommandOptions): Promise<
     targetVersion,
     baseProvider: options.baseProvider,
   });
-  if (options.platform && options.platform !== "landing") {
+  if (options.platform) {
     await planLandingEnvMigration({
       repoRoot: options.repoRoot,
       templateRoot,
@@ -607,12 +607,7 @@ export async function updateManagedRepo(options: UpdateCommandOptions): Promise<
   let installFailed = false;
   if (result.installRequired && !options.skipInstall) {
     try {
-      if (options.install) await options.install(path.resolve(options.repoRoot));
-      else
-        await execFileAsync("pnpm", ["install"], {
-          cwd: path.resolve(options.repoRoot),
-          env: process.env,
-        });
+      await (options.install ?? runInstall)(path.resolve(options.repoRoot));
     } catch {
       installFailed = true;
     }

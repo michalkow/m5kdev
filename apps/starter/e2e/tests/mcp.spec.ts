@@ -1,11 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { clearEmails, getUserState, login, profiles, signUp, verifyLatestEmail } from "./helpers";
-import {
-  authorizeMcpClient,
-  callMcpTool,
-  MCP_HTTP_PATH,
-  MCP_PROTOCOL_VERSION,
-} from "./mcp-helpers";
+import { authorizeMcpClient, callMcpTool, listMcpTools, MCP_HTTP_PATH } from "./mcp-helpers";
 
 const profile = "standard" as const;
 
@@ -53,38 +48,15 @@ test("authenticate through MCP OAuth and call list-organizations, list-posts, an
   });
 
   try {
-    const catalog = await request.post(`${serverUrl}${MCP_HTTP_PATH}`, {
-      headers: {
-        authorization: `Bearer ${session.accessToken}`,
-        accept: "application/json",
-        "mcp-protocol-version": MCP_PROTOCOL_VERSION,
-        "mcp-method": "tools/list",
-      },
-      data: {
-        jsonrpc: "2.0",
-        id: 2,
-        method: "tools/list",
-        params: {
-          _meta: {
-            "io.modelcontextprotocol/protocolVersion": MCP_PROTOCOL_VERSION,
-            "io.modelcontextprotocol/clientCapabilities": {},
-            "io.modelcontextprotocol/clientInfo": { name: "starter-e2e", version: "1.0.0" },
-          },
-        },
-      },
-    });
-    expect(catalog.ok()).toBe(true);
-    const { result } = await catalog.json();
-    expect(result.tools.map((tool: { name: string }) => tool.name).sort()).toEqual([
+    const client = { request, serverUrl, accessToken: session.accessToken };
+    expect((await listMcpTools(client)).sort()).toEqual([
       "create-post",
       "list-organizations",
       "list-posts",
     ]);
 
     const listedOrganizations = await callMcpTool({
-      request,
-      serverUrl,
-      accessToken: session.accessToken,
+      ...client,
       name: "list-organizations",
     });
     expect(listedOrganizations).toEqual(
@@ -97,9 +69,7 @@ test("authenticate through MCP OAuth and call list-organizations, list-posts, an
     );
 
     const listedBefore = await callMcpTool({
-      request,
-      serverUrl,
-      accessToken: session.accessToken,
+      ...client,
       name: "list-posts",
       arguments: { organizationId: organization.id },
     });
@@ -111,9 +81,7 @@ test("authenticate through MCP OAuth and call list-organizations, list-posts, an
     );
 
     const created = await callMcpTool({
-      request,
-      serverUrl,
-      accessToken: session.accessToken,
+      ...client,
       name: "create-post",
       arguments: {
         organizationId: organization.id,
@@ -124,9 +92,7 @@ test("authenticate through MCP OAuth and call list-organizations, list-posts, an
     expect(created).toEqual(expect.objectContaining({ title }));
 
     const listedAfter = await callMcpTool({
-      request,
-      serverUrl,
-      accessToken: session.accessToken,
+      ...client,
       name: "list-posts",
       arguments: { organizationId: organization.id },
     });

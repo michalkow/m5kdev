@@ -60,12 +60,11 @@ async function baselineRepo(
   const manifest = await makeTemplate(baseRoot, files, options);
   const enabledFeatures = new Set(options.enabledFeatures ?? []);
   const excludePrefixes = getExcludedFeaturePaths(manifest, enabledFeatures);
-  const rendered = await collectTemplateFiles(baseRoot, context, {
+  await fs.mkdir(repoRoot, { recursive: true });
+  const rendered = await copyTemplateDirectory(baseRoot, repoRoot, context, {
     enabledFeatures,
     excludePrefixes,
   });
-  await fs.mkdir(repoRoot, { recursive: true });
-  await copyTemplateDirectory(baseRoot, repoRoot, context, { enabledFeatures, excludePrefixes });
   return {
     baseRoot,
     repoRoot,
@@ -186,6 +185,36 @@ describe("three-way template reconciliation", () => {
     expect(result.changes.changes.get("replace.bin")?.kind).toBe("modify");
   });
 
+  it.each([
+    ["one\ntwo\nthree\n", "local\ntwo\nthree\n"],
+    ["one\ntwo\ntarget\n", "local\ntwo\ntarget\n"],
+  ])("carries local edits through a rename to %j", async (target, expected) => {
+    const fixture = await baselineRepo(tempRoot, { "before.txt": "one\ntwo\nthree\n" });
+    await fs.writeFile(path.join(fixture.repoRoot, "before.txt"), "local\ntwo\nthree\n");
+    const targetRoot = path.join(tempRoot, "target");
+    await makeTemplate(
+      targetRoot,
+      { "after.txt": target },
+      {
+        renames: [{ from: "before.txt", to: "after.txt" }],
+      }
+    );
+
+    const result = await reconcileTemplates({
+      repoRoot: fixture.repoRoot,
+      state: fixture.state,
+      targetTemplateRoot: targetRoot,
+      targetVersion: "0.32.0",
+      baseProvider: provider(fixture.baseRoot),
+    });
+    expect(result.changes.conflicts).toEqual([]);
+    await result.changes.apply();
+    await expect(fs.stat(path.join(fixture.repoRoot, "before.txt"))).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+    expect(await fs.readFile(path.join(fixture.repoRoot, "after.txt"), "utf8")).toBe(expected);
+  });
+
   it("ignores secrets, migration history, and disabled feature paths", async () => {
     const rules = [
       { pattern: "**/.env", policy: "ignore" as const },
@@ -278,30 +307,44 @@ describe("three-way template reconciliation", () => {
     expect(result.changes.changes.get("apps/server/drizzle/sync.ts")?.kind).toBe("delete");
   });
 
-  it("conflicts when a customized drizzle ops file is removed from the template", async () => {
-    const fixture = await baselineRepo(tempRoot, {
-      "apps/server/drizzle/reset.ts": "old reset\n",
-    });
-    await fs.writeFile(
-      path.join(fixture.repoRoot, "apps/server/drizzle/reset.ts"),
-      "custom reset\n"
-    );
-    const targetRoot = path.join(tempRoot, "target");
-    await makeTemplate(targetRoot, { "apps/server/db.ts": "runDb config\n" });
-
-    const result = await reconcileTemplates({
-      repoRoot: fixture.repoRoot,
-      state: fixture.state,
-      targetTemplateRoot: targetRoot,
+  it.each([
+    {
+      file: "apps/server/drizzle/reset.ts",
+      original: "old reset\n",
+      customized: "custom reset\n",
+      replacement: "apps/server/db.ts",
+      content: "runDb config\n",
       targetVersion: "0.34.0",
-      baseProvider: provider(fixture.baseRoot),
-    });
+    },
+    {
+      file: "apps/shared/scripts/fly-deploy.mjs",
+      original: "old deploy\n",
+      customized: "custom deploy\n",
+      replacement: "apps/shared/Dockerfile",
+      content: "FROM node:24-slim\n",
+      targetVersion: "0.35.0",
+    },
+  ])(
+    "conflicts when the template removes customized $file",
+    async ({ file, original, customized, replacement, content, targetVersion }) => {
+      const fixture = await baselineRepo(tempRoot, { [file]: original });
+      await fs.writeFile(path.join(fixture.repoRoot, file), customized);
+      const targetRoot = path.join(tempRoot, "target");
+      await makeTemplate(targetRoot, { [replacement]: content });
 
-    expect(result.changes.conflicts).toContainEqual({
-      path: "apps/server/drizzle/reset.ts",
-      reason: "The template removed a locally customized path.",
-    });
-  });
+      const result = await reconcileTemplates({
+        repoRoot: fixture.repoRoot,
+        state: fixture.state,
+        targetTemplateRoot: targetRoot,
+        targetVersion,
+        baseProvider: provider(fixture.baseRoot),
+      });
+      expect(result.changes.conflicts).toContainEqual({
+        path: file,
+        reason: "The template removed a locally customized path.",
+      });
+    }
+  );
 
   it("deletes unmodified Fly wrapper scripts removed from the template", async () => {
     const fixture = await baselineRepo(tempRoot, {
@@ -328,33 +371,6 @@ describe("three-way template reconciliation", () => {
     expect(result.changes.changes.get("apps/shared/scripts/fly-secrets.mjs")?.kind).toBe("delete");
     expect(result.changes.changes.get("apps/landing/scripts/fly-deploy.mjs")?.kind).toBe("delete");
     expect(result.changes.changes.get("apps/landing/scripts/fly-secrets.mjs")?.kind).toBe("delete");
-  });
-
-  it("conflicts when a customized Fly wrapper is removed from the template", async () => {
-    const fixture = await baselineRepo(tempRoot, {
-      "apps/shared/scripts/fly-deploy.mjs": "old deploy\n",
-    });
-    await fs.writeFile(
-      path.join(fixture.repoRoot, "apps/shared/scripts/fly-deploy.mjs"),
-      "custom deploy\n"
-    );
-    const targetRoot = path.join(tempRoot, "target");
-    await makeTemplate(targetRoot, {
-      "apps/shared/Dockerfile": "FROM node:24-slim\n",
-    });
-
-    const result = await reconcileTemplates({
-      repoRoot: fixture.repoRoot,
-      state: fixture.state,
-      targetTemplateRoot: targetRoot,
-      targetVersion: "0.35.0",
-      baseProvider: provider(fixture.baseRoot),
-    });
-
-    expect(result.changes.conflicts).toContainEqual({
-      path: "apps/shared/scripts/fly-deploy.mjs",
-      reason: "The template removed a locally customized path.",
-    });
   });
 
   it("omits e2e Database config when the test-harness feature is disabled", async () => {
@@ -515,7 +531,7 @@ describe("three-way template reconciliation", () => {
     expect(result.changes.changes.get("apps/shared/.env.production.example")?.kind).toBe("modify");
   });
 
-  it("strips hash-comment feature marker blocks for disabled features", async () => {
+  it.each(["\n", "\r\n"])("strips disabled Dockerfile blocks with %j endings", async (eol) => {
     const root = path.join(tempRoot, "marker-tpl");
     await makeTemplate(root, {
       Dockerfile: [
@@ -525,7 +541,7 @@ describe("three-way template reconciliation", () => {
         "# m5k:webapp:end",
         "CMD node index.js",
         "",
-      ].join("\n"),
+      ].join(eol),
     });
     const files = await collectTemplateFiles(root, context, {
       enabledFeatures: new Set(),
@@ -535,29 +551,6 @@ describe("three-way template reconciliation", () => {
       ?.content.toString("utf8");
     expect(docker).toContain("FROM node:24-slim");
     expect(docker).toContain("CMD node index.js");
-    expect(docker).not.toContain("webapp build");
-    expect(docker).not.toContain("m5k:webapp");
-  });
-
-  it("strips hash-comment feature marker blocks with CRLF line endings", async () => {
-    const root = path.join(tempRoot, "marker-crlf-tpl");
-    await makeTemplate(root, {
-      Dockerfile: [
-        "FROM node:24-slim",
-        "# m5k:webapp:start",
-        "RUN pnpm --filter=webapp build",
-        "# m5k:webapp:end",
-        "CMD node index.js",
-        "",
-      ].join("\r\n"),
-    });
-    const files = await collectTemplateFiles(root, context, {
-      enabledFeatures: new Set(),
-    });
-    const docker = files
-      .find((file) => file.relativePath === "Dockerfile")
-      ?.content.toString("utf8");
-    expect(docker).toContain("FROM node:24-slim");
     expect(docker).not.toContain("webapp build");
     expect(docker).not.toContain("m5k:webapp");
     expect(docker).not.toContain("\r");

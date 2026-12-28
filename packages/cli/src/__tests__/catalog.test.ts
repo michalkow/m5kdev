@@ -4,7 +4,6 @@ import { parse } from "yaml";
 import {
   assertCatalogKeys,
   buildConsumerCatalog,
-  collectConsumerDependencyNames,
   MANAGED_CATALOG_NAME,
   mergeManagedCatalog,
   readCatalog,
@@ -49,36 +48,23 @@ describe("consumer catalog", () => {
     expect(Object.keys(catalog)).toEqual(
       [...Object.keys(catalog)].sort((a, b) => a.localeCompare(b))
     );
-    expect(catalog["@m5kdev/backend"]).toBe(
-      JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "packages/backend/package.json"), "utf8"))
-        .version
-    );
-    expect(catalog["@m5kdev/frontend"]).toBe(
-      JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "packages/frontend/package.json"), "utf8"))
-        .version
-    );
-    expect(catalog["@m5kdev/module-pdf"]).toBe(
-      JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "packages/module-pdf/package.json"), "utf8"))
-        .version
-    );
-    expect(catalog["@m5kdev/module-docx"]).toBe(
-      JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "packages/module-docx/package.json"), "utf8"))
-        .version
-    );
-    expect(catalog["@m5kdev/module-video"]).toBe(
-      JSON.parse(
-        fs.readFileSync(path.join(REPO_ROOT, "packages/module-video/package.json"), "utf8")
-      ).version
-    );
-    expect(catalog["@m5kdev/module-social"]).toBe(
-      JSON.parse(
-        fs.readFileSync(path.join(REPO_ROOT, "packages/module-social/package.json"), "utf8")
-      ).version
-    );
-    expect(catalog["@m5kdev/module-clay"]).toBe(
-      JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "packages/module-clay/package.json"), "utf8"))
-        .version
-    );
+    for (const name of [
+      "backend",
+      "frontend",
+      "commons",
+      "config",
+      "email",
+      "expo",
+      "web-ui",
+      "module-pdf",
+      "module-docx",
+      "module-video",
+      "module-social",
+      "module-clay",
+    ]) {
+      const manifest = readJson(path.join(REPO_ROOT, "packages", name, "package.json"));
+      expect(catalog[`@m5kdev/${name}`]).toBe(manifest.version);
+    }
     expect(catalog["@libsql/client"]).toBeUndefined();
     expect(catalog["@mastra/libsql"]).toBeUndefined();
     expect(catalog.pg).toBe("8.23.1");
@@ -88,11 +74,18 @@ describe("consumer catalog", () => {
     expect(catalog["drizzle-orm"]).toBe("0.45.2");
     expect(catalog["better-auth"]).toBe("1.7.3");
 
-    const variantManifests = ["shared", "server", "email", "webapp", "expo", "e2e", "landing"]
-      .map((name) => path.join(REPO_ROOT, "apps/starter", name, "package.json"))
-      .filter((file) => fs.existsSync(file));
-    for (const dependency of collectConsumerDependencyNames(variantManifests)) {
-      expect(catalog).toHaveProperty(dependency);
+    const variantManifests = [
+      "shared",
+      "server",
+      "email",
+      "webapp",
+      "expo",
+      "e2e",
+      "landing",
+      "docs",
+    ].map((name) => path.join(REPO_ROOT, "apps/starter", name, "package.json"));
+    for (const dependency of catalogSpecifierNames(variantManifests)) {
+      expect(catalog).toHaveProperty([dependency]);
     }
   });
 
@@ -124,6 +117,7 @@ describe("consumer catalog", () => {
       "    managed: 1.0.0",
       "    customized: 9.9.9",
       "    removed-custom: 8.8.8",
+      "    obsolete: 1.0.0",
       "",
     ].join("\n");
     const merged = mergeManagedCatalog({

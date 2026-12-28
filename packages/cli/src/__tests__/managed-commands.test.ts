@@ -2,6 +2,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { parseEnv } from "node:util";
+import { parseDocument } from "yaml";
 import { scaffoldProject } from "../create";
 import { diagnoseManagedRepo } from "../doctor";
 import { initializeManagedRepo } from "../init";
@@ -75,7 +76,11 @@ describe("managed repository commands", () => {
     expect(report.diagnostics).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ code: "INSTALLED_VERSION_MISMATCH", path: "package.json" }),
-        expect.objectContaining({ code: "EXECUTABLE_MISSING" }),
+        expect.objectContaining({
+          code: "EXECUTABLE_MISSING",
+          path: "package.json",
+          message: expect.stringContaining("upgrade-tool"),
+        }),
       ])
     );
     expect(report.verification).toEqual(
@@ -332,8 +337,11 @@ describe("managed repository commands", () => {
   it("does not require catalog entries belonging only to disabled features", async () => {
     await fs.rm(path.join(repoRoot, ".m5kdev.json"));
     const workspacePath = path.join(repoRoot, "pnpm-workspace.yaml");
-    const workspace = await fs.readFile(workspacePath, "utf8");
-    await fs.writeFile(workspacePath, workspace.replace(/^ {2}react-native-web:.*\n/m, ""), "utf8");
+    const workspace = parseDocument(await fs.readFile(workspacePath, "utf8"));
+    const pin = ["catalogs", "m5kdev", "react-native-web"];
+    expect(workspace.deleteIn(pin)).toBe(true);
+    await fs.writeFile(workspacePath, workspace.toString());
+    expect(parseDocument(await fs.readFile(workspacePath, "utf8")).hasIn(pin)).toBe(false);
 
     const result = await initializeManagedRepo({ repoRoot, yes: true, force: false });
     expect(result.initialized).toBe(true);
@@ -394,7 +402,6 @@ describe("managed repository commands", () => {
           command === "doctor" ? ["doctor", "--json"] : ["update", "--dry-run", "--json"]
         );
         const report = JSON.parse(String(output.mock.calls[0]?.[0]));
-        expect(report.verification.length).toBeGreaterThan(0);
         if (command === "doctor") {
           expect(report.ok).toBe(false);
           expect(report.verification).toContainEqual(

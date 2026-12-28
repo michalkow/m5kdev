@@ -7,8 +7,6 @@ import type { ManagedModels } from "@m5kdev/backend/modules/ai/ai.runtime";
 import { Mastra } from "@mastra/core";
 import { Memory } from "@mastra/memory";
 
-// App-owned Agent identity and instructions
-
 import { STARTER_ASSISTANT_AGENT_ID } from "@starter-app/shared/modules/conversation/conversation.constants";
 import { createConversationPrompt } from "./prompts/conversation.prompt";
 

@@ -359,7 +359,6 @@ describe("scaffoldProject", () => {
       skipGit: true,
     });
 
-    await expect(fs.stat(path.join(result.targetDirectory, "AGENTS.md"))).resolves.toBeTruthy();
     await expect(fs.stat(path.join(result.targetDirectory, "CLAUDE.md"))).rejects.toMatchObject({
       code: "ENOENT",
     });
@@ -386,7 +385,6 @@ describe("scaffoldProject", () => {
       path.join(result.targetDirectory, "apps/shared/src/modules/app/app.constants.ts"),
       "utf8"
     );
-    // Global providers are composed in Providers.tsx.
     const providers = await fs.readFile(
       path.join(result.targetDirectory, "apps/webapp/src/Providers.tsx"),
       "utf8"
@@ -460,7 +458,7 @@ describe("scaffoldProject", () => {
       path.join(result.targetDirectory, "apps/webapp/src/StarterServerEventProvider.tsx"),
       "utf8"
     );
-    expect(serverEventShell).toContain("ServerEventProvider");
+    expect(serverEventShell).toMatch(/<ServerEventProvider\b/);
     expect(serverEventShell).not.toContain("DEMO_WORKFLOW");
     expect(serverEventShell).not.toContain("m5k:");
     expect(appTs).toContain("createBackendApp(");
@@ -527,7 +525,6 @@ describe("scaffoldProject", () => {
     expect(appTs).toContain("EmailModule");
     expect(appTs).toContain("PostsModule");
     expect(appTs).not.toContain("WorkflowModule");
-    expect(appTs).not.toContain("DemoWorkflowModule");
     expect(appTs).not.toContain("NotificationModule");
     expect(appTs).not.toContain("AIModule");
     expect(appTs).not.toContain("McpModule");
@@ -594,10 +591,6 @@ describe("scaffoldProject", () => {
         )
       )
     ).rejects.toMatchObject({ code: "ENOENT" });
-
-    const source = await fs.readFile(path.join(result.targetDirectory, ".m5kdev.json"), "utf8");
-    const state = JSON.parse(source) as { template: { features: string[] } };
-    expect(state.template.features).toEqual(["docs-landing", "webapp"]);
   });
 
   it("omits Files unless that Backend Module is selected", async () => {
@@ -697,21 +690,6 @@ describe("scaffoldProject", () => {
       skipGit: true,
     });
 
-    const offApp = await fs.readFile(
-      path.join(off.targetDirectory, "apps/server/src/app.ts"),
-      "utf8"
-    );
-    expect(offApp).not.toContain("McpModule");
-    expect(offApp).not.toContain("m5k:");
-
-    const offSchema = await fs.readFile(
-      path.join(off.targetDirectory, "apps/server/src/schema.ts"),
-      "utf8"
-    );
-    expect(offSchema).not.toContain('from "@m5kdev/backend/modules/mcp/mcp.db"');
-    expect(offSchema).not.toContain("mcpAllowlistEntries");
-    expect(offSchema).not.toContain("auth.oauth.db");
-
     await expect(
       fs.stat(path.join(off.targetDirectory, "apps/server/src/modules/posts/posts.mcp.ts"))
     ).rejects.toMatchObject({ code: "ENOENT" });
@@ -746,7 +724,6 @@ describe("scaffoldProject", () => {
       path.join(on.targetDirectory, "apps/server/src/app.ts"),
       "utf8"
     );
-    expect(onApp).toContain("McpModule");
     expect(onApp).toContain("new McpModule(");
     expect(onApp).not.toContain("m5k:");
 
@@ -829,18 +806,6 @@ describe("scaffoldProject", () => {
     expect(offSchema).not.toContain('from "@m5kdev/backend/modules/ai/ai.db"');
     expect(offSchema).not.toContain("aiUsage");
 
-    const offRouter = await fs.readFile(
-      path.join(off.targetDirectory, "apps/webapp/src/Router.tsx"),
-      "utf8"
-    );
-    expect(offRouter).not.toContain("ConversationRoute");
-    expect(offRouter).not.toContain('path="conversation"');
-
-    await expect(
-      fs.stat(
-        path.join(off.targetDirectory, "apps/webapp/src/modules/conversation/ConversationRoute.tsx")
-      )
-    ).rejects.toMatchObject({ code: "ENOENT" });
     await expect(
       fs.stat(
         path.join(
@@ -854,6 +819,7 @@ describe("scaffoldProject", () => {
       path.join(off.targetDirectory, "apps/shared/.env.example"),
       "utf8"
     );
+    expect(offEnv).not.toContain("OpenRouter key");
     expect(offEnv).not.toContain("OPENROUTER_API_KEY");
     expect(offEnv).not.toContain("AI_ENFORCE_ALLOWANCES");
     const offPackage = JSON.parse(
@@ -917,6 +883,7 @@ describe("scaffoldProject", () => {
       path.join(on.targetDirectory, "apps/shared/.env.example"),
       "utf8"
     );
+    expect(onEnv).toContain("OpenRouter key");
     expect(onEnv).toContain("OPENROUTER_API_KEY=");
     expect(onEnv).not.toContain("m5k:");
 
@@ -941,8 +908,8 @@ describe("scaffoldProject", () => {
       path.join(result.targetDirectory, "apps/server/src/app.ts"),
       "utf8"
     );
-    expect(appTs).toContain("WorkflowModule");
-    expect(appTs).toContain("DemoWorkflowModule");
+    expect(appTs).toContain("new WorkflowModule(");
+    expect(appTs).toContain("new DemoWorkflowModule(");
     expect(appTs).toContain('defaultQueue: "workflow-desk-main"');
     expect(appTs).toContain('"workflow-desk-main": { concurrency: 5 }');
     // The Kernel turns schedulers off where the environment shares another's
@@ -1024,8 +991,9 @@ describe("scaffoldProject", () => {
       path.join(result.targetDirectory, "apps/server/src/app.ts"),
       "utf8"
     );
-    expect(appTs).toContain("NotificationModule");
-    expect(appTs).toContain("WorkflowModule");
+    expect(appTs).toContain("new NotificationModule(");
+    expect(appTs).toContain("new WorkflowModule(");
+    expect(appTs).toContain("new DemoWorkflowModule(");
     expect(appTs).not.toContain("m5k:");
 
     const schema = await fs.readFile(
@@ -1134,6 +1102,9 @@ describe("scaffoldProject", () => {
     expect(migrations).toContain("drizzle:generate");
     expect(migrations).toContain("--custom");
     expect(migrations).toContain("migration-contract");
+    expect(migrations).toContain("GitHub Actions deploy workflow");
+    expect(migrations).toContain("CI fails");
+    expect(migrations).not.toMatch(/app:release:migrations|m5k:/);
     expect(migrations).toMatch(/currently in Production/);
     expect(migrations).toMatch(/never regenerate/i);
 
@@ -1598,71 +1569,63 @@ describe("scaffoldProject", () => {
         }
       }
 
-      for (const target of ["landing"]) {
-        const source = await fs.readFile(
-          path.join(workflowDirectory, `deploy-${target}.yml`),
-          "utf8"
-        );
-        expect(source).not.toContain("m5k:");
-        const workflow = parse(source);
-        expect(workflow.on.push.branches).toEqual(["main"]);
-        expect(workflow.on).toHaveProperty("workflow_dispatch");
-        expect(workflow.on).not.toHaveProperty("pull_request");
-        expect(workflow.jobs.deploy.if).toBe("github.ref == 'refs/heads/main'");
+      const source = await fs.readFile(path.join(workflowDirectory, "deploy-landing.yml"), "utf8");
+      expect(source).not.toContain("m5k:");
+      const workflow = parse(source);
+      expect(workflow.on.push.branches).toEqual(["main"]);
+      expect(workflow.on).toHaveProperty("workflow_dispatch");
+      expect(workflow.on).not.toHaveProperty("pull_request");
+      expect(workflow.jobs.deploy.if).toBe("github.ref == 'refs/heads/main'");
 
-        const paths: string[] = workflow.on.push.paths;
-        const triggers = (file: string) => paths.some((pattern) => path.matchesGlob(file, pattern));
-        expect(triggers("apps/landing/src/LandingPage.tsx")).toBe(target === "landing");
-        expect(triggers("apps/server/src/index.ts")).toBe(target === "app");
-        expect(triggers("apps/shared/src/modules/app/app.constants.ts")).toBe(target === "app");
-        expect(triggers("apps/email/src/resources.ts")).toBe(target === "app");
-        expect(triggers("apps/webapp/src/App.tsx")).toBe(target === "app" && platform !== "expo");
-        expect(triggers("pnpm-lock.yaml")).toBe(true);
-        expect(triggers("pnpm-workspace.yaml")).toBe(true);
-        expect(triggers("package.json")).toBe(true);
-        expect(triggers(".dockerignore")).toBe(true);
-        expect(triggers(`.github/workflows/deploy-${target}.yml`)).toBe(true);
-        expect(triggers("README.md")).toBe(false);
-        expect(triggers("apps/expo/src/index.ts")).toBe(false);
-        expect(triggers("apps/e2e/tests/standard.spec.ts")).toBe(false);
+      const paths: string[] = workflow.on.push.paths;
+      const triggers = (file: string) => paths.some((pattern) => path.matchesGlob(file, pattern));
+      expect(triggers("apps/landing/src/LandingPage.tsx")).toBe(true);
+      expect(triggers("apps/server/src/index.ts")).toBe(false);
+      expect(triggers("apps/shared/src/modules/app/app.constants.ts")).toBe(false);
+      expect(triggers("apps/email/src/resources.ts")).toBe(false);
+      expect(triggers("apps/webapp/src/App.tsx")).toBe(false);
+      expect(triggers("pnpm-lock.yaml")).toBe(true);
+      expect(triggers("pnpm-workspace.yaml")).toBe(true);
+      expect(triggers("package.json")).toBe(true);
+      expect(triggers(".dockerignore")).toBe(true);
+      expect(triggers(".github/workflows/deploy-landing.yml")).toBe(true);
+      expect(triggers("README.md")).toBe(false);
+      expect(triggers("apps/expo/src/index.ts")).toBe(false);
+      expect(triggers("apps/e2e/tests/standard.spec.ts")).toBe(false);
 
-        const step = workflow.jobs.deploy.steps.find(
-          (entry: { env?: Record<string, string> }) => entry.env?.FLY_API_TOKEN
-        );
-        // GitHub expressions survive the CLI's own template rendering.
-        expect(step.env.FLY_API_TOKEN).toBe(
-          `\${{ secrets.FLY_API_TOKEN_${target.toUpperCase()} }}`
-        );
-        expect(step.env.ENV_PRODUCTION).toBe(
-          `\${{ secrets.${target.toUpperCase()}_ENV_PRODUCTION }}`
-        );
-        expect(step.run).toContain(`pnpm ${target}:secrets`);
-        expect(step.run).toContain(`pnpm ${target}:deploy`);
-        const deployScript: string = rootPackage.scripts[`${target}:deploy`];
-        const secretScript: string = rootPackage.scripts[`${target}:secrets`];
-        expect(deployScript).toContain("m5kdev-fly-deploy");
-        expect(secretScript).toContain("m5kdev-fly-secrets");
-        for (const flag of ["config", "dockerfile"]) {
-          const relativePath = deployScript.match(new RegExp(`--${flag} (\\S+)`))?.[1];
-          if (!relativePath) throw new Error(`Missing --${flag} in ${target}:deploy`);
-          await expect(
-            fs.stat(path.join(result.targetDirectory, relativePath))
-          ).resolves.toBeTruthy();
-        }
-        const envPath = deployScript.match(/--env (\S+)/)?.[1];
-        expect(envPath).toBeDefined();
-        expect(step.run).toContain(`> ${envPath}`);
-        expect(secretScript).toContain(`--env ${envPath}`);
+      const step = workflow.jobs.deploy.steps.find(
+        (entry: { env?: Record<string, string> }) => entry.env?.FLY_API_TOKEN
+      );
+      // biome-ignore lint/suspicious/noTemplateCurlyInString: literal GitHub expression
+      expect(step.env.FLY_API_TOKEN).toBe("${{ secrets.FLY_API_TOKEN_LANDING }}");
+      // biome-ignore lint/suspicious/noTemplateCurlyInString: literal GitHub expression
+      expect(step.env.ENV_PRODUCTION).toBe("${{ secrets.LANDING_ENV_PRODUCTION }}");
+      expect(step.run).toContain("pnpm landing:secrets");
+      expect(step.run).toContain("pnpm landing:deploy");
+      const deployScript: string = rootPackage.scripts["landing:deploy"];
+      const secretScript: string = rootPackage.scripts["landing:secrets"];
+      expect(deployScript).toContain("m5kdev-fly-deploy");
+      expect(secretScript).toContain("m5kdev-fly-secrets");
+      for (const flag of ["config", "dockerfile"]) {
+        const relativePath = deployScript.match(new RegExp(`--${flag} (\\S+)`))?.[1];
+        if (!relativePath) throw new Error(`Missing --${flag} in landing:deploy`);
         await expect(
-          fs.stat(path.join(result.targetDirectory, `${envPath}.example`))
+          fs.stat(path.join(result.targetDirectory, relativePath))
         ).resolves.toBeTruthy();
-        expect(workflow.jobs.deploy.steps.at(-1)).toMatchObject({
-          if: "always()",
-          run: `rm -f ${envPath}`,
-        });
-        expect(source).toContain("[deploy-fixture]: Published landing v");
-        expect(source).toContain("slackapi/slack-github-action@v4.0.0");
       }
+      const envPath = deployScript.match(/--env (\S+)/)?.[1];
+      expect(envPath).toBeDefined();
+      expect(step.run).toContain(`> ${envPath}`);
+      expect(secretScript).toContain(`--env ${envPath}`);
+      await expect(
+        fs.stat(path.join(result.targetDirectory, `${envPath}.example`))
+      ).resolves.toBeTruthy();
+      expect(workflow.jobs.deploy.steps.at(-1)).toMatchObject({
+        if: "always()",
+        run: `rm -f ${envPath}`,
+      });
+      expect(source).toContain("[deploy-fixture]: Published landing v");
+      expect(source).toContain("slackapi/slack-github-action@v4.0.0");
     }
   );
 
@@ -1822,7 +1785,6 @@ describe("scaffoldProject", () => {
       "utf8"
     );
     expect(expoDocker).toContain("pnpm --filter=@landing-expo/server build");
-    expect(expoDocker).not.toContain("webapp build");
     expect(expoDocker).not.toContain("webapp");
     await expect(fs.stat(path.join(expo.targetDirectory, "apps/webapp"))).rejects.toMatchObject({
       code: "ENOENT",

@@ -7,8 +7,7 @@ export function slugifyAppName(value: string): string {
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-+/g, "")
-    .replace(/-+$/g, "")
-    .replace(/-{2,}/g, "-");
+    .replace(/-+$/g, "");
 
   if (!slug) {
     throw new Error("Unable to derive an app slug from the provided name.");

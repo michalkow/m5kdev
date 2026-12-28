@@ -7,10 +7,7 @@ import { View } from "react-native";
 import { AuthScaffold } from "../components/AuthScaffold";
 import { FormTextField } from "../components/FormTextField";
 import { StatusText } from "../components/StatusText";
-
-function singleParam(value: string | string[] | undefined) {
-  return typeof value === "string" ? value : undefined;
-}
+import { singleParam } from "../lib/singleParam";
 
 export default function ResetPasswordScreen() {
   const authClient = useAuthClient();

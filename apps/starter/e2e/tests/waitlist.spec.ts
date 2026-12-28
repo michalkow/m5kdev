@@ -1,7 +1,8 @@
-import { expect, test } from "@playwright/test";
+import { type APIRequestContext, expect, type Page, test } from "@playwright/test";
 import {
   clearEmails,
   emailUrl,
+  expectWaitlistEmails,
   getUserState,
   latestEmail,
   login,
@@ -10,6 +11,23 @@ import {
 } from "./helpers";
 
 const profile = "waitlist" as const;
+
+async function acceptWaitlistInvite(
+  page: Page,
+  request: APIRequestContext,
+  url: string,
+  email: string
+) {
+  await logout(page);
+  await page.goto(url);
+  await page.locator('[name="signup-password"]').fill("password1234");
+  await page.getByRole("button", { name: /sign up/i }).click();
+  await expect(page.getByTestId("session-email")).toContainText(email);
+
+  const state = await getUserState(request, profile, email);
+  expect(state.user.emailVerified).toBe(true);
+  expect(state.organizations).toHaveLength(1);
+}
 
 test.beforeEach(async ({ request }) => {
   await clearEmails(request, profile);
@@ -22,17 +40,7 @@ test("public waitlist join stores confirmation email", async ({ page, request })
   await page.locator('input[type="email"]').fill(email);
   await page.getByRole("button", { name: /join the waitlist/i }).click();
 
-  const confirmation = await latestEmail(request, profile, {
-    to: email,
-    templateId: "waitlist-confirmation",
-  });
-  expect(confirmation.subject).toContain("waitlist");
-
-  const systemNotification = await latestEmail(request, profile, {
-    to: "ops@auth-e2e.local",
-    templateId: "system-waitlist-notification",
-  });
-  expect(systemNotification.props.email).toBe(email);
+  await expectWaitlistEmails(request, profile, email);
 });
 
 test("admin waitlist invitation creates a signup link that can be accepted", async ({
@@ -57,15 +65,7 @@ test("admin waitlist invitation creates a signup link that can be accepted", asy
 
   const invite = await latestEmail(request, profile, { to: email, templateId: "waitlist-invite" });
 
-  await logout(page);
-  await page.goto(emailUrl(invite));
-  await page.locator('[name="signup-password"]').fill("password1234");
-  await page.getByRole("button", { name: /sign up/i }).click();
-  await expect(page.getByTestId("session-email")).toContainText(email);
-
-  const state = await getUserState(request, profile, email);
-  expect(state.user.emailVerified).toBe(true);
-  expect(state.organizations).toHaveLength(1);
+  await acceptWaitlistInvite(page, request, emailUrl(invite), email);
 
   await logout(page);
   await page.goto(emailUrl(invite));
@@ -85,15 +85,7 @@ test("signed-in user invite skips the waitlist", async ({ page, request }) => {
     templateId: "waitlist-user-invite",
   });
 
-  await logout(page);
-  await page.goto(emailUrl(invite));
-  await page.locator('[name="signup-password"]').fill("password1234");
-  await page.getByRole("button", { name: /sign up/i }).click();
-  await expect(page.getByTestId("session-email")).toContainText(email);
-
-  const state = await getUserState(request, profile, email);
-  expect(state.user.emailVerified).toBe(true);
-  expect(state.organizations).toHaveLength(1);
+  await acceptWaitlistInvite(page, request, emailUrl(invite), email);
 });
 
 test("expired waitlist codes are rejected before signup", async ({ page }) => {

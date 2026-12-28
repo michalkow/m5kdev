@@ -258,8 +258,6 @@ Before enabling deployment:
 | `LANDING_ENV_PRODUCTION` | Complete contents of your filled-in `apps/landing/.env.production`. |
 | `SLACK_BOT_TOKEN` | Optional. Bot User OAuth Token (`xoxb-...`) for release pings. |
 | `SLACK_CHANNEL_ID` | Optional. Channel ID (`C...`) for `[{{APP_SLUG}}]: Published app\|landing v…` messages. |
-// m5k:server:start
-// m5k:server:end
 
 // m5k:server:start
 The product app uses **GitHub environments** named `development` and

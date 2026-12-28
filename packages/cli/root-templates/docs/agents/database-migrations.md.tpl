@@ -21,21 +21,31 @@ includes deployments that migrate the Production database through Canary.
   data is dropped.
 - Generate migrations with `drizzle:generate` and apply them with
   `drizzle:migrate` to the local or Development database named in
-  `apps/shared/.env` without asking for confirmation. Staging, Canary, and
-  Production are migrated only by the GitHub Actions deploy workflow, before
-  each deploy.
+  `apps/shared/.env` without asking for confirmation.
+// m5k:github-actions:start
+- Only the GitHub Actions deploy workflow migrates Staging, Canary, and
+  Production. It runs migrations before deployment.
+// m5k:github-actions:end
+// m5k:local-deploy:start
+- Local releases never migrate databases. Run `pnpm app:release:migrations`
+  for a read-only check. Arrange a separate approved migration process for
+  pending changes on hosted databases. See [the deployment guide](../deployment.md).
+// m5k:local-deploy:end
 - Never regenerate a migration that has already been applied to Development.
   If review asks for a schema change, change the table definition again and
   generate a follow-up migration. Deleting and regenerating applies the change
   twice or fails.
-- Migrations already merged to `main` are frozen. CI fails if their SQL,
-  journal entry, or snapshot changes.
+- Migrations already merged to `main` are frozen. Never change their SQL,
+  journal entry, or snapshot.
+// m5k:github-actions:start
+  CI fails if any of these files change.
+// m5k:github-actions:end
 
 ## Backward compatibility (required)
 
 Every migration must work with the code **currently in Production**. Canary
-migrates the Production database while Production's previous code is still
-serving, and a rollback redeploys earlier code against the migrated schema.
+shares the Production database, so its schema changes can affect the previous
+release. A rollback redeploys earlier code against the migrated schema.
 
 Allowed in one release:
 

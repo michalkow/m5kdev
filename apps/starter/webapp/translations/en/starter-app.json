@@ -1,56 +1,22 @@
 {
   "layout": {
-    "brand": {
-      "eyebrow": "Framework Starter",
-      "tagline": "Opinionated enough to ship, compact enough to understand in one sitting."
-    },
-    "workspace": {
-      "eyebrow": "Included by Default",
-      "title": "Auth, modules, and one honest feature.",
-      "body": "This starter keeps the stack visible: Better Auth, Drizzle, tRPC, React Router, HeroUI, and a single editorial posts module.",
-      "local": "PostgreSQL",
-      "auth": "Better Auth"
-    },
     "navigation": {
       "posts": "Posts",
       "conversation": "Conversation",
       "files": "Files",
       "workflows": "Workflows",
-      "organization": "Organization",
-      "account": "Account",
       "members": "Members",
       "help": "Help",
-      "notifications": "Notifications",
-      "childOrgs": "Child orgs",
-      "orgPreferences": "Org preferences",
-      "profile": "Profile",
-      "invites": "Invites",
-      "admin": "Admin"
+      "notifications": "Notifications"
     },
     "push": {
-      "eyebrow": "Browser push",
-      "body": "Enable notifications for this browser profile. Requires HTTPS in production, VAPID keys on the server, Redis for the worker, and a running server process.",
       "cta": "Enable push for this device",
       "enabled": "This browser is registered for push.",
       "denied": "Notification permission was denied.",
       "unsupported": "Push messaging is not supported in this browser.",
       "noVapid": "Server is missing VAPID public key configuration.",
       "badSubscription": "Could not read push subscription from the browser.",
-      "failed": "Could not enable push. Check the console and server logs.",
-      "vapidMissing": "Server did not return a VAPID key \u2014 set VAPID_PUBLIC_KEY and VAPID_PRIVATE_KEY, then restart.",
-      "blockedHint": "Notifications are blocked for this site. Enable them in the browser address bar or site settings, then try again.",
-      "permissionGranted": "Permission granted \u2014 tap below to register this browser with the server."
-    },
-    "account": {
-      "eyebrow": "Signed In As",
-      "light": "Light mode",
-      "dark": "Dark mode",
-      "signOut": "Sign out"
-    },
-    "header": {
-      "eyebrow": "Minimal Blog Platform",
-      "title": "Editorial control panel",
-      "runtime": "tRPC + URL state + HeroUI"
+      "failed": "Could not enable push. Check the console and server logs."
     }
   },
   "posts": {
@@ -127,8 +93,7 @@
       "created": "Draft created.",
       "updated": "Post updated.",
       "published": "Post published.",
-      "deleted": "Post archived.",
-      "validation": "Title and content are required."
+      "deleted": "Post archived."
     }
   },
   "workflows": {

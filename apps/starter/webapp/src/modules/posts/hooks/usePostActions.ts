@@ -5,6 +5,8 @@ import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { useTRPC } from "@/utils/trpc";
 
+type PostToast = `posts.toast.${"created" | "updated" | "published" | "deleted"}`;
+
 /**
  * Reusable post mutations: save (create/update), publish, and delete with a
  * confirmation dialog. Toasts and list invalidation live here so any component
@@ -16,7 +18,8 @@ export function usePostActions() {
   const queryClient = useQueryClient();
   const showDialog = useDialog();
 
-  const invalidateList = async () => {
+  const onSuccess = (key: PostToast) => async () => {
+    toast.success(t(key));
     await queryClient.invalidateQueries(trpc.posts.list.queryFilter());
   };
 
@@ -26,40 +29,28 @@ export function usePostActions() {
 
   const createMutation = useMutation(
     trpc.posts.create.mutationOptions({
-      onSuccess: async () => {
-        toast.success(t("posts.toast.created"));
-        await invalidateList();
-      },
+      onSuccess: onSuccess("posts.toast.created"),
       onError,
     })
   );
 
   const updateMutation = useMutation(
     trpc.posts.update.mutationOptions({
-      onSuccess: async () => {
-        toast.success(t("posts.toast.updated"));
-        await invalidateList();
-      },
+      onSuccess: onSuccess("posts.toast.updated"),
       onError,
     })
   );
 
   const publishMutation = useMutation(
     trpc.posts.publish.mutationOptions({
-      onSuccess: async () => {
-        toast.success(t("posts.toast.published"));
-        await invalidateList();
-      },
+      onSuccess: onSuccess("posts.toast.published"),
       onError,
     })
   );
 
   const deleteMutation = useMutation(
     trpc.posts.softDelete.mutationOptions({
-      onSuccess: async () => {
-        toast.success(t("posts.toast.deleted"));
-        await invalidateList();
-      },
+      onSuccess: onSuccess("posts.toast.deleted"),
       onError,
     })
   );
@@ -78,10 +69,7 @@ export function usePostActions() {
     }
   };
 
-  const publishPost = (id: string) => {
-    // input shape is enforced by the router's inferred mutation type
-    void publishMutation.mutateAsync({ id }).catch(() => undefined);
-  };
+  const publishPost = (id: string) => publishMutation.mutate({ id });
 
   const deletePost = (id: string) => {
     showDialog({
@@ -91,9 +79,7 @@ export function usePostActions() {
       cancelable: true,
       confirmLabel: t("posts.deleteDialog.confirm"),
       cancelLabel: t("posts.deleteDialog.cancel"),
-      onConfirm: () => {
-        void deleteMutation.mutateAsync({ id }).catch(() => undefined);
-      },
+      onConfirm: () => deleteMutation.mutate({ id }),
     });
   };
 
