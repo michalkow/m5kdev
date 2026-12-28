@@ -4,7 +4,7 @@ import { ServerEventProvider } from "@m5kdev/frontend/modules/app/components/Ser
 import type { QueryClient } from "@tanstack/react-query";
 import { DEMO_WORKFLOW_SERVER_EVENT_RESOURCE } from "@starter-app/shared/modules/demo-workflow/demo-workflow.constants";
 // m5k:workflows:end
-import type { ReactNode } from "react";
+import type { ComponentProps, ReactNode } from "react";
 // m5k:workflows:start
 import { useTRPC } from "./utils/trpc";
 // m5k:workflows:end
@@ -21,18 +21,16 @@ export function StarterServerEventProvider({ children }: Props): ReactNode {
     void queryClient.invalidateQueries(trpc.workflow.list.queryFilter());
   };
   // m5k:workflows:end
-  return (
-    <ServerEventProvider
-      // m5k:workflows:start
-      handlers={{
-        [DEMO_WORKFLOW_SERVER_EVENT_RESOURCE]: (_event, queryClient) => {
-          invalidateWorkflowList(queryClient);
-        },
-      }}
-      onReconnect={invalidateWorkflowList}
-      // m5k:workflows:end
-    >
-      {children}
-    </ServerEventProvider>
-  );
+  const props: ComponentProps<typeof ServerEventProvider> = {
+    children,
+    // m5k:workflows:start
+    handlers: {
+      [DEMO_WORKFLOW_SERVER_EVENT_RESOURCE]: (_event, queryClient) => {
+        invalidateWorkflowList(queryClient);
+      },
+    },
+    onReconnect: invalidateWorkflowList,
+    // m5k:workflows:end
+  };
+  return <ServerEventProvider {...props} />;
 }
