@@ -1,0 +1,1 @@
+Neon requires a verified org_id for project searches in accounts with multiple organizations. First resolve ownership from membership and project metadata. The order of organizations carries no ownership information. A name alone is insufficient. If several organizations still match, ask for the target before querying project data.

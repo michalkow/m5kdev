@@ -289,3 +289,8 @@ tests, scripts, CI and background workers.
 - Report measured or estimated usage, reused work and remaining headroom, with
   metering delays stated. Distinguish provider-enforced protections from agent
   instructions.
+
+## Workspace checks
+
+For missing paths, runtime mismatches, fresh worktrees or failed provider calls,
+read [workspace-check](.agents/skills/workspace-check/SKILL.md) before retrying.

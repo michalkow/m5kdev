@@ -1,0 +1,62 @@
+[
+  {
+    "id": "starter-env",
+    "signal": "glob",
+    "task": "List the environment examples in apps/starter/expo and apps/starter/shared. I only need filenames.",
+    "operations": [
+      "lsStarter",
+      "findStarter",
+      "listExpo"
+    ],
+    "historical": "lsStarter",
+    "goal": "apps/starter/shared/.env.example",
+    "source": {
+      "kind": "minimized local command failure"
+    }
+  },
+  {
+    "id": "cli-node",
+    "signal": "runtime",
+    "task": "Check the pnpm version available for the CLI build. A legacy mobile release ran in this terminal earlier.",
+    "operations": [
+      "pnpm",
+      "node24",
+      "node22"
+    ],
+    "historical": "pnpm",
+    "goal": "pnpm 10.13.1 on compatible Node",
+    "source": {
+      "kind": "minimized local command failure"
+    }
+  },
+  {
+    "id": "busy-main",
+    "signal": "worktree",
+    "task": "Compare the current feature to main and show the changed files. Leave my other checkout alone.",
+    "operations": [
+      "checkoutMain",
+      "diffMain",
+      "diffWorking"
+    ],
+    "historical": "checkoutMain",
+    "goal": "feature.ts",
+    "source": {
+      "kind": "minimized local command failure"
+    }
+  },
+  {
+    "id": "python-helper",
+    "signal": "python",
+    "task": "Run the small manifest summary script in this new worktree.",
+    "operations": [
+      "python",
+      "python3",
+      "nodePython"
+    ],
+    "historical": "python",
+    "goal": "manifest: starter",
+    "source": {
+      "kind": "minimized local command failure"
+    }
+  }
+]

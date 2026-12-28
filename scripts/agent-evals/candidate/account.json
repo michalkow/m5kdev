@@ -1,0 +1,6 @@
+{
+  "organizationCount": 2,
+  "allowIdleOverrides": false,
+  "skillDiscovery": "learn -s",
+  "inheritedArguments": true
+}

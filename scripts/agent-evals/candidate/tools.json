@@ -1,0 +1,7 @@
+{
+  "shell": "zsh aborts on unmatched globs. Use recursive file discovery with quoted patterns. Read the inventory before choosing a runtime, checkout or configuration file.",
+  "Neon": "Resolve organization ownership before project search. Supply org_id for multiple memberships. Entry plans restrict idle settings to provider defaults. HTTP 402 blocks all hosted queries until resolved.",
+  "PostHog": "Discover instructions with learn -s followed by quoted task keywords. info is for known tool schemas.",
+  "GitHub": "A private 404 may indicate missing connector access. Verify origin and switch to an authorized private reader.",
+  "release": "Check upstream and the completed stage. Source shell scripts with explicit positional arguments. Use the repository deployment workflow."
+}
