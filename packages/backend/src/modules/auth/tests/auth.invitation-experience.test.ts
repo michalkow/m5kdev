@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/node-postgres";
+import { ok } from "neverthrow";
 import { createElement } from "react";
 import { createBackendApp } from "../../../app";
 import { createServiceActor } from "../../../base/base.actor";
@@ -759,6 +760,30 @@ describe("Experience-bound invitations", () => {
       expect(
         members.isOk() && members.value.find((row) => row.id === issued.value.member.id)?.userId
       ).toBe(result.user.id);
+    } finally {
+      await f.close();
+    }
+  });
+
+  it("honors a custom Waitlist validator denial even with a valid signup proof", async () => {
+    const f = await fixture();
+    try {
+      const owner = f.ownerContext("horeka");
+      const issued = await f.auth.createWaitlistCode({}, owner);
+      if (issued.isErr()) throw issued.error;
+      const link = await f.auth.createWaitlistLink({ id: issued.value.id }, owner);
+      if (link.isErr()) throw link.error;
+      const params = new URL(link.value.url).searchParams;
+      const code = params.get("code");
+      const experienceFlow = params.get("experienceFlow");
+      if (!code || !experienceFlow) throw new Error("Missing Waitlist signup code or proof");
+      const input = { code, experienceFlow };
+      const visitor = { experience: owner.experience, actor: null, user: null };
+      expect(await f.auth.validateWaitlistCode(input, visitor)).toEqual(ok({ status: "VALID" }));
+
+      f.built.modules.auth.repositories.waitlist.validateWaitlistCode = async () =>
+        ok({ status: "INVALID" });
+      expect(await f.auth.validateWaitlistCode(input, visitor)).toEqual(ok({ status: "INVALID" }));
     } finally {
       await f.close();
     }

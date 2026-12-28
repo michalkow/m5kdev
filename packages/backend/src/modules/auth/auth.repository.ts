@@ -27,12 +27,14 @@ import {
   waitlistSchemas,
 } from "./auth.dto";
 import { oauthAccessTokens, oauthRefreshTokens } from "./auth.oauth.db";
+import { listOwnedOrganizationCurrencies, waitlistCodeQuery } from "./auth.signup.repository";
 import {
   attachUserToInvitedMember as attachUserToInvitedMemberRow,
-  listOwnedOrganizationCurrencies,
   listPendingOrganizationInvitations,
   type PendingOrganizationInvitation,
   softDeleteOrganizationMember,
+  waitlistCodeStatus,
+  waitlistInvite,
 } from "./auth.utils";
 
 const schema = { ...auth };
@@ -527,7 +529,7 @@ export class AuthOrganizationRepository extends BaseTableRepository<
 
   listOwnedOwnerCurrencies(userId: string): ServerResultAsync<(string | null)[]> {
     return this.throwableQuery(() =>
-      listOwnedOrganizationCurrencies(this.orm, this.schema, userId)
+      listOwnedOrganizationCurrencies({ db: this.orm, schema: this.schema, userId })
     );
   }
 
@@ -1225,40 +1227,15 @@ export class AuthWaitlistRepository extends BaseTableRepository<
       return waitlist;
     });
 
-  private insertWaitlistInvite({
-    userId,
-    name,
-    email,
-  }: {
-    userId: string;
-    name?: string;
-    email?: string;
-  }) {
-    return this.throwableQuery(async () => {
-      const [entry] = await this.orm
-        .insert(this.schema.waitlist)
-        .values({
-          email,
-          name,
-          status: "INVITED",
-          code: uuidv4(),
-          expiresAt: new Date(Date.now() + 1000 * 60 * 60 * 24),
-          userId,
-        })
-        .returning();
-      return entry;
-    });
-  }
-
   inviteToWaitlist = this.query<{ email: string; userId: string; name?: string }>(
     "inviteToWaitlist"
   )
     .output(waitlistSchemas.output.full)
-    .handle((input) => this.insertWaitlistInvite(input));
+    .handle((input) => this.create(waitlistInvite(input)));
 
   createWaitlistCode = this.query<{ userId: string; name?: string }>("createWaitlistCode")
     .output(waitlistSchemas.output.full)
-    .handle(({ userId, name }) => this.insertWaitlistInvite({ userId, name }));
+    .handle(({ userId, name }) => this.create(waitlistInvite({ userId, name })));
 
   removeFromWaitlist = this.query("removeFromWaitlist")
     .input(waitlistSchemas.input.remove)
@@ -1276,29 +1253,9 @@ export class AuthWaitlistRepository extends BaseTableRepository<
       return waitlist;
     });
 
-  /** @internal Auth verifies the continuation against this exact row before returning only the status. */
-  async lookupWaitlistCode(
-    code: string,
-    tx?: Orm
-  ): ServerResultAsync<
-    | { status: "NOT_FOUND" | "EXPIRED" | "INVALID" }
-    | { status: "VALID"; entry: typeof auth.waitlist.$inferSelect }
-  > {
-    const db = tx ?? this.orm;
-    const waitlistResult = await this.throwableQuery(() =>
-      db.select().from(this.schema.waitlist).where(eq(this.schema.waitlist.code, code)).limit(1)
-    );
-    if (waitlistResult.isErr()) return err(waitlistResult.error);
-    const [waitlist] = waitlistResult.value;
-    if (!waitlist) return ok({ status: "NOT_FOUND" });
-    if (waitlist.expiresAt && waitlist.expiresAt < new Date()) return ok({ status: "EXPIRED" });
-    if (waitlist.status !== "INVITED") return ok({ status: "INVALID" });
-    return ok({ status: "VALID", entry: waitlist });
-  }
-
   async validateWaitlistCode(code: string, tx?: Orm): ServerResultAsync<{ status: string }> {
-    const result = await this.lookupWaitlistCode(code, tx);
-    return result.map(({ status }) => ({ status }));
+    const result = await this.queryFind(waitlistCodeQuery(code), undefined, tx);
+    return result.map((entry) => ({ status: waitlistCodeStatus(entry).status }));
   }
 }
 

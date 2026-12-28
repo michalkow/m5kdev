@@ -68,15 +68,15 @@ export function createSupportGuestRouter(
       sendSupportResult(res, result);
     };
     router[method](path, endpoint);
-    registerSupportOperation(
+    registerSupportOperation({
       paths,
       method,
       path,
       operationId,
       inputSchema,
       outputSchema,
-      publicAccess ? "public" : "guest"
-    );
+      access: publicAccess ? "public" : "guest",
+    });
   };
   // req.ip follows Express's configured trusted-proxy policy, never a body/header override.
   register(

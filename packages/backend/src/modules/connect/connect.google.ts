@@ -29,6 +29,7 @@ export function createGoogleProvider(
       access_type: "offline",
       prompt: "consent",
     },
-    mapProfile: (accessToken) => fetchOpenIdProfile(GOOGLE_USERINFO_URL, "Google", accessToken),
+    mapProfile: (accessToken) =>
+      fetchOpenIdProfile({ endpoint: GOOGLE_USERINFO_URL, provider: "Google", accessToken }),
   };
 }

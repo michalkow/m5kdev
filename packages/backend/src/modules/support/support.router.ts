@@ -54,15 +54,15 @@ export function createSupportRouter(
     handle: (value: I, ctx: ServiceProcedureAuthContext<"user">) => ServerResultAsync<O>
   ) => {
     router[method](path, endpoint(inputSchema, input, handle));
-    registerSupportOperation(
+    registerSupportOperation({
       paths,
       method,
       path,
       operationId,
       inputSchema,
       outputSchema,
-      "session"
-    );
+      access: "session",
+    });
   };
   register(
     "post",

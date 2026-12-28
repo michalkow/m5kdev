@@ -30,15 +30,23 @@ const jsonSchema = (schema: z.ZodType) =>
     },
   });
 
-export function registerSupportOperation(
-  paths: Record<string, Record<string, unknown>>,
-  method: "get" | "post",
-  path: string,
-  operationId: string,
-  inputSchema: z.ZodType,
-  outputSchema: z.ZodType,
-  access: "session" | "guest" | "public"
-): void {
+export function registerSupportOperation({
+  paths,
+  method,
+  path,
+  operationId,
+  inputSchema,
+  outputSchema,
+  access,
+}: {
+  paths: Record<string, Record<string, unknown>>;
+  method: "get" | "post";
+  path: string;
+  operationId: string;
+  inputSchema: z.ZodType;
+  outputSchema: z.ZodType;
+  access: "session" | "guest" | "public";
+}): void {
   // Keep the session contract's parsed defaults and the guest contract's input defaults.
   const guest = access !== "session";
   const inputJson = guest

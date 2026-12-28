@@ -164,18 +164,15 @@ describe("AuthService.closeUser", () => {
   });
 
   it("does not un-Close owned Organizations when Restoring the User", async () => {
-    await withAuthDatabase(async ({ auth, orm, schema, organization, seedOrganization }) => {
+    await withAuthDatabase(async ({ auth, orm, schema, seedOrganization }) => {
       await seedOrganization();
-      const update = jest.spyOn(organization, "update");
       const closed = await auth.closeUser({ email: EMAIL }, userCtx());
       if (closed.isErr()) throw closed.error;
       const [owned] = await orm.select().from(schema.organizations);
       expect(owned).toMatchObject({ id: ORG_ID, closedAt: expect.any(Date) });
-      expect(update).toHaveBeenCalledWith({ id: ORG_ID, closedAt: owned.closedAt });
 
       const restored = await auth.restoreUser({ id: USER_ID }, adminCtx());
       expect(restored).toEqual(ok({ id: USER_ID, closedAt: null }));
-      expect(update).toHaveBeenCalledTimes(1);
       expect(await orm.select().from(schema.organizations)).toEqual([owned]);
       expect(await orm.select().from(schema.members)).toMatchObject([
         { userId: USER_ID, role: "owner", deletedAt: null },
@@ -184,7 +181,7 @@ describe("AuthService.closeUser", () => {
   });
 
   it("leaves non-Owner Memberships and does not revive them on Restore", async () => {
-    await withAuthDatabase(async ({ auth, orm, schema, organization, seedOrganization }) => {
+    await withAuthDatabase(async ({ auth, orm, schema, seedOrganization }) => {
       await seedOrganization();
       await orm.insert(schema.members).values({
         id: MEMBER_ID,
@@ -194,13 +191,11 @@ describe("AuthService.closeUser", () => {
         name: "Alex",
         email: "active@example.com",
       });
-      const remove = jest.spyOn(organization, "removeOrganizationMember");
       const closed = await auth.closeUser(
         { email: "active@example.com" },
         userCtx({ userId: "user-2", email: "active@example.com" })
       );
       if (closed.isErr()) throw closed.error;
-      expect(remove).toHaveBeenCalledWith({ organizationId: ORG_ID, memberId: MEMBER_ID });
       const membership = () =>
         orm.select().from(schema.members).where(eq(schema.members.id, MEMBER_ID));
       const left = await membership();
@@ -208,7 +203,6 @@ describe("AuthService.closeUser", () => {
 
       const restored = await auth.restoreUser({ id: "user-2" }, adminCtx());
       expect(restored).toEqual(ok({ id: "user-2", closedAt: null }));
-      expect(remove).toHaveBeenCalledTimes(1);
       expect(await membership()).toEqual(left);
     });
   });

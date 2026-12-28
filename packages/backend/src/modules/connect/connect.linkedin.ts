@@ -32,6 +32,7 @@ export function createLinkedInProvider(
       token_endpoint: "https://www.linkedin.com/oauth/v2/accessToken",
       userinfo_endpoint: LINKEDIN_USERINFO_URL,
     },
-    mapProfile: (accessToken) => fetchOpenIdProfile(LINKEDIN_USERINFO_URL, "LinkedIn", accessToken),
+    mapProfile: (accessToken) =>
+      fetchOpenIdProfile({ endpoint: LINKEDIN_USERINFO_URL, provider: "LinkedIn", accessToken }),
   };
 }

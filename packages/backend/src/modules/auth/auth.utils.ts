@@ -2,6 +2,7 @@ import { and, desc, eq, gt, gte, isNull, sql } from "drizzle-orm";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import { v4 as uuidv4 } from "uuid";
 import * as auth from "./auth.db";
+import { listOwnedOrganizationCurrencies } from "./auth.signup.repository";
 
 const schema = { ...auth };
 type Schema = typeof schema;
@@ -237,21 +238,6 @@ export class OrganizationCurrencyError extends Error {
   }
 }
 
-export async function listOwnedOrganizationCurrencies(db: Orm, schema: Schema, userId: string) {
-  const rows = await db
-    .select({ currency: schema.organizations.currency })
-    .from(schema.members)
-    .innerJoin(schema.organizations, eq(schema.members.organizationId, schema.organizations.id))
-    .where(
-      and(
-        eq(schema.members.userId, userId),
-        eq(schema.members.role, "owner"),
-        isNull(schema.members.deletedAt)
-      )
-    );
-  return rows.map((row) => row.currency);
-}
-
 export async function createOrganizationWithOwner<O extends Orm, S extends Schema>(
   orm: O,
   schema: S,
@@ -276,7 +262,7 @@ export async function createOrganizationWithOwner<O extends Orm, S extends Schem
     if (currency) {
       const resolved = resolveOrganizationCurrency({
         requested: currency.requested,
-        ownedCurrencies: await listOwnedOrganizationCurrencies(tx, schema, user.id),
+        ownedCurrencies: await listOwnedOrganizationCurrencies({ db: tx, schema, userId: user.id }),
         defaultCurrency: currency.defaultCurrency,
         allowedCurrencies: currency.allowedCurrencies,
       });
@@ -439,6 +425,32 @@ export async function softDeleteOrganizationMember(
 
     return removed;
   });
+}
+
+export function waitlistInvite({
+  userId,
+  name,
+  email,
+}: {
+  userId: string;
+  name?: string;
+  email?: string;
+}) {
+  return {
+    userId,
+    name,
+    email,
+    status: "INVITED",
+    code: uuidv4(),
+    expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
+  };
+}
+
+export function waitlistCodeStatus(entry: typeof auth.waitlist.$inferSelect | undefined) {
+  if (!entry) return { status: "NOT_FOUND" } as const;
+  if (entry.expiresAt && entry.expiresAt < new Date()) return { status: "EXPIRED" } as const;
+  if (entry.status !== "INVITED") return { status: "INVALID" } as const;
+  return { status: "VALID", entry } as const;
 }
 
 export class WaitlistCodeNotFound extends Error {

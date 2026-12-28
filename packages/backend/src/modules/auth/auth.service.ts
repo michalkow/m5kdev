@@ -55,14 +55,15 @@ import {
   organizationSignupSchemas,
   waitlistSchemas,
 } from "./auth.dto";
-import type {
-  AuthAccountClaimRepository,
-  AuthInvitationRepository,
-  AuthOrganizationRepository,
-  AuthUserRepository,
+import {
+  type AuthAccountClaimRepository,
+  type AuthInvitationRepository,
+  type AuthOrganizationRepository,
+  type AuthUserRepository,
   AuthWaitlistRepository,
 } from "./auth.repository";
-import { resolveOrganizationCurrency } from "./auth.utils";
+import { waitlistCodeQuery } from "./auth.signup.repository";
+import { resolveOrganizationCurrency, waitlistCodeStatus } from "./auth.utils";
 
 const schema = { ...auth };
 type Schema = typeof schema;
@@ -532,39 +533,36 @@ export class AuthService extends BasePermissionService<
     });
   }
 
-  private async assertChildOrganizationAccess(
-    ctx: OrganizationContext,
-    operation: "create" | "manage"
-  ): ServerResultAsync<{ parentId: string; organizationType: string }> {
+  private async childOrganizationParent(parentId: string) {
+    const parent = await this.repository.organization.findById(parentId, undefined, ["type"]);
+    return parent.map((row) => {
+      const type = row?.type ?? "organization";
+      return { type, allowsChildren: type === "enterprise" || type === "agency" };
+    });
+  }
+
+  private async assertCanManageChildren(ctx: OrganizationContext): ServerResultAsync<string> {
     const { organizationId: parentId, organizationRole: role } = ctx.actor;
-    const canManage = ["admin", "owner"].includes(role);
-    const createDenied = "You are not allowed to create an organization";
-    if (operation === "create" && !canManage) return this.error("FORBIDDEN", createDenied);
     if (!parentId)
       return this.error(
         "FORBIDDEN",
-        operation === "create"
-          ? createDenied
-          : "You are not allowed to manage child organizations without a parent organization"
+        "You are not allowed to manage child organizations without a parent organization"
       );
 
-    const parent = await this.repository.organization.findById(parentId, undefined, ["type"]);
+    const parent = await this.childOrganizationParent(parentId);
     if (parent.isErr()) return err(parent.error);
-    const organizationType = parent.value?.type ?? "organization";
-    if (operation === "manage") this.logger.info({ parentId, organizationType, role, ctx });
-    if (!["enterprise", "agency"].includes(organizationType))
+    this.logger.info({ parentId, organizationType: parent.value.type, role, ctx });
+    if (!parent.value.allowsChildren)
       return this.error(
         "FORBIDDEN",
-        operation === "create"
-          ? createDenied
-          : "You are not allowed to manage child organizations in this organization type"
+        "You are not allowed to manage child organizations in this organization type"
       );
-    if (!canManage)
+    if (!["admin", "owner"].includes(role))
       return this.error(
         "FORBIDDEN",
         "You are not allowed to manage child organizations in this role"
       );
-    return ok({ parentId, organizationType });
+    return ok(parentId);
   }
 
   // #region Users
@@ -892,8 +890,12 @@ export class AuthService extends BasePermissionService<
     .output(organizationSchemas.output.single)
     .requireAuth("organization")
     .handle(async ({ ctx, input }) => {
-      const access = await this.assertChildOrganizationAccess(ctx, "create");
-      if (access.isErr()) return err(access.error);
+      const { organizationId: parentId, organizationRole: role } = ctx.actor;
+      const denied = "You are not allowed to create an organization";
+      if (!parentId || !["admin", "owner"].includes(role)) return this.error("FORBIDDEN", denied);
+      const parent = await this.childOrganizationParent(parentId);
+      if (parent.isErr()) return err(parent.error);
+      if (!parent.value.allowsChildren) return this.error("FORBIDDEN", denied);
       const userResult = await this.repository.user.findById(ctx.actor.userId);
       if (userResult.isErr()) return err(userResult.error);
       const locale = userResult.value?.locale ?? this.resolveDefaultLocale();
@@ -921,9 +923,9 @@ export class AuthService extends BasePermissionService<
       }
       const result = await this.repository.organization.createOrganization({
         name: input.name,
-        parentId: access.value.parentId,
+        parentId,
         userId: ctx.actor.userId,
-        role: access.value.organizationType === "agency" ? "admin" : "owner",
+        role: parent.value.type === "agency" ? "admin" : "owner",
         locale,
         currency: organizationCurrency,
       });
@@ -950,7 +952,7 @@ export class AuthService extends BasePermissionService<
     .output(organizationSchemas.output.child.array())
     .requireAuth("organization")
     .handle(async ({ ctx }) => {
-      const access = await this.assertChildOrganizationAccess(ctx, "manage");
+      const access = await this.assertCanManageChildren(ctx);
       if (access.isErr()) return err(access.error);
       const result = await this.repository.organization.queryList(
         {
@@ -959,7 +961,7 @@ export class AuthService extends BasePermissionService<
               columnId: "parentId",
               type: "string",
               method: "equals",
-              value: access.value.parentId,
+              value: access.value,
             },
           ],
         },
@@ -1079,13 +1081,13 @@ export class AuthService extends BasePermissionService<
     .output(organizationSchemas.output.child)
     .requireAuth("organization")
     .handle(async ({ input, ctx }) => {
-      const access = await this.assertChildOrganizationAccess(ctx, "manage");
+      const access = await this.assertCanManageChildren(ctx);
       if (access.isErr()) return err(access.error);
 
       const target = await this.repository.organization.findById(input.id, undefined, ["parentId"]);
       if (target.isErr()) return err(target.error);
       if (!target.value) return this.error("NOT_FOUND", "Organization not found");
-      if (target.value.parentId !== access.value.parentId) {
+      if (target.value.parentId !== access.value) {
         return this.error("FORBIDDEN", "You are not allowed to update this organization");
       }
 
@@ -1814,10 +1816,17 @@ export class AuthService extends BasePermissionService<
   validateWaitlistCode = this.procedure("validateWaitlistCode")
     .input(waitlistSchemas.input.validateCode)
     .handle(async ({ input, ctx }): ServerResultAsync<{ status: string }> => {
-      const result = await this.repository.waitlist.lookupWaitlistCode(input.code);
+      const { waitlist } = this.repository;
+      // Custom repositories can deny an otherwise valid code before proof verification.
+      if (waitlist.validateWaitlistCode !== AuthWaitlistRepository.prototype.validateWaitlistCode) {
+        const validation = await waitlist.validateWaitlistCode(input.code);
+        if (validation.isErr()) return err(validation.error);
+        if (validation.value.status !== "VALID") return ok({ status: validation.value.status });
+      }
+      const result = await waitlist.queryFind(waitlistCodeQuery(input.code));
       if (result.isErr()) return err(result.error);
-      if (result.value.status !== "VALID") return ok({ status: result.value.status });
-      const { status, entry } = result.value;
+      const { status, entry } = waitlistCodeStatus(result.value);
+      if (status !== "VALID") return ok({ status });
       const selected = this.presentationResult(() =>
         verifyWaitlistContinuation({
           ...this.presentation,

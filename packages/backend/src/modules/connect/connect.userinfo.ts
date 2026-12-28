@@ -11,11 +11,15 @@ interface OpenIdUserInfo {
   locale?: string;
 }
 
-export async function fetchOpenIdProfile(
-  endpoint: string,
-  provider: string,
-  accessToken: string
-): Promise<ConnectProfile> {
+export async function fetchOpenIdProfile({
+  endpoint,
+  provider,
+  accessToken,
+}: {
+  endpoint: string;
+  provider: string;
+  accessToken: string;
+}): Promise<ConnectProfile> {
   const response = await fetch(endpoint, {
     headers: { Authorization: `Bearer ${accessToken}` },
   });

@@ -53,6 +53,7 @@ import {
 import { createMcpExperiencePlugin } from "./auth.mcp-experience";
 import { createMcpOAuthPlugins } from "./auth.mcp-plugins";
 import * as oauth from "./auth.oauth.db";
+import { findSignupInvitation } from "./auth.signup.repository";
 import {
   acceptWaitlistCodeAfterUser,
   assertWaitlistCodeUsable,
@@ -542,23 +543,21 @@ export function createBetterAuth<
     return typeof oauthPriceId === "string" && oauthPriceId ? oauthPriceId : null;
   };
 
-  const requireSignupInvitation = async (
-    organizationInvitationCode: string,
-    email: string,
-    phase: "before" | "after"
-  ) => {
-    const [invitation] = await orm
-      .select()
-      .from(schema.invitations)
-      .where(
-        and(
-          eq(schema.invitations.email, email),
-          eq(schema.invitations.id, organizationInvitationCode),
-          eq(schema.invitations.status, "pending"),
-          gte(schema.invitations.expiresAt, new Date())
-        )
-      )
-      .limit(1);
+  const requireSignupInvitation = async ({
+    organizationInvitationCode,
+    email,
+    phase,
+  }: {
+    organizationInvitationCode: string;
+    email: string;
+    phase: "before" | "after";
+  }) => {
+    const invitation = await findSignupInvitation({
+      db: orm,
+      schema,
+      code: organizationInvitationCode,
+      email,
+    });
     if (!invitation) {
       const message = `Invalid or expired organization invitation code${phase === "after" ? " (after)" : ""}`;
       logger.error({ message, organizationInvitationCode });
@@ -1107,11 +1106,11 @@ export function createBetterAuth<
             const organizationInvitationCode = await getSignupCode("organization", ctx);
 
             if (organizationInvitationCode) {
-              const invitation = await requireSignupInvitation(
+              const invitation = await requireSignupInvitation({
                 organizationInvitationCode,
-                user.email,
-                "before"
-              );
+                email: user.email,
+                phase: "before",
+              });
 
               const userWithLocale = await withResolvedLocale(
                 user,
@@ -1188,11 +1187,11 @@ export function createBetterAuth<
 
             const organizationInvitationCode = await getSignupCode("organization", ctx);
             if (organizationInvitationCode) {
-              const invitation = await requireSignupInvitation(
+              const invitation = await requireSignupInvitation({
                 organizationInvitationCode,
-                user.email,
-                "after"
-              );
+                email: user.email,
+                phase: "after",
+              });
 
               const attached = await attachUserToInvitedMember(orm, {
                 memberId: invitation.memberId,
