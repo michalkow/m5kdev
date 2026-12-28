@@ -190,7 +190,6 @@ function createStripeStub(options: {
     status: string;
     created: boolean;
     priceId: string;
-    intervalPicked: boolean;
     discounts: string[];
     cancelAtPeriodEnd: boolean;
   };
@@ -201,7 +200,6 @@ function createStripeStub(options: {
     status: options.subscriptionStatus ?? "trialing",
     created: false,
     priceId: PRICE_ID,
-    intervalPicked: false,
     discounts: [] as string[],
     cancelAtPeriodEnd: false,
   };
@@ -235,7 +233,6 @@ function createStripeStub(options: {
     canceled_at: state.status === "canceled" ? now : null,
     metadata: {
       organizationId: ORG_ID,
-      intervalPicked: state.intervalPicked ? "true" : "false",
     },
     trial_start: now - 60 * 60 * 24 * 4,
     trial_end: now + 60 * 60 * 24 * 3,
@@ -281,7 +278,6 @@ function createStripeStub(options: {
             state.quantity = params.items[0]?.quantity ?? 1;
             state.priceId = params.items[0]?.price ?? PRICE_ID;
             state.status = params.trial_period_days != null ? "trialing" : "active";
-            state.intervalPicked = false;
             state.discounts = (params.discounts ?? [])
               .map((discount) => discount.coupon)
               .filter((coupon): coupon is string => Boolean(coupon));
@@ -293,14 +289,12 @@ function createStripeStub(options: {
           _id: string,
           params: {
             items?: Array<{ price?: string; quantity?: number }>;
-            metadata?: Record<string, string>;
             discounts?: Array<{ coupon?: string }> | string;
             cancel_at_period_end?: boolean;
           }
         ) => {
           state.quantity = params.items?.[0]?.quantity ?? state.quantity;
           if (params.items?.[0]?.price) state.priceId = params.items[0].price;
-          if (params.metadata?.intervalPicked === "true") state.intervalPicked = true;
           if (params.discounts === "") {
             state.discounts = [];
           } else if (Array.isArray(params.discounts)) {
@@ -3134,25 +3128,6 @@ describe("BillingService Billing Module admin", () => {
       delta: 1,
     });
     expect(adjusted.isOk()).toBe(true);
-    expect(stripe.subscriptions.update).not.toHaveBeenCalled();
-  });
-
-  it("does not snap Stripe quantity on Trial convert while billingExempt", async () => {
-    const seatedPlan: StripePlan = { ...plan, freeTrial: { days: 14, seats: 5 } };
-    const stripe = createStripeStub({ quantity: 5, subscriptionStatus: "active" });
-    stripe.state.created = true;
-    await linkCustomer();
-    const billing = await boot(stripe, {
-      plans: [seatedPlan],
-      seatBilling: true,
-    });
-    await billing.setAdminBillingExempt(
-      { organizationId: ORG_ID, billingExempt: true },
-      adminCtx()
-    );
-
-    const result = await billing.processEvent(trialConvertedEvent());
-    expect(result.isOk()).toBe(true);
     expect(stripe.subscriptions.update).not.toHaveBeenCalled();
   });
 

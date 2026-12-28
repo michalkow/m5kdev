@@ -1,12 +1,11 @@
 import { existsSync, readFileSync } from "node:fs";
-import type { Server } from "node:http";
-import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import type { Express } from "express";
 import type { Pool } from "pg";
 import type { FunctionComponent } from "react";
 import { z } from "zod";
 import { createBackendApp, defineBackendModule } from "../../../app";
+import { withServer } from "../../../test/http";
 import { createTestPool } from "../../../test/postgresql";
 import * as authTables from "../../auth/auth.db";
 import { AuthModule } from "../../auth/auth.module";
@@ -122,30 +121,6 @@ function mountedRoutes(app: Express): { methods: string[]; path: string }[] {
       },
     ];
   });
-}
-
-async function withServer(app: Express, run: (baseUrl: string) => Promise<void>): Promise<void> {
-  const server = await new Promise<Server>((resolve, reject) => {
-    const listening = app.listen(0, "127.0.0.1", () => {
-      resolve(listening);
-    });
-    listening.on("error", reject);
-  });
-
-  try {
-    const { port } = server.address() as AddressInfo;
-    await run(`http://127.0.0.1:${port}`);
-  } finally {
-    await new Promise<void>((resolve, reject) => {
-      server.close((err) => {
-        if (err) {
-          reject(err);
-          return;
-        }
-        resolve();
-      });
-    });
-  }
 }
 
 async function registeredToolNames(): Promise<string[]> {

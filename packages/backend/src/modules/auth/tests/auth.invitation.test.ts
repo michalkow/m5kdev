@@ -462,52 +462,52 @@ describe("AuthService.updateMemberName", () => {
   });
 });
 
-describe("AuthService.inviteOrganizationMember", () => {
-  function createInviteAuthService(fakes: {
-    findLiveMemberByEmail: AuthOrganizationRepository["findLiveMemberByEmail"];
-    createInvitedMember: AuthOrganizationRepository["createInvitedMember"];
-    invitationCreate: AuthInvitationRepository["create"];
-    sendOrganizationInvite: EmailService["sendOrganizationInvite"];
-    findPendingLeftoverByEmail?: AuthInvitationRepository["findPendingLeftoverByEmail"];
-    findPendingByMemberId?: AuthInvitationRepository["findPendingByMemberId"];
-    invitationUpdate?: AuthInvitationRepository["update"];
-    findLeftMemberByEmail?: AuthOrganizationRepository["findLeftMemberByEmail"];
-    reviveInvitedMember?: AuthOrganizationRepository["reviveInvitedMember"];
-  }): AuthService {
-    return new AuthService(
-      {
-        accountClaim: {} as AuthAccountClaimRepository,
-        user: {
-          findById: jest
-            .fn()
-            .mockResolvedValue(ok({ id: "user-1", name: "Pat", email: "pat@example.com" })),
-        } as unknown as AuthUserRepository,
-        invitation: {
-          findById: jest.fn(),
-          update: fakes.invitationUpdate ?? jest.fn().mockResolvedValue(ok(pendingInvitation())),
-          create: fakes.invitationCreate,
-          findPendingByMemberId:
-            fakes.findPendingByMemberId ?? jest.fn().mockResolvedValue(ok(null)),
-          findPendingLeftoverByEmail:
-            fakes.findPendingLeftoverByEmail ?? jest.fn().mockResolvedValue(ok([])),
-        } as unknown as AuthInvitationRepository,
-        waitlist: {} as AuthWaitlistRepository,
-        organization: {
-          findById: jest.fn().mockResolvedValue(ok({ id: ORG_ID, name: "Acme", locale: "en" })),
-          findLiveMemberByEmail: fakes.findLiveMemberByEmail,
-          createInvitedMember: fakes.createInvitedMember,
-          findLeftMemberByEmail:
-            fakes.findLeftMemberByEmail ?? jest.fn().mockResolvedValue(ok(null)),
-          reviveInvitedMember: fakes.reviveInvitedMember ?? jest.fn(),
-        } as unknown as AuthOrganizationRepository,
-      },
-      { email: { sendOrganizationInvite: fakes.sendOrganizationInvite } as EmailService },
-      defaultAuthGrants,
-      createFakeBus(),
-      { web: WEB_URL, api: "https://api.example.com" }
-    );
-  }
+function createInviteAuthService(fakes: {
+  findLiveMemberByEmail: AuthOrganizationRepository["findLiveMemberByEmail"];
+  createInvitedMember: AuthOrganizationRepository["createInvitedMember"];
+  invitationCreate: AuthInvitationRepository["create"];
+  sendOrganizationInvite: EmailService["sendOrganizationInvite"];
+  findPendingLeftoverByEmail?: AuthInvitationRepository["findPendingLeftoverByEmail"];
+  findPendingByMemberId?: AuthInvitationRepository["findPendingByMemberId"];
+  invitationUpdate?: AuthInvitationRepository["update"];
+  findLeftMemberByEmail?: AuthOrganizationRepository["findLeftMemberByEmail"];
+  reviveInvitedMember?: AuthOrganizationRepository["reviveInvitedMember"];
+  updateOrganizationMemberRole?: AuthOrganizationRepository["updateOrganizationMemberRole"];
+}): AuthService {
+  return new AuthService(
+    {
+      accountClaim: {} as AuthAccountClaimRepository,
+      user: {
+        findById: jest
+          .fn()
+          .mockResolvedValue(ok({ id: "user-1", name: "Pat", email: "pat@example.com" })),
+      } as unknown as AuthUserRepository,
+      invitation: {
+        findById: jest.fn(),
+        update: fakes.invitationUpdate ?? jest.fn().mockResolvedValue(ok(pendingInvitation())),
+        create: fakes.invitationCreate,
+        findPendingByMemberId: fakes.findPendingByMemberId ?? jest.fn().mockResolvedValue(ok(null)),
+        findPendingLeftoverByEmail:
+          fakes.findPendingLeftoverByEmail ?? jest.fn().mockResolvedValue(ok([])),
+      } as unknown as AuthInvitationRepository,
+      waitlist: {} as AuthWaitlistRepository,
+      organization: {
+        findById: jest.fn().mockResolvedValue(ok({ id: ORG_ID, name: "Acme", locale: "en" })),
+        findLiveMemberByEmail: fakes.findLiveMemberByEmail,
+        createInvitedMember: fakes.createInvitedMember,
+        findLeftMemberByEmail: fakes.findLeftMemberByEmail ?? jest.fn().mockResolvedValue(ok(null)),
+        reviveInvitedMember: fakes.reviveInvitedMember ?? jest.fn(),
+        updateOrganizationMemberRole: fakes.updateOrganizationMemberRole ?? jest.fn(),
+      } as unknown as AuthOrganizationRepository,
+    },
+    { email: { sendOrganizationInvite: fakes.sendOrganizationInvite } as EmailService },
+    defaultAuthGrants,
+    createFakeBus(),
+    { web: WEB_URL, api: "https://api.example.com" }
+  );
+}
 
+describe("AuthService.inviteOrganizationMember", () => {
   it("creates a live Membership with unset userId and a pending Invitation token", async () => {
     const findLiveMemberByEmail = jest.fn().mockResolvedValue(ok(null));
     const createInvitedMember = jest.fn().mockResolvedValue(
@@ -1036,53 +1036,6 @@ describe("AuthService.listOrganizationMembers lazy expiry", () => {
 });
 
 describe("AuthService.inviteOrganizationMember resend and revive", () => {
-  function createInviteAuthService(fakes: {
-    findLiveMemberByEmail: AuthOrganizationRepository["findLiveMemberByEmail"];
-    createInvitedMember: AuthOrganizationRepository["createInvitedMember"];
-    invitationCreate: AuthInvitationRepository["create"];
-    sendOrganizationInvite: EmailService["sendOrganizationInvite"];
-    findPendingLeftoverByEmail?: AuthInvitationRepository["findPendingLeftoverByEmail"];
-    findPendingByMemberId?: AuthInvitationRepository["findPendingByMemberId"];
-    invitationUpdate?: AuthInvitationRepository["update"];
-    findLeftMemberByEmail?: AuthOrganizationRepository["findLeftMemberByEmail"];
-    reviveInvitedMember?: AuthOrganizationRepository["reviveInvitedMember"];
-    updateOrganizationMemberRole?: AuthOrganizationRepository["updateOrganizationMemberRole"];
-  }): AuthService {
-    return new AuthService(
-      {
-        accountClaim: {} as AuthAccountClaimRepository,
-        user: {
-          findById: jest
-            .fn()
-            .mockResolvedValue(ok({ id: "user-1", name: "Pat", email: "pat@example.com" })),
-        } as unknown as AuthUserRepository,
-        invitation: {
-          findById: jest.fn(),
-          update: fakes.invitationUpdate ?? jest.fn().mockResolvedValue(ok(pendingInvitation())),
-          create: fakes.invitationCreate,
-          findPendingByMemberId:
-            fakes.findPendingByMemberId ?? jest.fn().mockResolvedValue(ok(null)),
-          findPendingLeftoverByEmail:
-            fakes.findPendingLeftoverByEmail ?? jest.fn().mockResolvedValue(ok([])),
-        } as unknown as AuthInvitationRepository,
-        waitlist: {} as AuthWaitlistRepository,
-        organization: {
-          findById: jest.fn().mockResolvedValue(ok({ id: ORG_ID, name: "Acme", locale: "en" })),
-          findLiveMemberByEmail: fakes.findLiveMemberByEmail,
-          createInvitedMember: fakes.createInvitedMember,
-          findLeftMemberByEmail:
-            fakes.findLeftMemberByEmail ?? jest.fn().mockResolvedValue(ok(null)),
-          reviveInvitedMember: fakes.reviveInvitedMember ?? jest.fn(),
-          updateOrganizationMemberRole: fakes.updateOrganizationMemberRole ?? jest.fn(),
-        } as unknown as AuthOrganizationRepository,
-      },
-      { email: { sendOrganizationInvite: fakes.sendOrganizationInvite } as EmailService },
-      defaultAuthGrants,
-      createFakeBus(),
-      { web: WEB_URL, api: "https://api.example.com" }
-    );
-  }
-
   it("resends to a live invited email without creating a second Membership", async () => {
     const invitation = pendingInvitation();
     const refreshed = { ...invitation, expiresAt: new Date("2099-02-01T00:00:00.000Z") };

@@ -1,12 +1,10 @@
 import fs from "node:fs/promises";
-import type { Server } from "node:http";
-import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
-import type { Express } from "express";
 import type { Pool } from "pg";
 import type { FunctionComponent } from "react";
 import { createBackendApp } from "../../../app";
+import { withServer } from "../../../test/http";
 import { createTestPool } from "../../../test/postgresql";
 import { EmailModule } from "../email.module";
 import { EmailPreviewModule } from "../email.preview.module";
@@ -37,30 +35,6 @@ const templates: EmailTemplates = {
   waitlistUserInvite: { id: "waitlist-user-invite", react: Template },
   organizationInvite: { id: "organization-invite", react: Template },
 };
-
-async function withServer(app: Express, run: (baseUrl: string) => Promise<void>): Promise<void> {
-  const server = await new Promise<Server>((resolve, reject) => {
-    const listening = app.listen(0, "127.0.0.1", () => {
-      resolve(listening);
-    });
-    listening.on("error", reject);
-  });
-
-  try {
-    const { port } = server.address() as AddressInfo;
-    await run(`http://127.0.0.1:${port}`);
-  } finally {
-    await new Promise<void>((resolve, reject) => {
-      server.close((err) => {
-        if (err) {
-          reject(err);
-          return;
-        }
-        resolve();
-      });
-    });
-  }
-}
 
 describe("EmailPreviewModule HTTP", () => {
   let client: Pool;

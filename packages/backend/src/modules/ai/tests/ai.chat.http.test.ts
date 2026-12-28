@@ -1,11 +1,10 @@
-import type { Server } from "node:http";
-import type { AddressInfo } from "node:net";
 import { toAISdkStream } from "@mastra/ai-sdk";
 import type { Mastra } from "@mastra/core";
 import { pipeUIMessageStreamToResponse } from "ai";
 import type { NextFunction, Response } from "express";
 import express from "express";
 import { ok } from "neverthrow";
+import { withServer } from "../../../test/http";
 import type { Session, User } from "../../auth/auth.lib";
 import type { AuthMiddleware, AuthRequest } from "../../auth/auth.middleware";
 import type { AiUsageRepository } from "../ai.repository";
@@ -49,33 +48,6 @@ jest.mock("ai", () => ({
     text: jest.fn(() => ({ type: "text" })),
   },
 }));
-
-async function withServer(
-  app: express.Express,
-  run: (baseUrl: string) => Promise<void>
-): Promise<void> {
-  const server = await new Promise<Server>((resolve, reject) => {
-    const listening = app.listen(0, "127.0.0.1", () => {
-      resolve(listening);
-    });
-    listening.on("error", reject);
-  });
-
-  try {
-    const { port } = server.address() as AddressInfo;
-    await run(`http://127.0.0.1:${port}`);
-  } finally {
-    await new Promise<void>((resolve, reject) => {
-      server.close((err) => {
-        if (err) {
-          reject(err);
-          return;
-        }
-        resolve();
-      });
-    });
-  }
-}
 
 function rejectAuth(): AuthMiddleware {
   return (_req: AuthRequest, res: Response) => {

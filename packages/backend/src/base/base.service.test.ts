@@ -898,24 +898,14 @@ describe("BaseService procedure builder", () => {
 });
 
 describe("BasePermissionService procedure builder", () => {
+  class ReadOwnService extends BasePermissionService<Record<string, never>, Record<string, never>> {
+    constructor() {
+      super({}, {}, [{ action: "read", level: "user", role: "member", access: "own" }]);
+    }
+  }
+
   it("passes loaded entities into the handler when access is granted", async () => {
-    const grants: ResourceGrant[] = [
-      {
-        action: "read",
-        level: "user",
-        role: "member",
-        access: "own",
-      },
-    ];
-
-    class PermissionService extends BasePermissionService<
-      Record<string, never>,
-      Record<string, never>
-    > {
-      constructor() {
-        super({} as Record<string, never>, {} as Record<string, never>, grants);
-      }
-
+    class PermissionService extends ReadOwnService {
       readonly run = this.procedure<{ ownerId: string }>("run")
         .access({
           action: "read",
@@ -936,23 +926,7 @@ describe("BasePermissionService procedure builder", () => {
   });
 
   it("reuses a typed state step directly when entityStep is provided", async () => {
-    const grants: ResourceGrant[] = [
-      {
-        action: "read",
-        level: "user",
-        role: "member",
-        access: "own",
-      },
-    ];
-
-    class PermissionService extends BasePermissionService<
-      Record<string, never>,
-      Record<string, never>
-    > {
-      constructor() {
-        super({} as Record<string, never>, {} as Record<string, never>, grants);
-      }
-
+    class PermissionService extends ReadOwnService {
       readonly run = this.procedure<{ ownerId: string }>("run")
         .use("record", ({ input }) =>
           ok({
@@ -979,23 +953,7 @@ describe("BasePermissionService procedure builder", () => {
   });
 
   it("loadResource works before access with entityStep", async () => {
-    const grants: ResourceGrant[] = [
-      {
-        action: "read",
-        level: "user",
-        role: "member",
-        access: "own",
-      },
-    ];
-
-    class PermissionService extends BasePermissionService<
-      Record<string, never>,
-      Record<string, never>
-    > {
-      constructor() {
-        super({} as Record<string, never>, {} as Record<string, never>, grants);
-      }
-
+    class PermissionService extends ReadOwnService {
       readonly run = this.procedure<{ ownerId: string }>("run")
         .loadResource("record", ({ input }) =>
           ok({
@@ -1022,23 +980,7 @@ describe("BasePermissionService procedure builder", () => {
   });
 
   it("returns FORBIDDEN when access validation fails", async () => {
-    const grants: ResourceGrant[] = [
-      {
-        action: "read",
-        level: "user",
-        role: "member",
-        access: "own",
-      },
-    ];
-
-    class PermissionService extends BasePermissionService<
-      Record<string, never>,
-      Record<string, never>
-    > {
-      constructor() {
-        super({} as Record<string, never>, {} as Record<string, never>, grants);
-      }
-
+    class PermissionService extends ReadOwnService {
       readonly run = this.procedure<{ ownerId: string }>("run")
         .access({
           action: "read",
@@ -1059,23 +1001,7 @@ describe("BasePermissionService procedure builder", () => {
   });
 
   it("propagates entity loader failures through access", async () => {
-    const grants: ResourceGrant[] = [
-      {
-        action: "read",
-        level: "user",
-        role: "member",
-        access: "own",
-      },
-    ];
-
-    class PermissionService extends BasePermissionService<
-      Record<string, never>,
-      Record<string, never>
-    > {
-      constructor() {
-        super({} as Record<string, never>, {} as Record<string, never>, grants);
-      }
-
+    class PermissionService extends ReadOwnService {
       readonly run = this.procedure<{ ownerId: string }>("run")
         .access({
           action: "read",
@@ -1228,23 +1154,7 @@ describe("BasePermissionService procedure builder", () => {
   });
 
   it("soft-filters entityStep arrays and writes filtered results back to state", async () => {
-    const grants: ResourceGrant[] = [
-      {
-        action: "read",
-        level: "user",
-        role: "member",
-        access: "own",
-      },
-    ];
-
-    class PermissionService extends BasePermissionService<
-      Record<string, never>,
-      Record<string, never>
-    > {
-      constructor() {
-        super({} as Record<string, never>, {} as Record<string, never>, grants);
-      }
-
+    class PermissionService extends ReadOwnService {
       readonly run = this.procedure("run")
         .use("records", () =>
           ok([
@@ -1290,23 +1200,7 @@ describe("BasePermissionService procedure builder", () => {
   });
 
   it("returns an empty array when no list entities are allowed", async () => {
-    const grants: ResourceGrant[] = [
-      {
-        action: "read",
-        level: "user",
-        role: "member",
-        access: "own",
-      },
-    ];
-
-    class PermissionService extends BasePermissionService<
-      Record<string, never>,
-      Record<string, never>
-    > {
-      constructor() {
-        super({} as Record<string, never>, {} as Record<string, never>, grants);
-      }
-
+    class PermissionService extends ReadOwnService {
       readonly run = this.procedure("run")
         .use("records", () =>
           ok([
@@ -1340,23 +1234,7 @@ describe("BasePermissionService procedure builder", () => {
   });
 
   it("soft-filters entityStep list query results and writes filtered results back to state", async () => {
-    const grants: ResourceGrant[] = [
-      {
-        action: "read",
-        level: "user",
-        role: "member",
-        access: "own",
-      },
-    ];
-
-    class PermissionService extends BasePermissionService<
-      Record<string, never>,
-      Record<string, never>
-    > {
-      constructor() {
-        super({} as Record<string, never>, {} as Record<string, never>, grants);
-      }
-
+    class PermissionService extends ReadOwnService {
       readonly run = this.procedure("run")
         .use("records", () =>
           ok({

@@ -1,6 +1,8 @@
 import { drizzle } from "drizzle-orm/node-postgres";
 import type { Pool } from "pg";
-import { createTestPool, prepareTestSchema } from "../../../test/postgresql";
+import { prepareExperienceTables } from "../../../test/experience.fixtures";
+import { createTestPool } from "../../../test/postgresql";
+import { parseCallbackUrl } from "../../../test/webhook";
 import { webhook } from "../webhook.db";
 import { WebhookRepository } from "../webhook.repository";
 import { WebhookService, type WebhookServiceConfig } from "../webhook.service";
@@ -8,23 +10,6 @@ import { WebhookService, type WebhookServiceConfig } from "../webhook.service";
 const schema = { webhook };
 const API_URL = "https://api.example.test";
 const PROCESS_SECRET = "process-secret";
-
-async function createTables(client: Pool): Promise<void> {
-  const namespace = await prepareTestSchema(client);
-  await client.query(`
-    CREATE TABLE "${namespace}".webhook (
-      id TEXT PRIMARY KEY NOT NULL,
-      created_at TIMESTAMPTZ NOT NULL,
-      updated_at TIMESTAMPTZ,
-      timeout_sec INTEGER NOT NULL DEFAULT 60,
-      status TEXT NOT NULL DEFAULT 'WAITING',
-      error TEXT,
-      payload JSONB,
-      name TEXT,
-      secret TEXT
-    );
-  `);
-}
 
 function createService(client: Pool, config?: Partial<WebhookServiceConfig>): WebhookService {
   const orm = drizzle(client, { schema });
@@ -45,22 +30,12 @@ function createService(client: Pool, config?: Partial<WebhookServiceConfig>): We
   });
 }
 
-function parseCallbackUrl(url: string): { id: string; token: string } {
-  const parsed = new URL(url);
-  const id = parsed.pathname.split("/").filter(Boolean).pop();
-  const token = parsed.searchParams.get("token");
-  if (!id || !token) {
-    throw new Error(`callback URL missing id or token: ${url}`);
-  }
-  return { id, token };
-}
-
 describe("WebhookService.waitForRequest mint", () => {
   let client: Pool;
 
   beforeEach(async () => {
     client = createTestPool();
-    await createTables(client);
+    await prepareExperienceTables(client, schema);
   });
 
   afterEach(async () => {
