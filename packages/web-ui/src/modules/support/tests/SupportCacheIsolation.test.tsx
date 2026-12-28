@@ -34,24 +34,20 @@ it.each([false, true])(
         </AppTrpcQueryProvider>
       </AppConfigProvider>
     );
+    const expectViewer = async (viewer: string) => {
+      await act(async () => root.render(render(viewer)));
+      const expected = `${viewer} private`;
+      const deadline = Date.now() + 2000;
+      while (host.textContent !== expected && Date.now() < deadline) {
+        await act(async () => {
+          await new Promise((resolve) => setTimeout(resolve, 10));
+        });
+      }
+      expect(host.textContent).toBe(expected);
+    };
     try {
-      await act(async () => {
-        root.render(render("Alice"));
-        await new Promise((resolve) => setTimeout(resolve, 10));
-      });
-      await act(async () => {
-        await new Promise((resolve) => setTimeout(resolve, 10));
-      });
-      expect(host.textContent).toBe("Alice private");
-      await act(async () => {
-        root.render(render("Bob"));
-        await new Promise((resolve) => setTimeout(resolve, 10));
-      });
-      await act(async () => {
-        await new Promise((resolve) => setTimeout(resolve, 10));
-      });
-      expect(host.textContent).toBe("Bob private");
-      expect(host.textContent).not.toContain("Alice");
+      await expectViewer("Alice");
+      await expectViewer("Bob");
     } finally {
       await act(async () => root.unmount());
       host.remove();

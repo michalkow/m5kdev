@@ -3,6 +3,7 @@ import type { AddressInfo } from "node:net";
 import { createBackendApp, defineBackendModule } from "./app";
 import { ExperienceRegistry } from "./experience";
 import { ExperienceFlowSigner } from "./experience-flows";
+import { experienceConfig as experienceFixture } from "./test/experience.fixtures";
 import { createTestPool } from "./test/postgresql";
 
 jest.mock("@m5kdev/commons/utils/trpc", () => ({
@@ -34,35 +35,6 @@ function visit(base: string, host: string): Promise<Response> {
     req.end();
   });
 }
-
-export const experienceFixture = {
-  defaultExperience: "radar",
-  brands: {
-    radar: { name: "Gastro Raider" },
-    horeka: { name: "Horeka AI" },
-    partner: { name: "Partner Radar" },
-  },
-  definitions: {
-    radar: {
-      product: "radar",
-      brand: "radar",
-      webOrigin: "https://radar.example.test",
-      apiOrigin: "https://radar.example.test",
-    },
-    horeka: {
-      product: "horeka",
-      brand: "horeka",
-      webOrigin: "https://horeka.example.test",
-      apiOrigin: "https://horeka.example.test",
-    },
-    partner: {
-      product: "radar",
-      brand: "partner",
-      webOrigin: "https://partner.example.test",
-      apiOrigin: "https://partner.example.test",
-    },
-  },
-};
 
 describe("domain-selected public Experience", () => {
   it("injects one stable flow signer into services and the auth factory without publishing its secret", async () => {

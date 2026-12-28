@@ -21,6 +21,6 @@ export function fileDisplayUrl(
 export function useS3DownloadUrl(fileIdOrUrl: string, serverUrlOverride?: string) {
   const { serverUrl } = useAppConfig();
   const resolvedServerUrl = serverUrlOverride ?? serverUrl;
-  const data = fileDisplayUrl(resolvedServerUrl, fileIdOrUrl || null);
+  const data = fileDisplayUrl(resolvedServerUrl, fileIdOrUrl);
   return { data };
 }

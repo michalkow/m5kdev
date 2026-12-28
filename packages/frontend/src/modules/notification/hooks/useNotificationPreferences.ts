@@ -21,13 +21,10 @@ export function useNotificationPreferences(): {
   const { data: session } = useSession();
   const organizationId = session?.session.activeOrganizationId ?? null;
 
-  const listOptions = notification.getMyPreferences.queryOptions(undefined, {
-    enabled: Boolean(organizationId),
-  });
   const prefsQuery = useQuery(
     createNotificationPreferencesQuery({
       organizationId,
-      listOptions,
+      queryOptions: notification.getMyPreferences.queryOptions,
     })
   );
 

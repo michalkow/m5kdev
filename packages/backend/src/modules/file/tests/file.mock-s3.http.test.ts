@@ -1,36 +1,11 @@
-import type { Server } from "node:http";
-import type { AddressInfo } from "node:net";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import express, { type Express } from "express";
+import express from "express";
+import { withServer } from "../../../test/http";
 import { LocalFileObjectStore } from "../file.local-store";
 import { createMockS3Router } from "../file.mock-s3.router";
 import { FILE_S3_MOCK_MOUNT } from "../file.object-store";
-
-async function withServer(app: Express, run: (baseUrl: string) => Promise<void>): Promise<void> {
-  const server = await new Promise<Server>((resolve, reject) => {
-    const listening = app.listen(0, "127.0.0.1", () => {
-      resolve(listening);
-    });
-    listening.on("error", reject);
-  });
-
-  try {
-    const { port } = server.address() as AddressInfo;
-    await run(`http://127.0.0.1:${port}`);
-  } finally {
-    await new Promise<void>((resolve, reject) => {
-      server.close((err) => {
-        if (err) {
-          reject(err);
-          return;
-        }
-        resolve();
-      });
-    });
-  }
-}
 
 describe("File S3 mock HTTP", () => {
   let root: string;

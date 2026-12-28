@@ -21,6 +21,16 @@ it("checks global User and Organization spend and keeps platform work independen
     service.admit({ kind: "user", userId: "alice", organizationId: "acme" })
   ).rejects.toThrow("Organization");
   await expect(service.admit({ kind: "platform" })).resolves.toBeUndefined();
+  await expect(service.admit({ kind: "user", userId: "alice" })).resolves.toBeUndefined();
+
+  const limited = new AIAllowanceService(repo, { user: 1, platform: 1 });
+  await expect(limited.admit({ kind: "user", userId: "alice" })).rejects.toThrow(
+    "User monthly AI allowance reached"
+  );
+  await expect(limited.admit({ kind: "platform" })).rejects.toThrow(
+    "Platform monthly AI allowance reached"
+  );
+
   const owner = createServiceActor({
     userId: "alice",
     userRole: "user",

@@ -50,8 +50,6 @@ export class BaseService<
     public service: Services = {} as Services
   ) {
     super("service");
-    this.repository = repository;
-    this.service = service;
   }
 
   addUserFilter(
@@ -78,9 +76,7 @@ export class BaseService<
       method,
       value,
     };
-    return query
-      ? { ...query, filters: [...(query?.filters ?? []), userFilter] }
-      : { filters: [userFilter] };
+    return { ...query, filters: [...(query?.filters ?? []), userFilter] };
   }
 
   protected procedure<TInput, TCtx extends ServiceProcedureContext = DefaultContext>(
@@ -175,7 +171,7 @@ export class BaseService<
         value: actor.teamId!,
       });
     }
-    return query ? { ...query, filters: [...(query?.filters ?? []), ...filters] } : { filters };
+    return { ...query, filters: [...(query?.filters ?? []), ...filters] };
   }
 }
 

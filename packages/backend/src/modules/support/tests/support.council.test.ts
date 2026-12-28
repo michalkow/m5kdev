@@ -125,27 +125,38 @@ it.each(["retention", "purge", "daily retention"])(
         staff
       );
       if (reply.isErr()) throw reply.error;
-      await support.processWork();
+      (await support.processWork())._unsafeUnwrap();
       expect(calls).toBe(1);
       if (cleanup !== "purge") {
         await orm
           .update(tables.supportCases)
           .set({ status: "resolved", resolvedAt: new Date(Date.now() - 2 * 86400000) })
           .where(eq(tables.supportCases.id, first.id));
-        const result = await support.cleanupRetention();
-        if (result.isErr()) throw result.error;
+        expect((await support.cleanupRetention())._unsafeUnwrap()).toBe(1);
       } else {
         const result = await support.purgeUserData("user");
         if (result.isErr()) throw result.error;
         await orm.delete(users).where(eq(users.id, "user"));
       }
+      expect(
+        await orm.select().from(tables.supportCases).where(eq(tables.supportCases.id, first.id))
+      ).toEqual([]);
       const next = await support.createCase(
         { clientId: "next", subject: "Next", body: "Question", uiLocale: "pl" },
         ctx(cleanup === "daily retention" ? "user" : "other")
       );
       if (next.isErr()) throw next.error;
-      await support.sendMessage({ id: next.value.id, clientId: "reply", body: "Answer" }, staff);
-      await support.processWork();
+      const second = (
+        await support.sendMessage({ id: next.value.id, clientId: "reply", body: "Answer" }, staff)
+      )._unsafeUnwrap();
+      (await support.processWork())._unsafeUnwrap();
+      const work = await orm
+        .select()
+        .from(tables.supportWork)
+        .where(eq(tables.supportWork.messageId, second.id));
+      expect(work).toEqual([
+        expect.objectContaining({ purpose: "outbound", state: "failed", error: "usage-limit" }),
+      ]);
       expect(calls).toBe(1);
       const view = await support.getCase(
         { id: next.value.id },
@@ -275,11 +286,13 @@ it("never sends revoked documentation origins to the assistant, even after a fai
 });
 
 it("hands off when the queued AI question is redacted", async () => {
+  let calls = 0;
   const { pool, support } = await fixture({
     documentation: { applicationVersion: "v1", allowedOrigins: ["https://old.help.local"] },
     assistant: {
       id: "redaction",
       answer: async ({ documentation }: Parameters<SupportAssistantProvider["answer"]>[0]) => {
+        calls++;
         await documentation.search("Reset password");
         throw new Error("Must not use redacted question");
       },
@@ -296,7 +309,8 @@ it("hands off when the queued AI question is redacted", async () => {
       staff
     );
     if (redacted.isErr()) throw redacted.error;
-    await support.processWork();
+    (await support.processWork())._unsafeUnwrap();
+    expect(calls).toBe(0);
     const after = await support.getCase({ id: row.id }, ctx());
     if (after.isErr()) throw after.error;
     expect(after.value.case.handling).toBe("human");

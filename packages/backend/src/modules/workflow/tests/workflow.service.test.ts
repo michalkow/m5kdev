@@ -1,14 +1,13 @@
 const mockQueueAdd = jest.fn();
 const mockQueueAddBulk = jest.fn();
-const mockQueueClose = jest.fn().mockResolvedValue(undefined);
+const mockQueues = new Map<string, { name: string; add: jest.Mock; close: jest.Mock }>();
 const mockQueueGetJobCounts = jest.fn();
 const mockQueueGetJob = jest.fn();
 const mockUpsertJobScheduler = jest.fn();
 const mockGetJobSchedulers = jest.fn();
 const mockRemoveJobScheduler = jest.fn();
 
-const mockQueueEventsOn = jest.fn();
-const mockQueueEventsClose = jest.fn().mockResolvedValue(undefined);
+const mockEvents = new Map<string, { on: jest.Mock; close: jest.Mock }>();
 
 const mockWaitUntilFinished = jest.fn();
 
@@ -19,21 +18,27 @@ const mockDisconnect = jest.fn();
 const workerCloseMocks: jest.Mock[] = [];
 
 jest.mock("bullmq", () => ({
-  Queue: jest.fn().mockImplementation(() => ({
-    add: mockQueueAdd,
-    addBulk: mockQueueAddBulk,
-    close: mockQueueClose,
-    getJobCounts: mockQueueGetJobCounts,
-    getJob: mockQueueGetJob,
-    getJobs: jest.fn(),
-    upsertJobScheduler: mockUpsertJobScheduler,
-    getJobSchedulers: mockGetJobSchedulers,
-    removeJobScheduler: mockRemoveJobScheduler,
-  })),
-  QueueEvents: jest.fn().mockImplementation(() => ({
-    on: mockQueueEventsOn,
-    close: mockQueueEventsClose,
-  })),
+  Queue: jest.fn().mockImplementation((name: string) => {
+    const queue = {
+      name,
+      add: jest.fn(mockQueueAdd),
+      addBulk: mockQueueAddBulk,
+      close: jest.fn().mockResolvedValue(undefined),
+      getJobCounts: mockQueueGetJobCounts,
+      getJob: mockQueueGetJob,
+      getJobs: jest.fn(),
+      upsertJobScheduler: mockUpsertJobScheduler,
+      getJobSchedulers: mockGetJobSchedulers,
+      removeJobScheduler: mockRemoveJobScheduler,
+    };
+    mockQueues.set(name, queue);
+    return queue;
+  }),
+  QueueEvents: jest.fn().mockImplementation((name: string) => {
+    const events = { on: jest.fn(), close: jest.fn().mockResolvedValue(undefined) };
+    mockEvents.set(name, events);
+    return events;
+  }),
   Worker: jest.fn().mockImplementation(() => {
     const close = jest.fn().mockResolvedValue(undefined);
     workerCloseMocks.push(close);
@@ -64,23 +69,42 @@ jest.mock("uuid", () => ({
 import { Queue, Worker } from "bullmq";
 import { BullMQOtel } from "bullmq-otel";
 import type IORedis from "ioredis";
-import { ok } from "neverthrow";
+import { err, ok } from "neverthrow";
 import { z } from "zod";
+import { ServerError } from "../../../utils/errors";
 import type { WorkflowRepository } from "../workflow.repository";
 import { WorkflowService } from "../workflow.service";
 
-type MockedRepo = WorkflowRepository & Record<string, jest.Mock>;
+type MockedRepo = jest.Mocked<WorkflowRepository>;
+
+const run = {
+  id: "77a0f1d0-acab-41bb-bc5e-fce7e9c20526",
+  jobId: "j1",
+  jobName: "report",
+  queueName: "fast",
+  userId: "u1",
+  status: "queued" as const,
+  tags: [],
+  input: { month: 1 },
+  output: null,
+  error: null,
+  retries: 0,
+  finishedAt: null,
+  processedAt: null,
+  createdAt: new Date("2026-01-01T00:00:00Z"),
+  updatedAt: new Date("2026-01-01T00:00:00Z"),
+};
 
 function createMockRepository(): MockedRepo {
   return {
     statuses: jest.fn(),
-    read: jest.fn().mockResolvedValue({ isOk: () => true, value: {} }),
-    list: jest.fn().mockResolvedValue({ isOk: () => true, value: [] }),
-    added: jest.fn().mockResolvedValue({ isOk: () => true, value: {} }),
-    addedMany: jest.fn().mockResolvedValue({ isOk: () => true, value: [] }),
-    started: jest.fn().mockResolvedValue({ isOk: () => true, value: {} }),
-    completed: jest.fn().mockResolvedValue({ isOk: () => true, value: {} }),
-    failed: jest.fn().mockResolvedValue({ isOk: () => true, value: {} }),
+    read: jest.fn().mockResolvedValue(ok(run)),
+    list: jest.fn().mockResolvedValue(ok([run])),
+    added: jest.fn().mockResolvedValue(ok(run)),
+    addedMany: jest.fn().mockResolvedValue(ok([run])),
+    started: jest.fn().mockResolvedValue(ok(run)),
+    completed: jest.fn().mockResolvedValue(ok(run)),
+    failed: jest.fn().mockResolvedValue(ok(run)),
   } as unknown as MockedRepo;
 }
 
@@ -93,8 +117,8 @@ function createService(repo = createMockRepository()) {
       } as unknown as IORedis,
       prefix: "m5kdev-test-local",
       queues: {
+        slow: { concurrency: 2, defaultJobOptions: { attempts: 7 } },
         fast: { concurrency: 10, defaultJobOptions: { attempts: 3 } },
-        slow: { concurrency: 2 },
       },
       defaultQueue: "fast",
       defaults: {
@@ -109,6 +133,8 @@ function createService(repo = createMockRepository()) {
 describe("WorkflowService", () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    mockQueues.clear();
+    mockEvents.clear();
     workerCloseMocks.length = 0;
     mockQueueGetJob.mockResolvedValue({ name: "myJob" });
     mockUpsertJobScheduler.mockResolvedValue({ id: "sched-1" });
@@ -119,6 +145,10 @@ describe("WorkflowService", () => {
       { id: "job-1", waitUntilFinished: mockWaitUntilFinished, data: { payload: "a" } },
       { id: "job-2", waitUntilFinished: mockWaitUntilFinished, data: { payload: "b" } },
     ]);
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
   });
 
   it("reports mixed outcomes in request order without scheduling work", async () => {
@@ -321,6 +351,20 @@ describe("WorkflowService", () => {
       expect(result).toEqual(ok({ count: 3 }));
     });
 
+    it("transforms successful output and preserves handler errors", async () => {
+      const { service } = createService();
+      const failure = err(new ServerError({ code: "BAD_REQUEST" }));
+      const handler = jest
+        .fn()
+        .mockResolvedValueOnce(ok("  first "))
+        .mockResolvedValueOnce(failure)
+        .mockResolvedValueOnce("  plain ");
+      const def = service.job({ name: "trim" }).output(z.string().trim(), true).handle(handler);
+      await expect(def._handler?.({})).resolves.toEqual(ok("first"));
+      await expect(def._handler?.({})).resolves.toBe(failure);
+      await expect(def._handler?.({})).resolves.toBe("plain");
+    });
+
     it(".output() without validate still stores a Result-returning handler", async () => {
       const { service } = createService();
       const def = service
@@ -417,15 +461,39 @@ describe("WorkflowService", () => {
   describe("trigger()", () => {
     it("adds the job to the correct queue with merged options", async () => {
       const { service } = createService();
-      const def = service.job({ name: "myJob", queue: "fast" });
+      const def = service.job({ name: "myJob", queue: "slow", jobOptions: { priority: 2 } });
 
       await def.trigger({ data: "test" });
 
-      expect(mockQueueAdd).toHaveBeenCalledWith(
+      expect(mockQueues.get("fast")?.add).not.toHaveBeenCalled();
+      expect(mockQueues.get("slow")?.add).toHaveBeenCalledTimes(1);
+      expect(mockQueues.get("slow")?.add).toHaveBeenCalledWith(
         "myJob",
         { data: "test" },
-        expect.objectContaining({ jobId: "test-uuid-1234" })
+        expect.objectContaining({
+          jobId: "test-uuid-1234",
+          attempts: 7,
+          priority: 2,
+          removeOnComplete: { age: 3600 },
+          removeOnFail: { age: 604800 },
+        })
       );
+    });
+
+    it("logs an added write failure without rejecting the queued job", async () => {
+      const { service, repo } = createService();
+      const error = new ServerError({ code: "INTERNAL_SERVER_ERROR", message: "insert failed" });
+      repo.added.mockResolvedValueOnce(err(error));
+      const warn = jest.spyOn(service.logger, "warn").mockImplementation(() => {});
+      try {
+        expect(await service.job({ name: "persist" }).trigger({})).toBe("job-1");
+        expect(warn).toHaveBeenCalledWith(
+          { jobId: "job-1", queueName: "fast", event: "added", err: error },
+          "Failed to persist job added event"
+        );
+      } finally {
+        warn.mockRestore();
+      }
     });
 
     it("queues resolved user metadata separately from the unchanged handler payload", async () => {
@@ -550,25 +618,25 @@ describe("WorkflowService", () => {
       const jobIds = await def.triggerMany([{ a: 1 }, { a: 2 }]);
 
       expect(jobIds).toEqual(["job-1", "job-2"]);
-      expect(mockQueueAddBulk).toHaveBeenCalledWith(
-        expect.arrayContaining([
-          expect.objectContaining({ name: "batchJob" }),
-          expect.objectContaining({ name: "batchJob" }),
-        ])
-      );
+      expect(mockQueueAddBulk).toHaveBeenCalledTimes(1);
+      expect(mockQueueAddBulk).toHaveBeenCalledWith([
+        expect.objectContaining({ name: "batchJob", data: { a: 1 } }),
+        expect.objectContaining({ name: "batchJob", data: { a: 2 } }),
+      ]);
       expect(repo.addedMany).toHaveBeenCalledWith(
-        expect.arrayContaining([
-          expect.objectContaining({ jobName: "batchJob", jobId: "job-1" }),
-          expect.objectContaining({ jobName: "batchJob", jobId: "job-2" }),
-        ]),
+        [
+          expect.objectContaining({ jobName: "batchJob", jobId: "job-1", input: { a: 1 } }),
+          expect.objectContaining({ jobName: "batchJob", jobId: "job-2", input: { a: 2 } }),
+        ],
         expect.objectContaining({ triggeredAt: expect.any(Date) })
       );
     });
 
-    it("skips DB rows for deduplicated bulk jobs (pre-existing BullMQ timestamp)", async () => {
+    it("skips only bulk rows whose timestamp predates the trigger", async () => {
+      jest.useFakeTimers({ now: 1_800_000_000_000 });
       mockQueueAddBulk.mockResolvedValue([
-        { id: "job-1", timestamp: Date.now() - 60_000 }, // deduped: added long before this trigger
-        { id: "job-2", timestamp: Date.now() + 5 },
+        { id: "job-1", timestamp: Date.now() - 60_000 },
+        { id: "job-2", timestamp: Date.now() },
       ]);
       const { service, repo } = createService();
       const def = service.job({ name: "batchJob" });
@@ -584,18 +652,20 @@ describe("WorkflowService", () => {
 
   describe("dedupe-aware trigger()", () => {
     it("passes triggeredAt to repository.added for fresh jobs", async () => {
-      mockQueueAdd.mockResolvedValue({ id: "job-1", timestamp: Date.now() + 5 });
+      jest.useFakeTimers({ now: 1_800_000_000_000 });
+      mockQueueAdd.mockResolvedValue({ id: "job-1", timestamp: Date.now() });
       const { service, repo } = createService();
       const def = service.job({ name: "freshJob" });
 
       await def.trigger({ data: 1 });
 
       expect(repo.added).toHaveBeenCalledWith(
-        expect.objectContaining({ jobId: "job-1", triggeredAt: expect.any(Date) })
+        expect.objectContaining({ jobId: "job-1", triggeredAt: new Date() })
       );
     });
 
-    it("skips repository.added when BullMQ deduplicated the job", async () => {
+    it("skips repository.added for a timestamp older than the trigger", async () => {
+      jest.useFakeTimers({ now: 1_800_000_000_000 });
       mockQueueAdd.mockResolvedValue({ id: "job-1", timestamp: Date.now() - 60_000 });
       const { service, repo } = createService();
       const def = service.job<{ key: string }>({
@@ -629,11 +699,11 @@ describe("WorkflowService", () => {
 
     it("marks rows failed when the job is missing from Redis", async () => {
       const { service, repo } = createService();
-      repo.listStale = jest.fn().mockResolvedValue({
-        isErr: () => false,
-        value: [{ jobId: "gone-1", queueName: "fast", jobName: "lostJob" }],
-      });
-      repo.failed = jest.fn().mockResolvedValue({ isErr: () => false, value: {} });
+      repo.listStale = jest
+        .fn()
+        .mockResolvedValue(
+          ok([{ ...run, jobId: "gone-1", queueName: "fast", jobName: "lostJob" }])
+        );
       mockQueueGetJob.mockResolvedValue(undefined);
 
       await service.reconcile();
@@ -649,11 +719,11 @@ describe("WorkflowService", () => {
 
     it("adopts the terminal state from Redis for completed jobs", async () => {
       const { service, repo } = createService();
-      repo.listStale = jest.fn().mockResolvedValue({
-        isErr: () => false,
-        value: [{ jobId: "done-1", queueName: "fast", jobName: "slowJob" }],
-      });
-      repo.completed = jest.fn().mockResolvedValue({ isErr: () => false, value: {} });
+      repo.listStale = jest
+        .fn()
+        .mockResolvedValue(
+          ok([{ ...run, jobId: "done-1", queueName: "fast", jobName: "slowJob" }])
+        );
       mockQueueGetJob.mockResolvedValue({
         name: "slowJob",
         returnvalue: { ok: true },
@@ -669,11 +739,12 @@ describe("WorkflowService", () => {
 
     it("touches rows whose jobs are still waiting in Redis", async () => {
       const { service, repo } = createService();
-      repo.listStale = jest.fn().mockResolvedValue({
-        isErr: () => false,
-        value: [{ jobId: "wait-1", queueName: "fast", jobName: "queuedJob" }],
-      });
-      repo.touch = jest.fn().mockResolvedValue({ isErr: () => false, value: undefined });
+      repo.listStale = jest
+        .fn()
+        .mockResolvedValue(
+          ok([{ ...run, jobId: "wait-1", queueName: "fast", jobName: "queuedJob" }])
+        );
+      repo.touch = jest.fn().mockResolvedValue(ok(undefined));
       mockQueueGetJob.mockResolvedValue({
         name: "queuedJob",
         getState: jest.fn().mockResolvedValue("waiting"),
@@ -693,9 +764,10 @@ describe("WorkflowService", () => {
 
     it("getBullMqQueues returns one Queue per configured name in sorted order", () => {
       const { service } = createService();
-      const names = service.getQueues().sort((a, b) => a.localeCompare(b));
-      const qs = service.getBullMqQueues();
-      expect(qs).toHaveLength(names.length);
+      const queues = service.getBullMqQueues();
+      expect(queues.map((queue) => queue.name)).toEqual(["fast", "slow"]);
+      expect(queues[0]).toBe(mockQueues.get("fast"));
+      expect(queues[1]).toBe(mockQueues.get("slow"));
     });
 
     it("getJobCounts delegates to the queue", async () => {
@@ -713,44 +785,69 @@ describe("WorkflowService", () => {
   });
 
   describe("read/list", () => {
-    it("delegates read to repository", async () => {
+    it("returns the owned run and propagates a missing run", async () => {
       const { service, repo } = createService();
-      await service.read({ jobId: "j1", userId: "u1" });
-      expect(repo.read).toHaveBeenCalledWith({ jobId: "j1", userId: "u1" });
+      const input = { jobId: "j1", userId: "u1" };
+      expect((await service.read(input))._unsafeUnwrap()).toEqual(run);
+      expect(repo.read).toHaveBeenCalledWith(input);
+
+      const missing = new ServerError({ code: "NOT_FOUND" });
+      repo.read.mockResolvedValueOnce(err(missing));
+      expect((await service.read({ ...input, userId: "other" }))._unsafeUnwrapErr()).toBe(missing);
+      expect(repo.read).toHaveBeenLastCalledWith({ jobId: "j1", userId: "other" });
     });
 
-    it("delegates list to repository", async () => {
+    it("returns filtered runs and propagates list failures", async () => {
       const { service, repo } = createService();
-      await service.list({ userId: "u1" });
-      expect(repo.list).toHaveBeenCalledWith({ userId: "u1" });
+      const input = { userId: "u1", jobName: "report" };
+      expect((await service.list(input))._unsafeUnwrap()).toEqual([run]);
+      expect(repo.list).toHaveBeenCalledWith(input);
+
+      const failure = new ServerError({ code: "INTERNAL_SERVER_ERROR" });
+      repo.list.mockResolvedValueOnce(err(failure));
+      expect((await service.list(input))._unsafeUnwrapErr()).toBe(failure);
     });
   });
 
   describe("close()", () => {
+    function expectClosed() {
+      expect(mockDisconnect).toHaveBeenCalledTimes(1);
+      for (const name of ["fast", "slow"]) {
+        for (const resource of [mockQueues.get(name), mockEvents.get(name)]) {
+          expect(resource?.close).toHaveBeenCalledTimes(1);
+          expect(resource?.close.mock.invocationCallOrder[0]).toBeLessThan(
+            mockDisconnect.mock.invocationCallOrder[0]
+          );
+        }
+      }
+    }
+
     it("closes all queues, events, and disconnects redis", async () => {
       const { service } = createService();
       await service.close();
-
-      expect(mockQueueClose).toHaveBeenCalled();
-      expect(mockQueueEventsClose).toHaveBeenCalled();
-      expect(mockDisconnect).toHaveBeenCalled();
+      expectClosed();
     });
 
-    it("closes workers created by _createWorker before queues and events", async () => {
+    it("waits for workers before closing queues, events and Redis", async () => {
       const { service } = createService();
-      const processor = jest.fn();
-
-      service._createWorker("fast", processor);
-      service._createWorker("slow", processor);
-
-      await service.close();
-
-      expect(workerCloseMocks).toHaveLength(2);
-      expect(workerCloseMocks[0]).toHaveBeenCalled();
-      expect(workerCloseMocks[1]).toHaveBeenCalled();
-      expect(mockQueueClose).toHaveBeenCalled();
-      expect(mockQueueEventsClose).toHaveBeenCalled();
-      expect(mockDisconnect).toHaveBeenCalled();
+      service._createWorker("fast", jest.fn());
+      service._createWorker("slow", jest.fn());
+      const pending = Promise.withResolvers<void>();
+      workerCloseMocks[1].mockReturnValueOnce(pending.promise);
+      const closing = service.close();
+      try {
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        expect(workerCloseMocks).toHaveLength(2);
+        for (const close of workerCloseMocks) expect(close).toHaveBeenCalledTimes(1);
+        for (const resource of [...mockQueues.values(), ...mockEvents.values()]) {
+          expect(resource.close).not.toHaveBeenCalled();
+        }
+        expect(mockDisconnect).not.toHaveBeenCalled();
+      } finally {
+        pending.resolve();
+        await closing;
+      }
+      expectClosed();
     });
   });
 
@@ -758,7 +855,7 @@ describe("WorkflowService", () => {
     it("attaches active/completed/failed listeners to QueueEvents", () => {
       createService();
 
-      const eventNames = mockQueueEventsOn.mock.calls.map((call: unknown[]) => call[0]);
+      const eventNames = mockEvents.get("fast")?.on.mock.calls.map((call: unknown[]) => call[0]);
       expect(eventNames).toContain("active");
       expect(eventNames).toContain("completed");
       expect(eventNames).toContain("failed");
@@ -772,7 +869,7 @@ describe("WorkflowService", () => {
         getState: jest.fn().mockResolvedValue("active"),
       });
 
-      const activeEntry = mockQueueEventsOn.mock.calls.find((c) => c[0] === "active");
+      const activeEntry = mockEvents.get("fast")?.on.mock.calls.find((c) => c[0] === "active");
       expect(activeEntry).toBeDefined();
       const activeHandler = activeEntry?.[1] as (ev: { jobId: string }) => void;
 
@@ -795,7 +892,7 @@ describe("WorkflowService", () => {
         getState: jest.fn().mockResolvedValue("failed"),
       });
 
-      const activeEntry = mockQueueEventsOn.mock.calls.find((c) => c[0] === "active");
+      const activeEntry = mockEvents.get("fast")?.on.mock.calls.find((c) => c[0] === "active");
       const activeHandler = activeEntry?.[1] as (ev: { jobId: string }) => void;
 
       activeHandler({ jobId: "bull-1" });

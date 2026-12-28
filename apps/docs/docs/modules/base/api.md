@@ -41,5 +41,13 @@ omit the router hook.
 | `.access({ action, entityStep })` | Check the grant action against the resource stored under the named step. |
 | `.handle(fn)` | Supply the implementation. Call the resulting procedure with `(input, ctx)` and unwrap the Result at the transport boundary. |
 
+A denied single resource returns `FORBIDDEN` before the handler runs. For an
+array or a page, the handler sees the allowed rows in `state.access`. When
+you use `entityStep`, the named step also holds the filtered collection.
+
+Use `entities: ({ input }) => …` to load a resource only if the grant needs
+it. A grant that allows every resource can skip this resolver. Put required
+work in a separate step.
+
 Use `BasePermissionService` for grant checks and `BaseService` for operations
 that need no grants. [Actors and grants](./index.md#actors)

@@ -31,15 +31,18 @@ it.each(["login", "signup", "consent"])(
     expect(html).toBe(`<p>Custom ${path}</p>`);
   }
 );
-it("keeps the existing login screen when no replacement is configured", () => {
-  expect(
-    renderToStaticMarkup(
-      <MemoryRouter initialEntries={["/login"]}>
-        <Routes>{AuthPublicRouter({ header: "One" })}</Routes>
-      </MemoryRouter>
-    )
-  ).toBe("<p>Default login</p>");
-});
+it.each(["login", "consent"])(
+  "keeps the default %s screen when no replacement is configured",
+  (path) => {
+    expect(
+      renderToStaticMarkup(
+        <MemoryRouter initialEntries={[`/${path}`]}>
+          <Routes>{AuthPublicRouter({ header: "One" })}</Routes>
+        </MemoryRouter>
+      )
+    ).toBe(`<p>Default ${path}</p>`);
+  }
+);
 
 jest.mock("../components/AuthOrganizationAcceptInvitationRoute", () => ({
   AuthOrganizationAcceptInvitationRoute: () => <p>Other route</p>,

@@ -228,7 +228,6 @@ it("preserves claim resource and proof through status, email, password and accep
     url: expect.stringContaining("setMyAccountClaimEmail"),
     input: { email: "owner@example.test", claimId: "claim", experienceFlow: "bound-claim" },
   });
-  expect(requests).toContainEqual({ url: "/api/auth/set-password", input: undefined });
   expect(fetch).toHaveBeenCalledWith(
     "https://api.test/api/auth/set-password",
     expect.objectContaining({
@@ -347,23 +346,7 @@ it("uses the explicitly authored one-Experience frontend origin for native recov
     email: "",
     redirectTo: "https://selected.test/reset-password",
   });
-  await act(async () =>
-    root.render(
-      <AppConfigProvider
-        config={{
-          appName: "Native",
-          appUrl: "https://selected.test",
-          serverUrl: "https://api.test",
-        }}
-      >
-        <AuthProvider authClient={client as never}>
-          <AppTrpcQueryProvider queryClient={new QueryClient()}>
-            <Signup />
-          </AppTrpcQueryProvider>
-        </AuthProvider>
-      </AppConfigProvider>
-    )
-  );
+  await render(<Signup />);
   await input("signup-email", "native@example.test");
   await input("signup-password", "Password123!");
   await click("signup-submit");

@@ -213,24 +213,6 @@ export function annotateSpanWithError(
   span: NonNullable<ReturnType<typeof trace.getActiveSpan>>,
   err: ServerError | Error | unknown
 ): void {
-  if (err instanceof ServerError) {
-    const causeChain = formatErrorCauseChain(err);
-    const statusMessage = causeChain ? `${err.message}: ${causeChain}` : err.message;
-    span.setStatus({
-      code: SpanStatusCode.ERROR,
-      message: statusMessage,
-    });
-    span.setAttribute("error.code", err.code);
-    span.setAttribute("error.layer", err.layer);
-    span.setAttribute("error.layerName", err.layerName);
-    if (causeChain) {
-      span.setAttribute("error.cause", causeChain);
-    }
-    // Record the deepest cause so exception.message matches what PostHog shows.
-    span.recordException(rootErrorCause(err));
-    return;
-  }
-
   if (err instanceof Error) {
     const causeChain = formatErrorCauseChain(err);
     const statusMessage = causeChain ? `${err.message}: ${causeChain}` : err.message;
@@ -238,9 +220,15 @@ export function annotateSpanWithError(
       code: SpanStatusCode.ERROR,
       message: statusMessage,
     });
+    if (err instanceof ServerError) {
+      span.setAttribute("error.code", err.code);
+      span.setAttribute("error.layer", err.layer);
+      span.setAttribute("error.layerName", err.layerName);
+    }
     if (causeChain) {
       span.setAttribute("error.cause", causeChain);
     }
+    // Record the deepest cause so exception.message matches what PostHog shows.
     span.recordException(rootErrorCause(err));
     return;
   }

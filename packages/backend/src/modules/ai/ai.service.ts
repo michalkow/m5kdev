@@ -252,11 +252,6 @@ export class AIService<MastraInstance extends Mastra> extends BaseService<
     messages: UIMessage[];
     threadId?: string;
   }): ServerResultAsync<ReadableStream> {
-    const mastra = this.mastra;
-    if (!mastra) {
-      return this.error("SERVICE_UNAVAILABLE", "Mastra is not available");
-    }
-
     const resolved = this.resolveRegisteredAgent({
       agentId: params.agentId,
       threadId: params.threadId,
@@ -313,24 +308,12 @@ export class AIService<MastraInstance extends Mastra> extends BaseService<
     const mastra = this.mastra;
     return this.throwable(() => {
       if (!(params.agentId in mastra.listAgents())) {
-        return this.error("NOT_FOUND", "Agent not found", {
-          context: {
-            agentId: params.agentId,
-            threadId: params.threadId,
-            userId: params.userId,
-          },
-        });
+        return this.error("NOT_FOUND", "Agent not found", { context: params });
       }
       try {
         return ok(mastra.getAgent(params.agentId));
       } catch {
-        return this.error("NOT_FOUND", "Agent not found", {
-          context: {
-            agentId: params.agentId,
-            threadId: params.threadId,
-            userId: params.userId,
-          },
-        });
+        return this.error("NOT_FOUND", "Agent not found", { context: params });
       }
     });
   }
@@ -387,13 +370,11 @@ export class AIService<MastraInstance extends Mastra> extends BaseService<
     attribution: AIAttribution,
     model: string = OPENAI_TEXT_EMBEDDING_3_SMALL
   ): ServerResultAsync<{ embedding: number[] }> {
-    const result = await this.throwablePromise(() =>
+    return this.throwablePromise(() =>
       this.models.operation(attribution, "embed", () =>
         embed({ model: this.models.embedding(model), value: text, maxRetries: 0 })
       )
     );
-    if (result.isErr()) return err(result.error);
-    return ok(result.value);
   }
 
   async embedMany(
@@ -401,7 +382,7 @@ export class AIService<MastraInstance extends Mastra> extends BaseService<
     attribution: AIAttribution,
     model: string = OPENAI_TEXT_EMBEDDING_3_SMALL
   ): ServerResultAsync<{ embeddings: number[][] }> {
-    const result = await this.throwablePromise(() =>
+    return this.throwablePromise(() =>
       this.models.operation(attribution, "embedMany", () =>
         embedMany({
           model: this.models.embedding(model),
@@ -410,8 +391,6 @@ export class AIService<MastraInstance extends Mastra> extends BaseService<
         })
       )
     );
-    if (result.isErr()) return err(result.error);
-    return ok(result.value);
   }
 
   async embedDocument(
@@ -463,16 +442,11 @@ export class AIService<MastraInstance extends Mastra> extends BaseService<
       params.model
     );
     if (embeddings.isErr()) return err(embeddings.error);
-    const embeddingsResult = await this.repository.aiVector.upsertEmbeddings({
+    return this.repository.aiVector.upsertEmbeddings({
       indexName: params.indexName,
-      embed: {
-        embeddings: embeddings.value.embeddings,
-        chunks: embeddings.value.chunks,
-      },
+      embed: embeddings.value,
       metadata: params.metadata,
     });
-    if (embeddingsResult.isErr()) return err(embeddingsResult.error);
-    return ok(embeddingsResult.value);
   }
   // #endregion: Embeddings
 

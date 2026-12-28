@@ -2,6 +2,7 @@ import type { Job, Worker } from "bullmq";
 import { captureServerError, ServerError } from "../../utils/errors";
 import { logger as rootLogger } from "../../utils/logger";
 import { runWithPosthogRequestState } from "../../utils/posthog";
+import { isServerResult } from "../../utils/result";
 import { runWithActorTelemetry, serializeSpanValue, withSpan } from "../../utils/telemetry";
 import type { WorkflowService } from "./workflow.service";
 import type {
@@ -45,22 +46,6 @@ function isCronDefinition(value: unknown): value is WorkflowCronDefinition {
   );
 }
 
-function getTimeoutMs(entry: RegisteredHandler): number {
-  return entry.config.timeout;
-}
-
-/** Duck-typed neverthrow Result (avoids depending on a specific neverthrow instance). */
-function isNeverthrowResult(
-  value: unknown
-): value is { isErr(): boolean; isOk(): boolean; error?: unknown; value?: unknown } {
-  return (
-    typeof value === "object" &&
-    value !== null &&
-    typeof (value as { isErr?: unknown }).isErr === "function" &&
-    typeof (value as { isOk?: unknown }).isOk === "function"
-  );
-}
-
 export class WorkflowRegistry {
   private readonly handlers = new Map<string, RegisteredHandler>();
   private readonly workers = new Map<string, Worker>();
@@ -83,33 +68,30 @@ export class WorkflowRegistry {
       throw new Error("Cannot register handlers after start() has been called");
     }
 
+    this.addHandler(definition, handler);
+  }
+
+  private addHandler(
+    definition: WorkflowJobDefinitionBase<unknown> | WorkflowCronDefinition,
+    handler: ((payload: unknown) => Promise<unknown>) | (() => Promise<void>)
+  ): void {
+    const name = "cronName" in definition ? definition.cronName : definition.jobName;
+    if (this.handlers.has(name)) {
+      throw new Error(`Handler already registered for job "${name}"`);
+    }
+
+    const { queueName } = definition;
     if ("cronName" in definition) {
-      const cronDef = definition as WorkflowCronDefinition;
-      const name = cronDef.cronName;
-      if (this.handlers.has(name)) {
-        throw new Error(`Handler already registered for job "${name}"`);
-      }
-      const cronHandler = handler as () => Promise<void>;
+      const cron = handler as () => Promise<void>;
       this.handlers.set(name, {
         kind: "cron",
-        queueName: cronDef.queueName,
-        handler: async () => cronHandler(),
-        config: cronDef._config,
+        queueName,
+        config: definition._config,
+        handler: async () => cron(),
       });
-      return;
+    } else {
+      this.handlers.set(name, { kind: "job", queueName, config: definition._config, handler });
     }
-
-    const jobDef = definition as WorkflowJobDefinition<unknown, unknown, boolean>;
-    if (this.handlers.has(jobDef.jobName)) {
-      throw new Error(`Handler already registered for job "${jobDef.jobName}"`);
-    }
-
-    this.handlers.set(jobDef.jobName, {
-      kind: "job",
-      queueName: jobDef.queueName,
-      handler: handler as (payload: unknown) => Promise<unknown>,
-      config: jobDef._config,
-    });
   }
 
   registerService(service: Record<string, unknown>): void {
@@ -124,16 +106,7 @@ export class WorkflowRegistry {
             `Cron "${value.cronName}" on queue "${value.queueName}" (property "${key}") has no .handle() attached`
           );
         }
-        if (this.handlers.has(value.cronName)) {
-          throw new Error(`Handler already registered for job "${value.cronName}"`);
-        }
-        const fn = value._handler;
-        this.handlers.set(value.cronName, {
-          kind: "cron",
-          queueName: value.queueName,
-          handler: async () => fn(),
-          config: value._config,
-        });
+        this.addHandler(value, value._handler);
         continue;
       }
 
@@ -144,16 +117,7 @@ export class WorkflowRegistry {
           `Job "${value.jobName}" on queue "${value.queueName}" (property "${key}") has no .handle() attached`
         );
       }
-      if (this.handlers.has(value.jobName)) {
-        throw new Error(`Handler already registered for job "${value.jobName}"`);
-      }
-
-      this.handlers.set(value.jobName, {
-        kind: "job",
-        queueName: value.queueName,
-        handler: value._handler as (payload: unknown) => Promise<unknown>,
-        config: value._config,
-      });
+      this.addHandler(value, value._handler);
     }
   }
 
@@ -210,7 +174,7 @@ export class WorkflowRegistry {
                     },
                   },
                   async () => {
-                    const timeoutMs = getTimeoutMs(entry);
+                    const timeoutMs = entry.config.timeout;
                     let timer: ReturnType<typeof setTimeout> | undefined;
 
                     const timeoutPromise = new Promise<never>((_, reject) => {
@@ -227,7 +191,7 @@ export class WorkflowRegistry {
                         timeoutPromise,
                       ]);
                       // a handler returning err(...) must fail the job, not complete it
-                      if (isNeverthrowResult(result)) {
+                      if (isServerResult(result)) {
                         if (result.isErr()) throw result.error;
                         return result.value ?? null;
                       }
@@ -272,23 +236,13 @@ export class WorkflowRegistry {
     // upsert crons nor prune — another environment may own the recurring jobs.
     if (this.workflowService.schedulers === false) return;
 
-    const allowedCronKeysByQueue = new Map<string, Set<string>>();
-    for (const [name, entry] of this.handlers) {
-      if (entry.kind !== "cron") continue;
-      let set = allowedCronKeysByQueue.get(entry.queueName);
-      if (!set) {
-        set = new Set();
-        allowedCronKeysByQueue.set(entry.queueName, set);
-      }
-      set.add(name);
-    }
-
     // Sweep every queue this process works — including queues with no registered
     // crons, which previously never pruned stale schedulers left by other versions.
-    for (const queueName of queueHandlers.keys()) {
-      const allowed = allowedCronKeysByQueue.get(queueName) ?? new Set<string>();
-      for (const [cronName, entry] of this.handlers) {
-        if (entry.kind !== "cron" || entry.queueName !== queueName) continue;
+    for (const [queueName, handlers] of queueHandlers) {
+      const allowed = new Set<string>();
+      for (const [cronName, entry] of handlers) {
+        if (entry.kind !== "cron") continue;
+        allowed.add(cronName);
         const cfg = entry.config;
         await this.workflowService._upsertCronScheduler(queueName, cronName, cfg.pattern, cfg);
       }

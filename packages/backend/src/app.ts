@@ -409,17 +409,6 @@ export function createBackendRouterMap<const Namespace extends string, Router ex
   return { [namespace]: router } as { [K in Namespace]: Router };
 }
 
-function isWorkflowService(value: unknown): value is WorkflowService {
-  return value instanceof WorkflowService;
-}
-
-function normalizeEnv(env: BackendAppConfig["env"]): Record<string, string | undefined> {
-  return (env ?? (process.env as Record<string, string | undefined>)) as Record<
-    string,
-    string | undefined
-  >;
-}
-
 function normalizeAppConfig(
   config: BackendAppConfig["app"],
   env: Record<string, string | undefined>
@@ -549,28 +538,9 @@ function createRedisClient(config: BackendAppConfig["redis"]): {
   };
 }
 
-function createResendClient(config: BackendAppConfig["resend"]): {
-  resend?: Resend;
-  owned: boolean;
-} {
-  if (!config) {
-    return {
-      resend: undefined,
-      owned: false,
-    };
-  }
-
-  if (config instanceof Resend) {
-    return {
-      resend: config,
-      owned: false,
-    };
-  }
-
-  return {
-    resend: new Resend(config.apiKey),
-    owned: true,
-  };
+function createResendClient(config: BackendAppConfig["resend"]): Resend | undefined {
+  if (!config) return undefined;
+  return config instanceof Resend ? config : new Resend(config.apiKey);
 }
 
 function resolveModuleOrder(modules: readonly BackendAppModule[]): BackendAppModule[] {
@@ -630,15 +600,10 @@ function resolveModuleOrder(modules: readonly BackendAppModule[]): BackendAppMod
 
 function createDependencyMap(
   module: BackendAppModule,
-  moduleStates: Map<string, BuiltModuleRuntime>,
-  includeDbDeps = false
+  moduleStates: Map<string, BuiltModuleRuntime>
 ): BackendModuleDependencyMap {
   const deps: BackendModuleDependencyMap = {};
-  const dependencyIds = [
-    ...(module.dependsOn ?? []),
-    ...(module.optionalDependsOn ?? []),
-    ...(includeDbDeps ? (module.dbDependsOn ?? []) : []),
-  ];
+  const dependencyIds = [...(module.dependsOn ?? []), ...(module.optionalDependsOn ?? [])];
 
   for (const depId of dependencyIds) {
     const dep = moduleStates.get(depId);
@@ -794,7 +759,7 @@ export function createBackendApp<const Modules extends readonly BackendAppModule
   config: BackendAppConfig,
   registeredModules = [] as unknown as Modules
 ) {
-  const env = normalizeEnv(config.env);
+  const env = config.env ?? process.env;
   const logger = config.logger ?? rootLogger;
   const appConfig = normalizeAppConfig(config.app, env);
   const emailConfig = normalizeEmailConfig(config.email, env);
@@ -832,7 +797,7 @@ export function createBackendApp<const Modules extends readonly BackendAppModule
   const dbClientState = createDbClient(config.db);
   applyHealthChecks({ expressApp, client: dbClientState.client, appConfig });
   const redisState = createRedisClient(config.redis);
-  const resendState = createResendClient(config.resend);
+  const resend = createResendClient(config.resend);
   const serverEvents = createServerEventBus({
     redis: redisState.redis,
     logger,
@@ -845,7 +810,7 @@ export function createBackendApp<const Modules extends readonly BackendAppModule
     experienceFlows,
     express: expressApp,
     redis: redisState.redis,
-    resend: resendState.resend,
+    resend,
     serverEvents,
   };
   const moduleStates = new Map<string, BuiltModuleRuntime>();
@@ -909,6 +874,25 @@ export function createBackendApp<const Modules extends readonly BackendAppModule
     serviceModules[module.id] = services;
   }
 
+  function hookContext(module: BackendAppModule): BackendModuleServicesContext & {
+    services: AnyRecord;
+  } {
+    const state = moduleStates.get(module.id)!;
+    return {
+      env,
+      logger,
+      appConfig,
+      emailConfig,
+      i18n: appI18n,
+      deps: createDependencyMap(module, moduleStates),
+      repositories: state.repositories,
+      services: state.services,
+      modules: Object.fromEntries(moduleStates.entries()) as ModuleRuntimeMap,
+      db,
+      infra,
+    };
+  }
+
   let auth: BetterAuth | undefined = config.auth?.factory({
     experienceFlows,
     env,
@@ -918,7 +902,7 @@ export function createBackendApp<const Modules extends readonly BackendAppModule
     i18n: appI18n,
     express: expressApp,
     redis: redisState.redis,
-    resend: resendState.resend,
+    resend,
     db,
     modules: Object.fromEntries(moduleStates.entries()) as ModuleRuntimeMap,
     repositories: repositoryModules,
@@ -928,17 +912,7 @@ export function createBackendApp<const Modules extends readonly BackendAppModule
 
   for (const module of orderedModules) {
     const candidate = module.auth?.({
-      env,
-      logger,
-      appConfig,
-      emailConfig,
-      i18n: appI18n,
-      deps: createDependencyMap(module, moduleStates),
-      repositories: moduleStates.get(module.id)!.repositories,
-      services: moduleStates.get(module.id)!.services,
-      modules: Object.fromEntries(moduleStates.entries()) as ModuleRuntimeMap,
-      db,
-      infra,
+      ...hookContext(module),
       auth,
     } as any);
 
@@ -961,7 +935,7 @@ export function createBackendApp<const Modules extends readonly BackendAppModule
   for (const module of orderedModules) {
     const state = moduleStates.get(module.id)!;
     for (const service of Object.values(state.services)) {
-      if (isWorkflowService(service)) {
+      if (service instanceof WorkflowService) {
         if (workflowRuntime) {
           throw new Error("Multiple WorkflowService instances detected; only one is supported");
         }
@@ -999,17 +973,7 @@ export function createBackendApp<const Modules extends readonly BackendAppModule
     const state = moduleStates.get(module.id)!;
     const routers =
       module.trpc?.({
-        env,
-        logger,
-        appConfig,
-        emailConfig,
-        i18n: appI18n,
-        deps: createDependencyMap(module, moduleStates),
-        repositories: state.repositories,
-        services: state.services,
-        modules: Object.fromEntries(moduleStates.entries()) as ModuleRuntimeMap,
-        db,
-        infra,
+        ...hookContext(module),
         trpc: trpcMethods,
         auth,
       } as any) ?? {};
@@ -1061,19 +1025,8 @@ export function createBackendApp<const Modules extends readonly BackendAppModule
   }
 
   for (const module of orderedModules) {
-    const state = moduleStates.get(module.id)!;
     module.express?.({
-      env,
-      logger,
-      appConfig,
-      emailConfig,
-      i18n: appI18n,
-      deps: createDependencyMap(module, moduleStates),
-      repositories: state.repositories,
-      services: state.services,
-      modules: Object.fromEntries(moduleStates.entries()) as ModuleRuntimeMap,
-      db,
-      infra,
+      ...hookContext(module),
       auth,
       authMiddleware,
       roleAuthMiddleware,
@@ -1108,19 +1061,8 @@ export function createBackendApp<const Modules extends readonly BackendAppModule
 
   if (workflowRuntime) {
     for (const module of orderedModules) {
-      const state = moduleStates.get(module.id)!;
       module.workflows?.({
-        env,
-        logger,
-        appConfig,
-        emailConfig,
-        i18n: appI18n,
-        deps: createDependencyMap(module, moduleStates),
-        repositories: state.repositories,
-        services: state.services,
-        modules: Object.fromEntries(moduleStates.entries()) as ModuleRuntimeMap,
-        db,
-        infra,
+        ...hookContext(module),
         workflow: workflowRuntime,
       } as any);
     }

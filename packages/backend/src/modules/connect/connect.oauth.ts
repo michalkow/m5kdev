@@ -1,22 +1,21 @@
-import { experienceIdSchema } from "@m5kdev/commons/modules/app/experience.schema";
+import type { ExperienceId } from "@m5kdev/commons/modules/app/experience.schema";
 import * as client from "openid-client";
-import { z } from "zod";
 import { logger as rootLogger } from "../../utils/logger";
 import type { ConnectProvider, ResolvedConnectProvider } from "./connect.types";
 
-const oauthStateSchema = z.object({
-  state: z.string(),
-  codeVerifier: z.string(),
-  codeChallenge: z.string(),
-  sessionId: z.string(),
-  provider: z.string(),
-  userId: z.string(),
-  experienceId: experienceIdSchema,
-  destination: z.url(),
-  redirectUri: z.url(),
-  expiresAt: z.number().int(),
-});
-export type OAuthState = z.infer<typeof oauthStateSchema>;
+export type OAuthState = {
+  state: string;
+  codeVerifier: string;
+  codeChallenge: string;
+  sessionId: string;
+  provider: string;
+  userId: string;
+  experienceId: ExperienceId;
+  destination: string;
+  redirectUri: string;
+  expiresAt: number;
+};
+
 const STATE_TTL_MS = 10 * 60 * 1000;
 
 /** App-owned opaque state. Values never travel through the browser/provider. */
@@ -62,7 +61,6 @@ export async function createConfiguration(
   provider: ConnectProvider
 ): Promise<client.Configuration> {
   // LinkedIn uses client_secret_post (form-encoded body parameters)
-  // The library's ClientSecretPost handles this correctly
   const authenticate = provider.clientSecret
     ? client.ClientSecretPost(provider.clientSecret)
     : client.None();
@@ -77,7 +75,6 @@ export async function createConfiguration(
   };
 
   if (provider.issuerConfig) {
-    // Use manual issuer config (e.g., LinkedIn) - create Configuration directly
     // LinkedIn doesn't support OpenID Connect discovery
     const serverMetadata: client.ServerMetadata = {
       issuer: provider.issuerConfig.issuer,
@@ -101,7 +98,6 @@ export async function createConfiguration(
     return new client.Configuration(serverMetadata, provider.clientId, clientMetadata, clientAuth);
   }
 
-  // Auto-discovery from well-known endpoint
   if (!provider.issuerUrl) {
     throw new Error("Provider must have either issuerConfig or issuerUrl");
   }
@@ -122,7 +118,6 @@ export async function buildAuthorizationUrl(
     redirect_uri: provider.redirectUri,
   };
 
-  // Add PKCE parameters only if provider supports it
   if (provider.supportsPKCE !== false) {
     parameters.code_challenge = state.codeChallenge;
     parameters.code_challenge_method = "S256";
@@ -200,7 +195,6 @@ export async function exchangeCodeForTokens(
       };
     }
 
-    // Standard flow for other providers
     const config = await createConfiguration(provider);
     const currentUrl = new URL(redirectUri);
     currentUrl.searchParams.set("code", code);
@@ -213,7 +207,6 @@ export async function exchangeCodeForTokens(
       expectedState: state,
     };
 
-    // Only include PKCE verifier if provider supports it
     if (provider.supportsPKCE !== false) {
       checks.pkceCodeVerifier = codeVerifier;
     }

@@ -53,7 +53,7 @@ async function inferContext(repoRoot: string): Promise<TemplateContext> {
     const constants = await fs.readFile(constantsPath, "utf8");
     appName = constants.match(/APP_NAME\s*=\s*["']([^"']+)["']/)?.[1] ?? appName;
   } catch {
-    // The required-path diagnostic will explain missing shared configuration.
+    // Landing-only apps use the display name derived from the package slug.
   }
   return {
     appName,

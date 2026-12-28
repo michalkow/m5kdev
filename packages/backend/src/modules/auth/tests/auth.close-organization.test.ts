@@ -1,6 +1,7 @@
 import { ok } from "neverthrow";
 import { createServiceActor } from "../../../base/base.actor";
-import type { ServerEventBus } from "../../../base/server-event";
+import { withAuthDatabase } from "../../../test/auth.database.fixtures";
+import { adminCtx, createFakeBus } from "../../../test/auth.fixtures";
 import type { BillingService } from "../../billing/billing.service";
 import type { EmailService } from "../../email/email.service";
 import { defaultAuthGrants } from "../auth.grants";
@@ -21,15 +22,6 @@ const ORG_ID = "org-1";
 const CHILD_ID = "org-child";
 const ORG_NAME = "Acme";
 
-function createFakeBus(): ServerEventBus {
-  return {
-    emit() {},
-    batchEmit() {},
-    attach() {},
-    close() {},
-  };
-}
-
 function orgCtx(overrides: { organizationRole?: string } = {}) {
   return {
     actor: createServiceActor({
@@ -41,15 +33,6 @@ function orgCtx(overrides: { organizationRole?: string } = {}) {
     }),
     user: { id: USER_ID, email: "pat@example.com", name: "Pat", role: "user" },
     session: { id: "session-1", userId: USER_ID, activeOrganizationId: ORG_ID },
-  } as never;
-}
-
-function adminCtx() {
-  return {
-    actor: createServiceActor({
-      userId: "admin-1",
-      userRole: "admin",
-    }),
   } as never;
 }
 
@@ -70,10 +53,6 @@ describe("AuthService.closeOrganization", () => {
     update: AuthOrganizationRepository["update"];
     listLiveChildOrganizations?: AuthOrganizationRepository["listLiveChildOrganizations"];
     listChildOrganizations?: AuthOrganizationRepository["listChildOrganizations"];
-    listLiveNonOwnerMembers?: AuthOrganizationRepository["listLiveNonOwnerMembers"];
-    removeOrganizationMember?: AuthOrganizationRepository["removeOrganizationMember"];
-    listPendingInvitations?: AuthInvitationRepository["listPendingByOrganization"];
-    cancelInvitation?: AuthInvitationRepository["update"];
     clearActiveOrganizationSessions?: AuthOrganizationRepository["clearActiveOrganizationSessions"];
     billing?: Pick<BillingService, "cancelOrganizationSubscription">;
     purgeOrganization?: AuthOrganizationRepository["purgeOrganization"];
@@ -84,9 +63,7 @@ describe("AuthService.closeOrganization", () => {
         accountClaim: {} as AuthAccountClaimRepository,
         user: {} as AuthUserRepository,
         invitation: {
-          listPendingByOrganization:
-            fakes.listPendingInvitations ?? jest.fn().mockResolvedValue(ok([])),
-          update: fakes.cancelInvitation ?? jest.fn().mockResolvedValue(ok({ id: INVITE_ID })),
+          listPendingByOrganization: jest.fn().mockResolvedValue(ok([])),
         } as unknown as AuthInvitationRepository,
         waitlist: {} as AuthWaitlistRepository,
         organization: {
@@ -97,10 +74,7 @@ describe("AuthService.closeOrganization", () => {
           listChildOrganizations:
             fakes.listChildOrganizations ?? jest.fn().mockResolvedValue(ok([])),
           listOrganizationMembers: jest.fn().mockResolvedValue(ok([{ userId: "owner-1" }])),
-          listLiveNonOwnerMembers:
-            fakes.listLiveNonOwnerMembers ?? jest.fn().mockResolvedValue(ok([])),
-          removeOrganizationMember:
-            fakes.removeOrganizationMember ?? jest.fn().mockResolvedValue(ok({ id: MEMBER_ID })),
+          listLiveNonOwnerMembers: jest.fn().mockResolvedValue(ok([])),
           clearActiveOrganizationSessions:
             fakes.clearActiveOrganizationSessions ?? jest.fn().mockResolvedValue(ok(undefined)),
           purgeOrganization:
@@ -119,10 +93,11 @@ describe("AuthService.closeOrganization", () => {
 
   it("Closes an Organization when the Owner types the name", async () => {
     const closedAt = new Date("2026-10-10T12:00:00.000Z");
+    const update = jest.fn().mockResolvedValue(ok(liveOrg({ closedAt })));
     const clearActiveOrganizationSessions = jest.fn().mockResolvedValue(ok(undefined));
     const auth = createCloseAuth({
       findById: jest.fn().mockResolvedValue(ok(liveOrg())),
-      update: jest.fn().mockResolvedValue(ok(liveOrg({ closedAt }))),
+      update,
       clearActiveOrganizationSessions,
     });
 
@@ -131,6 +106,7 @@ describe("AuthService.closeOrganization", () => {
     expect(result.isOk()).toBe(true);
     if (result.isErr()) return;
     expect(result.value).toEqual({ id: ORG_ID, closedAt });
+    expect(update).toHaveBeenCalledWith({ id: ORG_ID, closedAt: expect.any(Date) });
     expect(clearActiveOrganizationSessions).toHaveBeenCalledWith(ORG_ID);
   });
 
@@ -154,7 +130,10 @@ describe("AuthService.closeOrganization", () => {
       update,
     });
 
-    const result = await auth.closeOrganization({ name: ORG_NAME }, orgCtx({ organizationRole: "admin" }));
+    const result = await auth.closeOrganization(
+      { name: ORG_NAME },
+      orgCtx({ organizationRole: "admin" })
+    );
 
     expect(result.isErr()).toBe(true);
     if (result.isOk()) return;
@@ -163,57 +142,61 @@ describe("AuthService.closeOrganization", () => {
   });
 
   it("leaves non-Owner Memberships and pending invites, keeps the Owner seat, and does not revive them on Restore", async () => {
-    const closedAt = new Date("2026-10-10T12:00:00.000Z");
-    const removeOrganizationMember = jest.fn().mockResolvedValue(ok({ id: MEMBER_ID }));
-    const cancelInvitation = jest.fn().mockResolvedValue(ok({ id: INVITE_ID }));
-    const update = jest
-      .fn()
-      .mockResolvedValueOnce(ok(liveOrg({ closedAt })))
-      .mockResolvedValueOnce(ok(liveOrg({ closedAt: null })));
-    const auth = createCloseAuth({
-      findById: jest
-        .fn()
-        .mockResolvedValueOnce(ok(liveOrg()))
-        .mockResolvedValueOnce(ok(liveOrg({ closedAt }))),
-      update,
-      listLiveNonOwnerMembers: jest.fn().mockResolvedValue(
-        ok([
-          {
-            id: MEMBER_ID,
-            organizationId: ORG_ID,
-            userId: "user-2",
-            role: "member",
-          },
-        ])
-      ),
-      removeOrganizationMember,
-      listPendingInvitations: jest.fn().mockResolvedValue(
-        ok([{ id: INVITE_ID, organizationId: ORG_ID, memberId: null, status: "pending" }])
-      ),
-      cancelInvitation,
-    });
+    await withAuthDatabase(async ({ auth, orm, schema, seedOrganization }) => {
+      await seedOrganization();
+      await orm.insert(schema.members).values([
+        {
+          id: MEMBER_ID,
+          organizationId: ORG_ID,
+          userId: "user-2",
+          role: "member",
+          email: "active@example.com",
+        },
+        { id: "invited", organizationId: ORG_ID, role: "member", email: "invitee@example.com" },
+      ]);
+      const pending = {
+        organizationId: ORG_ID,
+        inviterId: USER_ID,
+        role: "member",
+        status: "pending",
+        expiresAt: new Date("2099-01-01T00:00:00Z"),
+      };
+      await orm.insert(schema.invitations).values([
+        { ...pending, id: INVITE_ID, memberId: "invited", email: "invitee@example.com" },
+        { ...pending, id: "legacy", memberId: null, email: "legacy@example.com" },
+      ]);
 
-    const closed = await auth.closeOrganization({ name: ORG_NAME }, orgCtx());
-    expect(closed.isOk()).toBe(true);
-    expect(removeOrganizationMember).toHaveBeenCalledWith({
-      organizationId: ORG_ID,
-      memberId: MEMBER_ID,
-    });
-    expect(cancelInvitation).toHaveBeenCalledWith({ id: INVITE_ID, status: "canceled" });
+      const closed = await auth.closeOrganization({ name: ORG_NAME }, orgCtx());
+      if (closed.isErr()) throw closed.error;
+      const members = () => orm.select().from(schema.members).orderBy(schema.members.id);
+      const invitations = () =>
+        orm.select().from(schema.invitations).orderBy(schema.invitations.id);
+      const left = await members();
+      const canceled = await invitations();
+      expect(left).toMatchObject([
+        { id: "invited", deletedAt: expect.any(Date) },
+        { id: MEMBER_ID, userId: "user-2", deletedAt: expect.any(Date) },
+        { id: OWNER_MEMBER_ID, userId: USER_ID, role: "owner", deletedAt: null },
+      ]);
+      expect(canceled).toMatchObject([
+        { id: INVITE_ID, status: "canceled" },
+        { id: "legacy", status: "canceled" },
+      ]);
 
-    const restored = await auth.restoreOrganization({ id: ORG_ID }, adminCtx());
-    expect(restored.isOk()).toBe(true);
-    if (restored.isErr()) return;
-    expect(restored.value).toEqual({ id: ORG_ID, closedAt: null });
-    expect(removeOrganizationMember).toHaveBeenCalledTimes(1);
-    expect(cancelInvitation).toHaveBeenCalledTimes(1);
+      const restored = await auth.restoreOrganization({ id: ORG_ID }, adminCtx());
+      expect(restored).toEqual(ok({ id: ORG_ID, closedAt: null }));
+      expect(await members()).toEqual(left);
+      expect(await invitations()).toEqual(canceled);
+    });
   });
 
   it("refuses Close while a child Organization is live", async () => {
     const auth = createCloseAuth({
       findById: jest.fn().mockResolvedValue(ok(liveOrg())),
       update: jest.fn(),
-      listLiveChildOrganizations: jest.fn().mockResolvedValue(ok([{ id: CHILD_ID, name: "Child" }])),
+      listLiveChildOrganizations: jest
+        .fn()
+        .mockResolvedValue(ok([{ id: CHILD_ID, name: "Child" }])),
     });
 
     const result = await auth.closeOrganization({ name: ORG_NAME }, orgCtx());

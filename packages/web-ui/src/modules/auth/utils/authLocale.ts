@@ -35,12 +35,9 @@ export function resolvePublicLocale(config: AuthLocaleConfig): string {
   return getBrowserLocale(config);
 }
 
-export function createUserLocaleHeaders(
-  config: AuthLocaleConfig,
-  locale?: string
-): Record<string, string> {
+export function createUserLocaleHeaders(config: AuthLocaleConfig): Record<string, string> {
   return {
-    [USER_LOCALE_HEADER]: locale ?? resolvePublicLocale(config),
+    [USER_LOCALE_HEADER]: resolvePublicLocale(config),
   };
 }
 

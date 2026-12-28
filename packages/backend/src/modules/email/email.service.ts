@@ -105,14 +105,9 @@ export type StoredEmailSummary = Omit<StoredEmail, "html"> & {
   hasHtml: boolean;
 };
 
-function normalizeBaseUrl(url?: string) {
-  if (!url) return undefined;
-  return url.endsWith("/") ? url : `${url}/`;
-}
-
 function buildAppUrl(baseUrl: string | undefined, pathname: string) {
-  if (!baseUrl) return null;
-  return new URL(pathname, normalizeBaseUrl(baseUrl)).toString();
+  if (!baseUrl) return undefined;
+  return new URL(pathname, baseUrl).toString();
 }
 
 function buildEmailTranslationContext(props: Record<string, unknown>): Record<string, unknown> {
@@ -157,10 +152,7 @@ export class EmailService extends BaseService<never, never> {
     this.client = props.resend ?? (props.resendApiKey ? new Resend(props.resendApiKey) : undefined);
     this.brand = {
       name,
-      logo:
-        props.brand?.logo ??
-        appConfig.brand?.logo ??
-        (webUrl ? (buildAppUrl(webUrl, "/mark.svg") ?? undefined) : undefined),
+      logo: props.brand?.logo ?? appConfig.brand?.logo ?? buildAppUrl(webUrl, "/mark.svg"),
       tagline:
         props.brand?.tagline ??
         appConfig.brand?.tagline ??
@@ -286,9 +278,7 @@ export class EmailService extends BaseService<never, never> {
     return filename.endsWith(".json") ? filename : `${filename}.json`;
   }
 
-  private async readStoredEmailFile(filename: string): Promise<StoredEmail | null> {
-    if (!filename.endsWith(".json")) return null;
-
+  private async readStoredEmailFile(filename: string): Promise<StoredEmail> {
     const outputDirectory = this.resolveOutputDirectory();
     const filePath = path.join(outputDirectory, filename);
     const raw = await fs.readFile(filePath, "utf8");
@@ -310,40 +300,15 @@ export class EmailService extends BaseService<never, never> {
     };
   }
 
-  private async renderTemplatePayload(
-    template: EmailTemplate,
-    to: string | string[],
-    subject: string,
-    previewText: string,
-    from: string | undefined,
-    templateProps: Record<string, unknown>
-  ): Promise<EmailDeliveryPayload> {
-    const reactProps = { ...templateProps, previewText };
-    let html: string | undefined;
-
+  private async renderStoredHtml(react: ReturnType<typeof createElement>, templateId: string) {
     try {
-      // prerender supports Suspense — react-email components (Tailwind, Font)
-      // suspend during render, which renderToStaticMarkup cannot handle
-      const { prelude } = await prerender(createElement(template.react, reactProps));
-      html = await readableStreamToString(prelude);
+      // React Email components such as Tailwind can suspend during rendering.
+      const { prelude } = await prerender(react);
+      return await new Response(prelude).text();
     } catch (error) {
-      this.logger.warn(
-        { err: error, templateId: template.id },
-        "Failed to render email template HTML"
-      );
-      html = undefined;
+      this.logger.warn({ err: error, templateId }, "Failed to render email template HTML");
+      return undefined;
     }
-
-    return {
-      to,
-      templateId: template.id,
-      subject,
-      previewText,
-      from,
-      props: reactProps,
-      createdAt: new Date().toISOString(),
-      html,
-    };
   }
 
   private async deliverPayload(
@@ -545,14 +510,18 @@ export class EmailService extends BaseService<never, never> {
       subject;
     const reactProps = { ...mergedProps, previewText };
     const react = createElement(template.react, reactProps);
-    const payload = await this.renderTemplatePayload(
-      template,
+    const html =
+      this.mode === "store" ? await this.renderStoredHtml(react, template.id) : undefined;
+    const payload: EmailDeliveryPayload = {
       to,
+      templateId: template.id,
       subject,
       previewText,
       from,
-      mergedProps
-    );
+      props: reactProps,
+      createdAt: new Date().toISOString(),
+      html,
+    };
 
     return this.deliverPayload(payload, react);
   }
@@ -588,15 +557,7 @@ export class EmailService extends BaseService<never, never> {
   }
 
   async sendWaitlistConfirmation(email: string, overrideOptions?: OverrideOptions) {
-    return this.sendTemplate(
-      email,
-      "waitlistConfirmation",
-      {
-        email,
-        brand: this.brand,
-      },
-      overrideOptions
-    );
+    return this.sendBrandTemplate(email, "waitlistConfirmation", { email }, overrideOptions);
   }
 
   async sendSystemWaitlistNotification(email: string, overrideOptions?: OverrideOptions) {
@@ -608,15 +569,11 @@ export class EmailService extends BaseService<never, never> {
         ? this.experienceRegistry?.emailProfile(experience)?.systemNotificationEmail
         : undefined) ?? this.systemNotificationEmail;
     if (!recipient) return ok();
-    const url = buildAppUrl(origin.value, "/admin/waitlist") ?? undefined;
-    return this.sendTemplate(
+    const url = buildAppUrl(origin.value, "/admin/waitlist");
+    return this.sendBrandTemplate(
       recipient,
       "systemWaitlistNotification",
-      {
-        email,
-        url,
-        brand: this.brand,
-      },
+      { email, url },
       overrideOptions
     );
   }
@@ -642,15 +599,7 @@ export class EmailService extends BaseService<never, never> {
       return this.error("INTERNAL_SERVER_ERROR", "App web URL is not configured for email links");
     }
 
-    return this.sendTemplate(
-      email,
-      "waitlistInvite",
-      {
-        url,
-        brand: this.brand,
-      },
-      overrideOptions
-    );
+    return this.sendBrandTemplate(email, "waitlistInvite", { url }, overrideOptions);
   }
 
   async sendWaitlistUserInvite(
@@ -669,15 +618,10 @@ export class EmailService extends BaseService<never, never> {
       return this.error("INTERNAL_SERVER_ERROR", "App web URL is not configured for email links");
     }
 
-    return this.sendTemplate(
+    return this.sendBrandTemplate(
       email,
       "waitlistUserInvite",
-      {
-        url,
-        brand: this.brand,
-        inviter,
-        name,
-      },
+      { url, inviter, name },
       overrideOptions
     );
   }
@@ -690,42 +634,20 @@ export class EmailService extends BaseService<never, never> {
     url: string,
     overrideOptions?: OverrideOptions
   ) {
-    return this.sendTemplate(
+    return this.sendBrandTemplate(
       email,
       "organizationInvite",
-      {
-        url,
-        brand: this.brand,
-        organizationName,
-        inviterName,
-        role,
-      },
+      { url, organizationName, inviterName, role },
       overrideOptions
     );
   }
 
   async sendVerification(email: string, url: string, overrideOptions?: OverrideOptions) {
-    return this.sendTemplate(
-      email,
-      "verification",
-      {
-        url,
-        brand: this.brand,
-      },
-      overrideOptions
-    );
+    return this.sendBrandTemplate(email, "verification", { url }, overrideOptions);
   }
 
   async sendResetPassword(email: string, url: string, overrideOptions?: OverrideOptions) {
-    return this.sendTemplate(
-      email,
-      "passwordReset",
-      {
-        url,
-        brand: this.brand,
-      },
-      overrideOptions
-    );
+    return this.sendBrandTemplate(email, "passwordReset", { url }, overrideOptions);
   }
 
   async sendDeleteAccountVerification(
@@ -733,26 +655,6 @@ export class EmailService extends BaseService<never, never> {
     url: string,
     overrideOptions?: OverrideOptions
   ) {
-    return this.sendTemplate(
-      email,
-      "accountDeletion",
-      {
-        url,
-        brand: this.brand,
-      },
-      overrideOptions
-    );
+    return this.sendBrandTemplate(email, "accountDeletion", { url }, overrideOptions);
   }
-}
-
-async function readableStreamToString(stream: ReadableStream<Uint8Array>): Promise<string> {
-  const reader = stream.getReader();
-  const decoder = new TextDecoder();
-  let result = "";
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    result += decoder.decode(value, { stream: true });
-  }
-  return result + decoder.decode();
 }

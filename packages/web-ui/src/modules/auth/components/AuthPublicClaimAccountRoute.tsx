@@ -23,8 +23,6 @@ import { GoogleIcon } from "../../../icons/GoogleIcon";
 import { LinkedInIcon } from "../../../icons/LinkedInIcon";
 import { MicrosoftIcon } from "../../../icons/MicrosoftIcon";
 
-// TODO: review Form / Input usage
-
 export function AuthPublicClaimAccountRoute() {
   const { serverUrl, appUrl } = useAppConfig();
   const { t } = useTranslation();
@@ -116,7 +114,7 @@ export function AuthPublicClaimAccountRoute() {
       </Alert>
     );
   const claim = claimStatusQuery.data;
-  const hasClaimEmail = Boolean(claim?.claimedEmail);
+  const completionDisabled = busy !== "none" || !claim?.claimedEmail;
 
   const handleSubmit = (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -244,21 +242,21 @@ export function AuthPublicClaimAccountRoute() {
             <Button
               variant="outline"
               onPress={() => onLinkProvider("google")}
-              isDisabled={busy !== "none" || !hasClaimEmail || !claim}
+              isDisabled={completionDisabled}
             >
               <GoogleIcon className="h-4 w-4" /> Google
             </Button>
             <Button
               variant="outline"
               onPress={() => onLinkProvider("linkedin")}
-              isDisabled={busy !== "none" || !hasClaimEmail || !claim}
+              isDisabled={completionDisabled}
             >
               <LinkedInIcon className="h-4 w-4" /> LinkedIn
             </Button>
             <Button
               variant="outline"
               onPress={() => onLinkProvider("microsoft")}
-              isDisabled={busy !== "none" || !hasClaimEmail || !claim}
+              isDisabled={completionDisabled}
             >
               <MicrosoftIcon className="h-4 w-4" /> Microsoft
             </Button>
@@ -279,9 +277,7 @@ export function AuthPublicClaimAccountRoute() {
           </TextField>
           <Button
             onPress={onSetPassword}
-            isDisabled={
-              (!passwordCreated && !newPassword) || busy !== "none" || !hasClaimEmail || !claim
-            }
+            isDisabled={(!passwordCreated && !newPassword) || completionDisabled}
           >
             {busy === "password"
               ? t("web-ui:auth.claim.saving")

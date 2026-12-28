@@ -46,6 +46,18 @@ export function AppSidebarUser({ user, onSignOut, organizationSettingsPath }: Ap
 
   const menuLabel = t("web-ui:sidebar.user.account", { defaultValue: "User menu" });
   const itemId = (suffix: string): string => `${menuInstanceId}-${suffix}`;
+  const account = (nameColor: string) => (
+    <>
+      <Avatar size="sm" className="shrink-0 rounded-lg">
+        {image ? <Avatar.Image src={image} alt={name} /> : null}
+        <Avatar.Fallback className="rounded-lg">{initials}</Avatar.Fallback>
+      </Avatar>
+      <div className="grid min-w-0 flex-1 text-left text-sm leading-tight">
+        <span className={`truncate font-semibold ${nameColor}`}>{name}</span>
+        <span className="truncate text-xs text-default-600">{email}</span>
+      </div>
+    </>
+  );
 
   return (
     <SidebarMenu>
@@ -53,14 +65,7 @@ export function AppSidebarUser({ user, onSignOut, organizationSettingsPath }: Ap
         <Dropdown>
           <SidebarMenuButton asChild size="lg" className="w-full">
             <Dropdown.Trigger aria-label={menuLabel}>
-              <Avatar size="sm" className="shrink-0 rounded-lg">
-                {image ? <Avatar.Image src={image} alt={name} /> : null}
-                <Avatar.Fallback className="rounded-lg">{initials}</Avatar.Fallback>
-              </Avatar>
-              <div className="grid min-w-0 flex-1 text-left text-sm leading-tight">
-                <span className="truncate font-semibold text-surface-foreground">{name}</span>
-                <span className="truncate text-xs text-default-600">{email}</span>
-              </div>
+              {account("text-surface-foreground")}
               <ChevronsUpDown className="ml-auto size-4 shrink-0 text-default-500" />
             </Dropdown.Trigger>
           </SidebarMenuButton>
@@ -70,29 +75,9 @@ export function AppSidebarUser({ user, onSignOut, organizationSettingsPath }: Ap
             offset={16}
           >
             <div className="flex items-center gap-2 border-b border-default-200 px-3 py-2">
-              <Avatar size="sm" className="shrink-0 rounded-lg">
-                {image ? <Avatar.Image src={image} alt={name} /> : null}
-                <Avatar.Fallback className="rounded-lg">{initials}</Avatar.Fallback>
-              </Avatar>
-              <div className="grid min-w-0 flex-1 text-left text-sm leading-tight">
-                <span className="truncate font-semibold text-foreground">{name}</span>
-                <span className="truncate text-xs text-default-600">{email}</span>
-              </div>
+              {account("text-foreground")}
             </div>
             <Dropdown.Menu aria-label={menuLabel}>
-              {/* <Dropdown.Item
-                key="upgrade"
-                id={itemId("upgrade")}
-                textValue={t("web-ui:sidebar.user.upgradeToPro")}
-                onPress={() => navigate("/billing")}
-              >
-                <span className="flex items-center gap-2">
-                  <Sparkles className="size-4 shrink-0" />
-                  {t("web-ui:sidebar.user.upgradeToPro")}
-                </span>
-              </Dropdown.Item>
-              <Separator className="my-1" /> */}
-
               {isAdmin ? (
                 <Dropdown.Item
                   key="admin"

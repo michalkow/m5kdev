@@ -1,10 +1,7 @@
 import { Avatar, ProgressBar } from "@heroui/react";
 import { useAppConfig } from "@m5kdev/frontend/modules/app/hooks/useAppConfig";
 import { fileDisplayUrl } from "@m5kdev/frontend/modules/file/hooks/useS3DownloadUrl";
-import {
-  type FileUploadScope,
-  useS3Upload,
-} from "@m5kdev/frontend/modules/file/hooks/useS3Upload";
+import { type FileUploadScope, useS3Upload } from "@m5kdev/frontend/modules/file/hooks/useS3Upload";
 import { Edit2, User } from "lucide-react";
 import { type ChangeEvent, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -145,7 +142,7 @@ export function AvatarUpload({
         <CropDialog
           open={showCropDialog}
           onOpenChange={setShowCropDialog}
-          imageUrl={previewUrl ?? displayUrl}
+          imageUrl={displayUrl}
           onCropComplete={handleCropComplete}
           onCancel={removeFile}
           isLoading={status === "uploading"}

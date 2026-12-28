@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { querySchema } from "../schemas/query.schema";
+import { queryListOutput, querySchema } from "../schemas/query.schema";
 
 export const tagSchema = z.object({
   id: z.string(),
@@ -27,10 +27,7 @@ export const taggingSchema = z.object({
 
 export const tagListInputSchema = querySchema;
 
-export const tagListOutputSchema = z.object({
-  rows: z.array(tagSchema),
-  total: z.number(),
-});
+export const tagListOutputSchema = queryListOutput(tagSchema);
 
 export const tagListSchema = z.object({
   assignableTo: z.string().optional(),

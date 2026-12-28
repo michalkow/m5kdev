@@ -7,10 +7,10 @@ import type { ReactElement, ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 import type { BeforeSignUp } from "../auth.signup";
+import { WaitlistCodeStatus } from "../internal/WaitlistCodeStatus";
 import { AuthPublicProviders } from "./AuthPublicProviders";
 import { AuthPublicSignupForm } from "./AuthPublicSignupFormRoute";
 import { AuthPublicWaitlistCard } from "./AuthPublicWaitlistCard";
-import { AuthPublicWaitlistCodeValidation } from "./AuthPublicWaitlistCodeValidation";
 
 export interface AuthPublicSignupRouteProps {
   beforeSignUp?: BeforeSignUp;
@@ -33,7 +33,6 @@ export function AuthPublicSignupRoute({
   const [email] = useQueryState("email");
   const [trialPriceId] = useQueryState("price");
 
-  const hasWaitlist = waitlist;
   const hasInvitation = !!invitation;
 
   const trpc = useAppTRPC<BackendTRPCRouter>();
@@ -48,20 +47,21 @@ export function AuthPublicSignupRoute({
     )
   );
 
+  // With both parameters the invitation gates signup. The code only supplies a status.
+  const loadingInvitation = hasInvitation && invitationPending;
+  const showCodeStatus =
+    waitlist && !!code && !(hasInvitation && (invitationPending || invitationError));
+  const requiresValidCode = showCodeStatus && !hasInvitation;
   const waitlistQuery = useQuery(
     trpc.auth.validateWaitlistCode.queryOptions(
       { code: code ?? "", experienceFlow: experienceFlow ?? undefined },
-      { enabled: hasWaitlist && !!code && !hasInvitation }
+      { enabled: showCodeStatus }
     )
   );
-  const pending =
-    (hasInvitation && invitationPending) ||
-    (hasWaitlist && !!code && !hasInvitation && waitlistQuery.isPending);
+  const pending = loadingInvitation || (requiresValidCode && waitlistQuery.isPending);
   const invalid =
     invitationError ||
-    (hasWaitlist &&
-      code &&
-      !hasInvitation &&
+    (requiresValidCode &&
       (waitlistQuery.error || (waitlistQuery.data && waitlistQuery.data.status !== "VALID")));
   if (pending || invalid)
     return (
@@ -94,7 +94,7 @@ export function AuthPublicSignupRoute({
           </Alert.Content>
         </Alert>
       )}
-      {hasWaitlist && !code && !hasInvitation ? (
+      {waitlist && !code && !hasInvitation ? (
         <AuthPublicWaitlistCard />
       ) : (
         <Card>
@@ -104,8 +104,12 @@ export function AuthPublicSignupRoute({
           </Card.Header>
           <Card.Content>
             <div className="grid gap-6">
-              {hasWaitlist && code && (
-                <AuthPublicWaitlistCodeValidation code={code} experienceFlow={experienceFlow} />
+              {showCodeStatus && (
+                <WaitlistCodeStatus
+                  status={waitlistQuery.data?.status}
+                  isLoading={waitlistQuery.isLoading}
+                  error={waitlistQuery.error}
+                />
               )}
               <AuthPublicProviders
                 providers={providers}
@@ -120,7 +124,7 @@ export function AuthPublicSignupRoute({
                 code={code}
                 invitation={invitation}
                 email={email}
-                waitlist={hasWaitlist}
+                waitlist={waitlist}
                 trialPriceId={trialPriceId}
                 experienceFlow={experienceFlow}
                 beforeSignUp={beforeSignUp}

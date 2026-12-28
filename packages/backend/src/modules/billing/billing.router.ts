@@ -4,6 +4,10 @@ import { checkoutReturnInputSchema, checkoutStartInputSchema } from "./billing.c
 import { portalReturnInputSchema, portalStartInputSchema } from "./billing.portal";
 import type { BillingService } from "./billing.service";
 
+function browserContext(req: AuthRequest, user: NonNullable<AuthRequest["user"]>) {
+  return { user, session: req.session, experience: req.experience, req };
+}
+
 export function createBillingRouter(
   authMiddleware: AuthMiddleware,
   service: BillingService
@@ -18,12 +22,7 @@ export function createBillingRouter(
     const input = checkoutStartInputSchema.safeParse({ priceId, returnPath: req.query.returnPath });
     if (!input.success) return res.status(400).json({ message: "Invalid Checkout request" });
     if (!req.user) return res.status(401).json({ message: "Unauthorized" });
-    const session = await service.startCheckout(input.data, {
-      user: req.user,
-      session: req.session,
-      experience: req.experience,
-      req,
-    });
+    const session = await service.startCheckout(input.data, browserContext(req, req.user));
     if (session.isErr()) {
       const status = session.error.getHTTPStatusCode();
       return res.status(status).json({ message: session.error.message });
@@ -36,12 +35,7 @@ export function createBillingRouter(
     if (!req.user) return res.status(401).json({ message: "Unauthorized" });
     const input = portalStartInputSchema.safeParse(req.query);
     if (!input.success) return res.status(400).json({ message: "Invalid Portal request" });
-    const portal = await service.startPortal(input.data, {
-      user: req.user,
-      session: req.session,
-      experience: req.experience,
-      req,
-    });
+    const portal = await service.startPortal(input.data, browserContext(req, req.user));
     if (portal.isErr())
       return res.status(portal.error.getHTTPStatusCode()).json({ message: portal.error.message });
     return res.redirect(portal.value.url);
@@ -54,12 +48,7 @@ export function createBillingRouter(
       return res
         .status(400)
         .json({ message: "Invalid billing link. Reopen Billing from the original website." });
-    const result = await service.completePortal(input.data, {
-      user: req.user,
-      session: req.session,
-      experience: req.experience,
-      req,
-    });
+    const result = await service.completePortal(input.data, browserContext(req, req.user));
     if (result.isErr())
       return res.status(result.error.getHTTPStatusCode()).json({ message: result.error.message });
     return res.redirect(result.value.url);
@@ -75,12 +64,7 @@ export function createBillingRouter(
           .json({ message: "Invalid billing link. Reopen Billing from the original website." });
       const result = await service.completeCheckout(
         { ...input.data, kind },
-        {
-          user: req.user,
-          session: req.session,
-          experience: req.experience,
-          req,
-        }
+        browserContext(req, req.user)
       );
       if (result.isErr())
         return res.status(result.error.getHTTPStatusCode()).json({ message: result.error.message });

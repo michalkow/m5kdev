@@ -1,8 +1,7 @@
-import { Label, ListBox, Select, toast } from "@heroui/react";
-import type { AuthLocaleDefinition } from "@m5kdev/commons/modules/auth/auth.locale";
+import { toast } from "@heroui/react";
 import { useAppConfig } from "@m5kdev/frontend/modules/app/hooks/useAppConfig";
-import type { Key } from "@react-types/shared";
 import { useTranslation } from "react-i18next";
+import { LocaleSelect } from "../internal/LocaleSelect";
 
 export interface AuthPublicLocaleSwitcherProps {
   value: string;
@@ -15,10 +14,10 @@ export function AuthPublicLocaleSwitcher({ value, onChange }: AuthPublicLocaleSw
 
   if (!locales || locales.locales.length <= 1) return null;
 
-  const handleSelectionChange = (key: Key | null): void => {
-    if (key === null || String(key) === value) return;
+  const handleSelectionChange = (next: string): void => {
+    if (next === value) return;
 
-    void Promise.resolve(onChange(String(key)))
+    void Promise.resolve(onChange(next))
       .then(() => {
         toast.success(t("web-ui:locale.updated"));
       })
@@ -30,31 +29,12 @@ export function AuthPublicLocaleSwitcher({ value, onChange }: AuthPublicLocaleSw
   };
 
   return (
-    <Select
-      aria-label={t("web-ui:locale.label")}
-      selectedKey={value}
-      onSelectionChange={handleSelectionChange}
+    <LocaleSelect
+      locales={locales.locales}
+      label={t("web-ui:locale.label")}
+      value={value}
+      onChange={handleSelectionChange}
       className="min-w-36"
-    >
-      <Select.Trigger>
-        <Select.Value />
-        <Select.Indicator />
-      </Select.Trigger>
-      <Select.Popover>
-        <ListBox>
-          {locales.locales.map((localeOption: AuthLocaleDefinition) => {
-            const label = t(`web-ui:locale.name.${localeOption.code}`, {
-              defaultValue: localeOption.displayName,
-            });
-            return (
-              <ListBox.Item key={localeOption.code} id={localeOption.code} textValue={label}>
-                <Label>{label}</Label>
-                <ListBox.ItemIndicator />
-              </ListBox.Item>
-            );
-          })}
-        </ListBox>
-      </Select.Popover>
-    </Select>
+    />
   );
 }

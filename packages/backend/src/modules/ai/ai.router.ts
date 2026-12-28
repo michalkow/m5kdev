@@ -4,7 +4,6 @@ import express, { type Response, type Router } from "express";
 import { captureServerError, ServerError } from "../../utils/errors";
 import type { AuthMiddleware, AuthRequest } from "../auth/auth.middleware";
 import { createActorFromContext } from "../base/base.actor";
-import type { ServerResult } from "../base/base.dto";
 import { AIAllowanceExceededError } from "./ai.allowances";
 import type { AIService } from "./ai.service";
 
@@ -16,11 +15,6 @@ function captureRouteError(err: unknown, context: Record<string, unknown>): void
       context,
     })
   );
-}
-
-function resultStatus(result: ServerResult<unknown>): number {
-  if (result.isOk()) return 200;
-  return result.error.getHTTPStatusCode();
 }
 
 export interface CreateAiConversationRouterOptions {
@@ -58,7 +52,9 @@ export function createAiConversationRouter({
           threadId,
         });
         if (result.isErr()) {
-          return res.status(resultStatus(result)).json({ message: result.error.message });
+          return res
+            .status(result.error.getHTTPStatusCode())
+            .json({ message: result.error.message });
         }
         return res.json(result.value);
       } catch (err: unknown) {
@@ -101,7 +97,7 @@ export function createAiConversationRouter({
       });
       if (result.isErr()) {
         const error = result.error;
-        return res.status(resultStatus(result)).json({
+        return res.status(error.getHTTPStatusCode()).json({
           message: error.message,
           ...(error instanceof AIAllowanceExceededError ? { code: "AI_ALLOWANCE_EXCEEDED" } : {}),
         });

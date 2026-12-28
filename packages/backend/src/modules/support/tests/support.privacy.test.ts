@@ -1,3 +1,4 @@
+import { eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { createServiceActor } from "../../../base/base.actor";
 import { createServerEventBus } from "../../../base/server-event";
@@ -116,6 +117,11 @@ it("keeps grace-period staff access but invalidates autonomous work across Close
       ctx("staff", "admin")
     );
     if (reply.isErr()) throw reply.error;
+    const [queued] = await orm
+      .select()
+      .from(tables.supportWork)
+      .where(eq(tables.supportWork.messageId, reply.value.id));
+    expect(queued).toMatchObject({ purpose: "outbound", state: "queued" });
     // Auth remains authoritative even if Support was temporarily omitted at Close/Restore.
     const closed = await auth.closeUser({ email: "user@local.test" }, ctx("user"));
     if (closed.isErr()) throw closed.error;
@@ -126,7 +132,12 @@ it("keeps grace-period staff access but invalidates autonomous work across Close
     );
     const restored = await auth.restoreUser({ id: "user" }, ctx("staff", "admin"));
     if (restored.isErr()) throw restored.error;
-    await support.processWork();
+    (await support.processWork())._unsafeUnwrap();
+    const [cancelled] = await orm
+      .select()
+      .from(tables.supportWork)
+      .where(eq(tables.supportWork.id, queued.id));
+    expect(cancelled).toMatchObject({ state: "cancelled", error: "source-changed" });
     expect(calls).toBe(0);
     const view = await support.getCase({ id: created.value.id }, ctx("user"));
     if (view.isErr()) throw view.error;

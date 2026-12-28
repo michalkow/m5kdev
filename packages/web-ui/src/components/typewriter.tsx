@@ -29,22 +29,14 @@ export function Typewriter({
   );
 }
 
-interface CyclingTypewriterProps
-  extends Omit<React.ComponentProps<typeof TypewriterEffect>, "words"> {
+interface CyclingTypewriterProps extends Omit<TypewriterProps, "words"> {
   wordSets: string[][];
-  wordClass?: string;
-  highlightClass?: string;
-  highlightIndex?: number;
   displayDuration?: number;
   cycleDelay?: number;
 }
 
 export function CyclingTypewriter({
   wordSets,
-  wordClass = "dark:text-neutral-300",
-  highlightClass = "text-green-500 dark:text-green-500",
-  cursorClassName = "bg-green-500 dark:bg-green-500",
-  highlightIndex,
   displayDuration = 3000,
   cycleDelay = 500,
   ...props
@@ -74,17 +66,5 @@ export function CyclingTypewriter({
   if (wordSets.length === 0) return null;
 
   const currentWords = wordSets[currentIndex];
-  const position = highlightIndex ?? currentWords.length - 1;
-
-  return (
-    <TypewriterEffect
-      {...props}
-      key={currentIndex}
-      words={currentWords.map((text, index) => ({
-        text,
-        className: index === position ? highlightClass : wordClass,
-      }))}
-      cursorClassName={cursorClassName}
-    />
-  );
+  return <Typewriter {...props} key={currentIndex} words={currentWords} />;
 }

@@ -2,7 +2,7 @@ import type { QueryFilter } from "@m5kdev/commons/modules/schemas/query.schema";
 import { queryFiltersToMatch } from "@m5kdev/commons/modules/schemas/queryMatch";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import { drizzle } from "drizzle-orm/node-postgres";
-import { boolean, integer, pgSchema, text, timestamp } from "drizzle-orm/pg-core";
+import { boolean, integer, jsonb, pgSchema, text, timestamp } from "drizzle-orm/pg-core";
 import { createTestPool } from "../test/postgresql";
 import { BaseTableRepository } from "./base.repository";
 
@@ -17,6 +17,7 @@ const matchItems = pgSchema(testSchema).table("match_items", {
   startsAt: timestamp("starts_at", { withTimezone: true }).notNull(),
   endsAt: timestamp("ends_at", { withTimezone: true }),
   tags: text("tags").array().notNull(),
+  labels: jsonb("labels").$type<string[]>().notNull(),
   memberId: text("member_id").notNull(),
   deletedAt: timestamp("deleted_at", { withTimezone: true }),
 });
@@ -111,6 +112,7 @@ describe("BaseTableRepository matchList / matchFind", () => {
         starts_at TIMESTAMPTZ NOT NULL,
         ends_at TIMESTAMPTZ,
         tags TEXT[] NOT NULL,
+        labels JSONB NOT NULL,
         member_id TEXT NOT NULL,
         deleted_at TIMESTAMPTZ
       );
@@ -127,6 +129,7 @@ describe("BaseTableRepository matchList / matchFind", () => {
         startsAt: new Date("2026-01-01T00:00:00.000Z"),
         endsAt: new Date("2026-01-31T00:00:00.000Z"),
         tags: ["red", "blue"],
+        labels: ["red", "blue", "extra"],
         memberId: "m1",
       },
       {
@@ -139,6 +142,7 @@ describe("BaseTableRepository matchList / matchFind", () => {
         startsAt: new Date("2026-02-01T00:00:00.000Z"),
         endsAt: new Date("2026-02-28T00:00:00.000Z"),
         tags: ["red"],
+        labels: ["red"],
         memberId: "m2",
       },
       {
@@ -151,6 +155,7 @@ describe("BaseTableRepository matchList / matchFind", () => {
         startsAt: new Date("2026-01-20T00:00:00.000Z"),
         endsAt: null,
         tags: [],
+        labels: ["blue"],
         memberId: "m1",
       },
       {
@@ -163,6 +168,7 @@ describe("BaseTableRepository matchList / matchFind", () => {
         startsAt: new Date("2026-03-01T00:00:00.000Z"),
         endsAt: new Date("2026-03-10T00:00:00.000Z"),
         tags: ["green"],
+        labels: ["red", "blue"],
         memberId: "m1",
         deletedAt: new Date("2026-04-01T00:00:00.000Z"),
       },
@@ -176,6 +182,7 @@ describe("BaseTableRepository matchList / matchFind", () => {
         startsAt: new Date("2026-06-01T00:00:00.000Z"),
         endsAt: new Date("2026-06-02T00:00:00.000Z"),
         tags: ["solo"],
+        labels: [],
         memberId: "m3",
       },
     ]);
@@ -269,14 +276,11 @@ describe("BaseTableRepository matchList / matchFind", () => {
   it("ANDs field keys with a sibling $or group", async () => {
     const result = await repo.matchList({
       match: {
-        memberId: "m1",
-        $or: [{ status: "draft" }, { featured: true }],
+        memberId: { $ne: "m3" },
+        $or: [{ status: "draft" }, { age: { $gt: 18 } }],
       },
     });
-    expect(result.isOk()).toBe(true);
-    if (result.isOk()) {
-      expect(rowIds(result.value)).toEqual(["a", "c"]);
-    }
+    expect(rowIds(result._unsafeUnwrap())).toEqual(["a", "b"]);
   });
 
   it("negates a field operator map and a whole QueryMatch", async () => {
@@ -298,12 +302,8 @@ describe("BaseTableRepository matchList / matchFind", () => {
     });
     const malformed = await repo.matchList({ match: { age: { $in: 18 } } as never });
 
-    expect(unknownColumn.isErr()).toBe(true);
-    expect(unknownOp.isErr()).toBe(true);
-    expect(unknownBoolean.isErr()).toBe(true);
-    expect(malformed.isErr()).toBe(true);
-    if (unknownColumn.isErr()) {
-      expect(unknownColumn.error.code).toBe("BAD_REQUEST");
+    for (const result of [unknownColumn, unknownOp, unknownBoolean, malformed]) {
+      expect(result._unsafeUnwrapErr().code).toBe("BAD_REQUEST");
     }
   });
 
@@ -341,18 +341,64 @@ describe("BaseTableRepository matchList / matchFind", () => {
     }
   });
 
-  it("treats empty $in as matching no rows and does not rewrite json $in to $oneOf", async () => {
+  it("matches no rows for empty $in and keeps native array $in distinct from $oneOf", async () => {
     const emptyIn = await repo.matchList({ match: { age: { $in: [] } } });
-    const jsonIn = await repo.matchList({ match: { tags: { $in: ["red"] } } });
-    const jsonOneOf = await repo.matchList({ match: { tags: { $oneOf: ["red"] } } });
-    expect(emptyIn.isOk()).toBe(true);
-    expect(jsonIn.isOk()).toBe(true);
-    expect(jsonOneOf.isOk()).toBe(true);
-    if (emptyIn.isOk() && jsonIn.isOk() && jsonOneOf.isOk()) {
-      expect(rowIds(emptyIn.value)).toEqual([]);
-      expect(rowIds(jsonIn.value)).toEqual([]);
-      expect(rowIds(jsonOneOf.value)).toEqual(["a", "b"]);
-    }
+    const arrayIn = await repo.matchList({ match: { tags: { $in: ["red"] } } });
+    const overlap = await repo.matchList({ match: { tags: { $oneOf: ["red"] } } });
+
+    expect(rowIds(emptyIn._unsafeUnwrap())).toEqual([]);
+    expect(rowIds(arrayIn._unsafeUnwrap())).toEqual([]);
+    expect(rowIds(overlap._unsafeUnwrap())).toEqual(["a", "b"]);
+  });
+
+  it("distinguishes scalar $in, any label and all labels for JSONB arrays", async () => {
+    const scalar = await repo.matchList({ match: { labels: { $in: ["red"] } } });
+    const anyLabel = await repo.matchList({ match: { labels: { $oneOf: ["red", "blue"] } } });
+    const allLabels = await repo.matchList({ match: { labels: { $eq: ["red", "blue"] } } });
+
+    expect(rowIds(scalar._unsafeUnwrap())).toEqual([]);
+    expect(rowIds(anyLabel._unsafeUnwrap())).toEqual(["a", "b", "c"]);
+    expect(rowIds(allLabels._unsafeUnwrap())).toEqual(["a"]);
+  });
+
+  it("applies caller conditions and projections to pages, counts and first rows", async () => {
+    const options = () => {
+      const conditions = repo.getConditionBuilder(matchItems);
+      conditions.applyFilters({ filters: [PUBLISHED_EQUALS] });
+      return { conditions, columns: ["id"] as const };
+    };
+    const list = { filters: [AGE_GREATER_THAN] };
+    const match = { match: { age: { $greater_than: 18 } } };
+    const page = { rows: [{ id: "a" }], total: 1 };
+
+    expect((await repo.queryList(list, options()))._unsafeUnwrap()).toEqual(page);
+    expect((await repo.matchList(match, options()))._unsafeUnwrap()).toEqual(page);
+    expect((await repo.queryFind(list, options()))._unsafeUnwrap()).toEqual({ id: "a" });
+    expect((await repo.matchFind(match, options()))._unsafeUnwrap()).toEqual({ id: "a" });
+    expect((await repo.findById("a", undefined, ["id"]))._unsafeUnwrap()).toEqual({ id: "a" });
+  });
+
+  it("reports missing single updates and skips missing rows in sequential batch updates", async () => {
+    await orm.transaction(async (tx) => {
+      const missing = { id: "missing", age: 0 };
+      expect((await repo.update(missing, tx))._unsafeUnwrapErr().code).toBe("NOT_FOUND");
+      expect((await repo.updateMany([], tx))._unsafeUnwrap()).toEqual([]);
+
+      const source = (await repo.findById("a", tx))._unsafeUnwrap();
+      if (!source) throw new Error("Missing fixture row");
+      const id = "temporary";
+      (await repo.create({ ...source, id }, tx))._unsafeUnwrap();
+      const batch = await repo.updateMany([{ id, age: 20 }, missing, { id, age: 22 }], tx);
+      expect(batch._unsafeUnwrap()).toMatchObject([
+        { id, age: 20 },
+        { id, age: 22 },
+      ]);
+      expect((await repo.update({ id, age: 23 }, tx))._unsafeUnwrap()).toMatchObject({
+        id,
+        age: 23,
+      });
+      (await repo.deleteById(id, tx))._unsafeUnwrap();
+    });
   });
 
   it("includes soft-deleted rows only when showDeleted is set", async () => {

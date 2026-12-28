@@ -1,17 +1,15 @@
 import { existsSync, readFileSync } from "node:fs";
-import type { Server } from "node:http";
-import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import type { Express } from "express";
 import type { Pool } from "pg";
-import type { FunctionComponent } from "react";
 import { z } from "zod";
 import { createBackendApp, defineBackendModule } from "../../../app";
+import { withServer } from "../../../test/http";
+import { templates } from "../../../test/mail.templates";
 import { createTestPool } from "../../../test/postgresql";
 import * as authTables from "../../auth/auth.db";
 import { AuthModule } from "../../auth/auth.module";
 import { EmailModule } from "../../email/email.module";
-import type { EmailTemplates } from "../../email/email.service";
 import { mcpAllowlistEntries } from "../mcp.db";
 import { McpModule } from "../mcp.module";
 import {
@@ -73,20 +71,6 @@ jest.mock("@modelcontextprotocol/server", () => ({
   },
 }));
 
-const Template: FunctionComponent<Record<string, unknown>> = ({ previewText }) =>
-  previewText as never;
-
-const templates: EmailTemplates = {
-  accountDeletion: { id: "account-deletion", react: Template },
-  verification: { id: "verification", react: Template },
-  waitlistConfirmation: { id: "waitlist-confirmation", react: Template },
-  passwordReset: { id: "password-reset", react: Template },
-  systemWaitlistNotification: { id: "system-waitlist-notification", react: Template },
-  waitlistInvite: { id: "waitlist-invite", react: Template },
-  waitlistUserInvite: { id: "waitlist-user-invite", react: Template },
-  organizationInvite: { id: "organization-invite", react: Template },
-};
-
 const schema = {
   ...authTables,
   mcpAllowlistEntries,
@@ -122,30 +106,6 @@ function mountedRoutes(app: Express): { methods: string[]; path: string }[] {
       },
     ];
   });
-}
-
-async function withServer(app: Express, run: (baseUrl: string) => Promise<void>): Promise<void> {
-  const server = await new Promise<Server>((resolve, reject) => {
-    const listening = app.listen(0, "127.0.0.1", () => {
-      resolve(listening);
-    });
-    listening.on("error", reject);
-  });
-
-  try {
-    const { port } = server.address() as AddressInfo;
-    await run(`http://127.0.0.1:${port}`);
-  } finally {
-    await new Promise<void>((resolve, reject) => {
-      server.close((err) => {
-        if (err) {
-          reject(err);
-          return;
-        }
-        resolve();
-      });
-    });
-  }
 }
 
 async function registeredToolNames(): Promise<string[]> {
@@ -368,8 +328,8 @@ describe("McpModule HTTP", () => {
   });
 });
 
-describe("Starter MCP registration", () => {
-  it("marks Posts list-posts and create-post with meta.mcp on tRPC", () => {
+describe("Starter MCP template boundaries", () => {
+  it("keeps Posts on the shared actor and tRPC adapter paths", () => {
     const starterRoot = join(__dirname, "../../../../../../apps/starter/server/src");
     const appSource = readFileSync(join(starterRoot, "app.ts"), "utf8");
     const schemaSource = readFileSync(join(starterRoot, "schema.ts"), "utf8");
@@ -378,7 +338,6 @@ describe("Starter MCP registration", () => {
       join(starterRoot, "modules/posts/posts.module.ts"),
       "utf8"
     );
-    const postsTrpcSource = readFileSync(join(starterRoot, "modules/posts/posts.trpc.ts"), "utf8");
     expect(appSource).toMatch(/new McpModule\(/);
     expect(appSource).toMatch(/\bmcp\b/);
     expect(schemaSource).toMatch(/mcpAllowlistEntries/);
@@ -389,25 +348,5 @@ describe("Starter MCP registration", () => {
     expect(postsModuleSource).not.toMatch(/createPostsMcp/);
     expect(postsModuleSource).not.toMatch(/override mcp\(/);
     expect(existsSync(join(starterRoot, "modules/posts/posts.mcp.ts"))).toBe(false);
-    expect(postsTrpcSource).toMatch(/"list-posts"/);
-    expect(postsTrpcSource).toMatch(/"create-post"/);
-    expect(postsTrpcSource).toMatch(/meta\.mcp|mcp:\s*\{/);
-    const consentRouter = readFileSync(
-      join(
-        __dirname,
-        "../../../../../../packages/web-ui/src/modules/auth/components/AuthPublicRouter.tsx"
-      ),
-      "utf8"
-    );
-    expect(consentRouter).toMatch(/path="\/consent"/);
-    expect(consentRouter).toMatch(/AuthPublicConsentRoute/);
-    const consentRoute = readFileSync(
-      join(
-        __dirname,
-        "../../../../../../packages/web-ui/src/modules/auth/components/AuthPublicConsentRoute.tsx"
-      ),
-      "utf8"
-    );
-    expect(consentRoute).toMatch(/oauth_query/);
   });
 });

@@ -41,13 +41,8 @@ export function useReference() {
     ]);
   const refresh = () =>
     Promise.all([
-      queryClient.invalidateQueries(
-        trpc.billing.getActiveSubscription.queryFilter({ organizationId })
-      ),
+      refreshSubscription(),
       queryClient.invalidateQueries(trpc.billing.getEntitlements.queryFilter({ organizationId })),
-      queryClient.invalidateQueries(
-        trpc.billing.getOrganizationAccess.queryFilter({ organizationId })
-      ),
     ]);
   return {
     preferences: preferences.data,

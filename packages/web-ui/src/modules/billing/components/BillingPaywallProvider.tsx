@@ -54,18 +54,11 @@ export function BillingPaywallProvider({
   );
 }
 
-function isUserRoleAdmin(user: unknown): boolean {
-  if (typeof user !== "object" || user === null || !("role" in user)) {
-    return false;
-  }
-  return user.role === "admin";
-}
-
 function BillingPaywallChrome(): ReactNode {
   const { t } = useTranslation("web-ui");
   const { data: session } = useSession();
   const isImpersonating = Boolean(session?.session?.impersonatedBy);
-  const showAdminLink = isUserRoleAdmin(session?.user) && !isImpersonating;
+  const showAdminLink = session?.user.role === "admin" && !isImpersonating;
 
   return (
     <div>

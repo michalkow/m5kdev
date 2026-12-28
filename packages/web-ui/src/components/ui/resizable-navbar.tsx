@@ -25,17 +25,6 @@ interface NavItemsProps {
   onItemClick?: () => void;
 }
 
-interface MobileNavProps {
-  children: React.ReactNode;
-  className?: string;
-  visible?: boolean;
-}
-
-interface MobileNavHeaderProps {
-  children: React.ReactNode;
-  className?: string;
-}
-
 interface MobileNavMenuProps {
   children: React.ReactNode;
   className?: string;
@@ -60,11 +49,7 @@ export const Navbar = ({ children, className }: NavbarProps) => {
   });
 
   return (
-    <motion.div
-      ref={ref}
-      // IMPORTANT: Change this to class of `fixed` if you want the navbar to be fixed
-      className={cn("fixed inset-x-0 top-8 z-100 w-full", className)}
-    >
+    <motion.div ref={ref} className={cn("fixed inset-x-0 top-8 z-100 w-full", className)}>
       {React.Children.map(children, (child) =>
         React.isValidElement(child)
           ? React.cloneElement(child as React.ReactElement<{ visible?: boolean }>, { visible })
@@ -136,7 +121,7 @@ export const NavItems = ({ items, className, onItemClick }: NavItemsProps) => {
   );
 };
 
-export const MobileNav = ({ children, className, visible }: MobileNavProps) => {
+export const MobileNav = ({ children, className, visible }: NavBodyProps) => {
   return (
     <motion.div
       animate={{
@@ -166,7 +151,7 @@ export const MobileNav = ({ children, className, visible }: MobileNavProps) => {
   );
 };
 
-export const MobileNavHeader = ({ children, className }: MobileNavHeaderProps) => {
+export const MobileNavHeader = ({ children, className }: NavbarProps) => {
   return (
     <div className={cn("flex w-full flex-row items-center justify-between", className)}>
       {children}

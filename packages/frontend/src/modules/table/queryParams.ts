@@ -1,10 +1,6 @@
 import type { QueryFilter, QueryFilters } from "@m5kdev/commons/modules/schemas/query.schema";
-import { filterSchema, filtersSchema } from "@m5kdev/commons/modules/schemas/query.schema";
+import { filterSchema } from "@m5kdev/commons/modules/schemas/query.schema";
 import type { GroupingState, PaginationState, SortingState, Updater } from "@tanstack/react-table";
-import { z } from "zod";
-
-/** Each row: [columnId, type, method, value, valueTo?, endColumnId?] - validated after parse */
-const filtersRawSchema = z.array(z.array(z.string()).min(4).max(6));
 
 /** Escape `\`, `|`, `;` so we can split filters without JSON quotes/brackets. */
 function escapeFilterField(raw: string): string {
@@ -31,10 +27,7 @@ function unescapeFilterField(encoded: string): string {
 /**
  * Split on `delimiter` only when not escaped as `\` + delimiter.
  */
-function splitByEscapedDelimiter(s: string, delimiter: string): string[] {
-  if (delimiter.length !== 1) {
-    throw new Error("splitByEscapedDelimiter expects a single-character delimiter");
-  }
+function splitByEscapedDelimiter(s: string, delimiter: ";" | "|"): string[] {
   const parts: string[] = [];
   let buf = "";
   for (let i = 0; i < s.length; i++) {
@@ -56,9 +49,6 @@ function splitByEscapedDelimiter(s: string, delimiter: string): string[] {
 }
 
 export function serializeFiltersParam(rows: string[][]): string {
-  if (rows.length === 0) {
-    return "";
-  }
   return rows.map((row) => row.map(escapeFilterField).join("|")).join(";");
 }
 
@@ -70,16 +60,12 @@ export function parseFiltersParam(value: string): string[][] | null {
   const rowStrings = splitByEscapedDelimiter(trimmed, ";");
   const rows: string[][] = [];
   for (const row of rowStrings) {
-    if (row === "") {
-      continue;
-    }
     const fields = splitByEscapedDelimiter(row, "|");
     if (fields.length >= 4 && fields.length <= 6) {
       rows.push(fields);
     }
   }
-  const parsed = filtersRawSchema.safeParse(rows);
-  return parsed.success ? parsed.data : null;
+  return rows;
 }
 
 const NULLISH_METHODS: ReadonlySet<QueryFilter["method"]> = new Set([
@@ -93,24 +79,12 @@ function encodeFilterValue(filter: QueryFilter): string {
   if (NULLISH_METHODS.has(filter.method)) {
     return typeof filter.value === "string" ? filter.value : "";
   }
-  const { type, method, value } = filter;
-  switch (type) {
-    case "number":
-      return String(value as number);
-    case "boolean":
-      return (value as boolean) ? "true" : "false";
-    case "enum":
-    case "jsonArray":
-      if (method === "oneOf" && Array.isArray(value)) {
-        return JSON.stringify(value);
-      }
-      if (Array.isArray(value)) {
-        return JSON.stringify(value);
-      }
-      return String(value);
-    default:
-      return String(value);
+  const { type, value } = filter;
+  if (type === "boolean") return value ? "true" : "false";
+  if ((type === "enum" || type === "jsonArray") && Array.isArray(value)) {
+    return JSON.stringify(value);
   }
+  return String(value);
 }
 
 function decodeFilterValue(
@@ -157,20 +131,9 @@ function decodeFilterValue(
 /** Builds URL tuple; omits optional tails when unused (endColumnId requires valueTo slot - may be ""). */
 export function encodeFilterToTuple(filter: QueryFilter): string[] {
   const tuple: string[] = [filter.columnId, filter.type, filter.method, encodeFilterValue(filter)];
-  const hasValueTo = filter.valueTo != null && filter.valueTo !== "";
-  const hasEndColumnId = filter.endColumnId != null && filter.endColumnId !== "";
-
-  if (hasValueTo && filter.valueTo != null) {
-    tuple.push(filter.valueTo);
-  }
-
-  if (hasEndColumnId && filter.endColumnId != null) {
-    if (!hasValueTo) {
-      tuple.push("");
-    }
-    tuple.push(filter.endColumnId);
-  }
-
+  const { valueTo, endColumnId } = filter;
+  if (valueTo || endColumnId) tuple.push(valueTo ?? "");
+  if (endColumnId) tuple.push(endColumnId);
   return tuple;
 }
 
@@ -210,11 +173,9 @@ export function decodeTupleToFilter(parts: readonly string[]): QueryFilter | nul
 }
 
 export function decodeFilterTuples(rows: readonly string[][]): QueryFilters {
-  const decoded = rows
+  return rows
     .map((row) => decodeTupleToFilter(row))
     .filter((filter): filter is QueryFilter => filter != null);
-  const parsed = filtersSchema.safeParse(decoded);
-  return parsed.success ? parsed.data : [];
 }
 
 export type Order = "asc" | "desc";

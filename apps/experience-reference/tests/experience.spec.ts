@@ -113,6 +113,7 @@ test("one compiled artifact preserves selected product before authentication and
   await expect(page.getByTestId("brand")).toHaveText("Partner Reports");
   await expect(page.getByTestId("shell")).toBeHidden();
   expect(requests.some((url) => url.includes("/app/experience"))).toBe(false);
+  expect(requests.some((url) => url.includes("/app/bootstrap"))).toBe(false);
 });
 test("mounted Organization switches withhold old allowance and subscription, preserving brand and saved preferences", async ({
   page,
@@ -143,7 +144,6 @@ test("mounted Organization switches withhold old allowance and subscription, pre
   await expect(page.getByTestId("brand")).toHaveText("Alpha Reports");
   await expect(page.getByTestId("locale")).toHaveText("en-GB");
   await expect(page.getByTestId("preferences")).toHaveText('{"compactMode":true}');
-  await mkdir("/tmp/m5kdev-implement-88/99-artifacts", { recursive: true });
   await page.screenshot({
     path: `${artifactRoot}/unpaid.png`,
     fullPage: true,
@@ -188,23 +188,9 @@ test("the same real operation keeps Actor, Entitlement and Grant authority acros
     await page.getByRole("button", { name: "unpaid", exact: true }).click();
     await expect(page.getByTestId("decision")).toContainText('"allowed":false');
     await expect(page.getByRole("button", { name: "Publish report", exact: true })).toBeHidden();
-    const denied = await page.evaluate(
-      async ({ url, body }) => {
-        const response = await fetch(url, {
-          method: "POST",
-          credentials: "include",
-          headers: { "content-type": "application/json" },
-          body,
-        });
-        return { status: response.status, body: await response.text() };
-      },
-      {
-        url: `${app.built.config.app.experienceRegistry!.get(brand).apiOrigin}/trpc/reference.publish?batch=1`,
-        body: JSON.stringify({
-          "0": transformer.serialize({ organizationId: "org_unpaid" }),
-        }),
-      }
-    );
+    const denied = await rawTrpcRequest(page, brand, "reference.publish", {
+      organizationId: "org_unpaid",
+    });
     expect(denied.status).toBe(403);
     expect(denied.body).not.toContain("published");
     await page.getByRole("button", { name: "denied", exact: true }).click();
@@ -228,12 +214,35 @@ test("Plan changes and failed refetches retain identity without exposing stale p
 }) => {
   await login(page);
   await page.getByRole("button", { name: "reports", exact: true }).click();
-  await expect(page.getByTestId("assistant")).toContainText('"allowed":false');
+  const assistant = page.getByTestId("assistant");
+  const expectAssistantDenied = () =>
+    expect
+      .poll(async () => JSON.parse(await assistant.innerText()))
+      .toMatchObject({
+        allowed: false,
+        isPending: false,
+        isError: false,
+        reason: "unsupported_product",
+      });
+  await expect(page.getByTestId("subscription")).toHaveText("Reports");
+  await expectAssistantDenied();
   await app.changePlan("reports", "price_combined");
+  const refreshed = page.waitForResponse(
+    (response) =>
+      response.request().method() === "GET" && response.url().includes("billing.getEntitlements")
+  );
   await page.getByRole("button", { name: "Refresh access", exact: true }).click();
-  // Upgrading the Organization does not expose Assistant functionality in the Reports Experience.
-  await expect(page.getByTestId("assistant")).toContainText('"allowed":false');
+  const response = await refreshed;
+  expect(response.status()).toBe(200);
+  const procedures = new URL(response.url()).pathname.split("/trpc/")[1].split(",");
+  const row = (await response.json())[procedures.indexOf("billing.getEntitlements")];
+  expect(transformer.deserialize(row.result.data)).toMatchObject({
+    organizationId: "org_reports",
+    experienceId: "alpha",
+    capabilities: { "assistant.use": { allowed: false, reason: "unsupported_product" } },
+  });
   await expect(page.getByTestId("subscription")).toHaveText("Combined");
+  await expectAssistantDenied();
   await page.route("**/trpc/**", async (route) => {
     if (route.request().url().includes("getEntitlements"))
       return route.fulfill({ status: 503, body: "Service unavailable" });
@@ -246,6 +255,10 @@ test("Plan changes and failed refetches retain identity without exposing stale p
   await expect(page.getByTestId("brand")).toHaveText("Alpha Reports");
   await expect(page.getByTestId("locale")).toHaveText("en-GB");
   await expect(page.getByTestId("preferences")).toHaveText('{"compactMode":true}');
+  // Recovery must replace the error with a settled decision on the upgraded Plan.
+  await page.unrouteAll({ behavior: "wait" });
+  await page.getByRole("button", { name: "Refresh access", exact: true }).click();
+  await expectAssistantDenied();
 });
 
 test("shared billing controls POST the initiating Experience before external navigation", async ({
@@ -377,28 +390,14 @@ test("local File browser upload and download stay reachable from the initiating 
 }) => {
   await login(page, "beta");
   const apiOrigin = app.built.config.app.experienceRegistry!.get("beta").apiOrigin;
-  const input = transformer.serialize({
+  const started = await trpcRequest(page, "beta", "file.user.initiate", {
     originalName: "from-beta.png",
     contentType: "image/png",
     sizeBytes: 9,
   });
-  const started = await page.evaluate(
-    async ({ apiOrigin, input }) => {
-      const response = await fetch(`${apiOrigin}/trpc/file.user.initiate?batch=1`, {
-        method: "POST",
-        credentials: "include",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ "0": input }),
-      });
-      return { status: response.status, body: await response.json() };
-    },
-    { apiOrigin, input }
-  );
   expect(started.status).toBe(200);
   const { fileSchemas } = await import("@m5kdev/backend/modules/file/file.dto");
-  const file = fileSchemas.output.initiate.parse(
-    transformer.deserialize(started.body[0].result.data)
-  );
+  const file = fileSchemas.output.initiate.parse(started.data[0].result);
   const put = await page.evaluate(async (url) => {
     const response = await fetch(url, {
       method: "PUT",
@@ -408,19 +407,8 @@ test("local File browser upload and download stay reachable from the initiating 
     return { status: response.status, body: await response.text() };
   }, file.url);
   expect(put.status).toBe(200);
-  const finalized = await page.evaluate(
-    async ({ apiOrigin, input }) => {
-      const response = await fetch(`${apiOrigin}/trpc/file.user.finalize?batch=1`, {
-        method: "POST",
-        credentials: "include",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ "0": input }),
-      });
-      return response.status;
-    },
-    { apiOrigin, input: transformer.serialize({ fileId: file.fileId }) }
-  );
-  expect(finalized).toBe(200);
+  const finalized = await trpcRequest(page, "beta", "file.user.finalize", { fileId: file.fileId });
+  expect(finalized.status).toBe(200);
   const fetched = await page.evaluate(
     async ({ apiOrigin, input }) => {
       const response = await fetch(
@@ -476,7 +464,7 @@ async function authRequest(
     }
   );
 }
-async function trpcRequest(
+async function rawTrpcRequest(
   page: Page,
   brand: string,
   path: string,
@@ -484,7 +472,7 @@ async function trpcRequest(
   method: "GET" | "POST" = "POST"
 ) {
   const serialized = transformer.serialize(input);
-  const result = await page.evaluate(
+  return page.evaluate(
     async ({ url, input, method }) => {
       const payload = JSON.stringify({ "0": input });
       const response = await fetch(
@@ -499,7 +487,7 @@ async function trpcRequest(
       return {
         status: response.status,
         cache: response.headers.get("cache-control"),
-        data: await response.json(),
+        body: await response.text(),
       };
     },
     {
@@ -508,9 +496,14 @@ async function trpcRequest(
       method,
     }
   );
+}
+
+async function trpcRequest(...args: Parameters<typeof rawTrpcRequest>) {
+  const { status, cache, body } = await rawTrpcRequest(...args);
   return {
-    ...result,
-    data: result.data.map((row: { result?: { data: unknown }; error?: unknown }) =>
+    status,
+    cache,
+    data: JSON.parse(body).map((row: { result?: { data: unknown }; error?: unknown }) =>
       row.result ? { result: transformer.deserialize(row.result.data) } : row
     ),
   };
@@ -1428,21 +1421,7 @@ test("internal Test plans show authoritative Product access, preserve experience
     await expect(page.getByTestId("assistant")).toContainText('"allowed":true');
     await expect(page.getByTestId("decision")).toContainText('"allowed":false');
     const useAssistant = () =>
-      page.evaluate(
-        async ({ url, body }) => {
-          const response = await fetch(url, {
-            method: "POST",
-            credentials: "include",
-            headers: { "content-type": "application/json" },
-            body,
-          });
-          return { status: response.status, body: await response.text() };
-        },
-        {
-          url: `${app.definitions.beta.apiOrigin}/trpc/reference.useAssistant?batch=1`,
-          body: JSON.stringify({ "0": transformer.serialize({ organizationId: "org_testing" }) }),
-        }
-      );
+      rawTrpcRequest(page, "beta", "reference.useAssistant", { organizationId: "org_testing" });
     await expect(page.getByTestId("product-allowed")).toBeVisible();
     expect((await useAssistant()).status).toBe(200);
     const stripeActionsBeforeSelective = app.creates.length;

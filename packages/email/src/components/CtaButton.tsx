@@ -1,13 +1,9 @@
-import React from "react";
-
-// Ensure React is loaded for the classic JSX runtime used during email rendering.
-void React;
-
 import { Button } from "@react-email/components";
+import type { ReactNode } from "react";
 
 interface CtaButtonProps {
   readonly href: string;
-  readonly children: React.ReactNode;
+  readonly children: ReactNode;
 }
 
 export function CtaButton({ href, children }: CtaButtonProps) {

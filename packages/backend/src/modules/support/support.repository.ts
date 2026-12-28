@@ -427,35 +427,33 @@ export class SupportRepository extends BaseRepository<Orm, Schema, Record<string
         .orderBy(asc(supportMessages.sequence))
     );
   }
+  private unreadConditions(userId: string | null, admin: boolean, guestId?: string | null) {
+    return {
+      receipt: and(
+        eq(supportReads.caseId, supportMessages.caseId),
+        guestId ? eq(supportReads.guestId, guestId) : eq(supportReads.userId, userId ?? "")
+      ),
+      unread: and(
+        sql`not (${supportMessages.id} = any(coalesce(${supportReads.messageIds}, ARRAY[]::text[])))`,
+        guestId
+          ? or(isNull(supportMessages.authorGuestId), ne(supportMessages.authorGuestId, guestId))
+          : or(
+              isNull(supportMessages.authorUserId),
+              ne(supportMessages.authorUserId, userId ?? "")
+            ),
+        isNotNull(supportMessages.publishedAt),
+        admin ? undefined : eq(supportMessages.visibility, "public")
+      ),
+    };
+  }
   unreadCounts(caseIds: string[], userId: string | null, admin: boolean, guestId?: string | null) {
+    const { receipt, unread } = this.unreadConditions(userId, admin, guestId);
     return this.throwableQuery(() =>
       this.orm
         .select({ caseId: supportMessages.caseId, total: count() })
         .from(supportMessages)
-        .leftJoin(
-          supportReads,
-          and(
-            eq(supportReads.caseId, supportMessages.caseId),
-            guestId ? eq(supportReads.guestId, guestId) : eq(supportReads.userId, userId ?? "")
-          )
-        )
-        .where(
-          and(
-            inArray(supportMessages.caseId, caseIds),
-            sql`not (${supportMessages.id} = any(coalesce(${supportReads.messageIds}, ARRAY[]::text[])))`,
-            guestId
-              ? or(
-                  isNull(supportMessages.authorGuestId),
-                  ne(supportMessages.authorGuestId, guestId)
-                )
-              : or(
-                  isNull(supportMessages.authorUserId),
-                  ne(supportMessages.authorUserId, userId ?? "")
-                ),
-            isNotNull(supportMessages.publishedAt),
-            admin ? undefined : eq(supportMessages.visibility, "public")
-          )
-        )
+        .leftJoin(supportReads, receipt)
+        .where(and(inArray(supportMessages.caseId, caseIds), unread))
         .groupBy(supportMessages.caseId)
     );
   }
@@ -844,19 +842,27 @@ export class SupportRepository extends BaseRepository<Orm, Schema, Record<string
         .returning()
     )[0];
   }
-  async hasPendingDetection(messageId: string, tx: SupportTransaction) {
+  private async hasPendingWork(
+    messageId: string,
+    work: { purpose: "detect" } | { purpose: "outbound"; epoch: number },
+    tx: SupportTransaction
+  ) {
     const [row] = await tx
       .select({ id: supportWork.id })
       .from(supportWork)
       .where(
         and(
           eq(supportWork.messageId, messageId),
-          eq(supportWork.purpose, "detect"),
+          eq(supportWork.purpose, work.purpose),
+          work.purpose === "outbound" ? eq(supportWork.epoch, work.epoch) : undefined,
           inArray(supportWork.state, ["queued", "running"])
         )
       )
       .limit(1);
     return Boolean(row);
+  }
+  async hasPendingDetection(messageId: string, tx: SupportTransaction) {
+    return this.hasPendingWork(messageId, { purpose: "detect" }, tx);
   }
   async heldReplies(caseId: string, tx: SupportTransaction) {
     return tx
@@ -873,19 +879,7 @@ export class SupportRepository extends BaseRepository<Orm, Schema, Record<string
       );
   }
   async hasPendingOutbound(messageId: string, epoch: number, tx: SupportTransaction) {
-    const [row] = await tx
-      .select({ id: supportWork.id })
-      .from(supportWork)
-      .where(
-        and(
-          eq(supportWork.messageId, messageId),
-          eq(supportWork.purpose, "outbound"),
-          eq(supportWork.epoch, epoch),
-          inArray(supportWork.state, ["queued", "running"])
-        )
-      )
-      .limit(1);
-    return Boolean(row);
+    return this.hasPendingWork(messageId, { purpose: "outbound", epoch }, tx);
   }
   pendingWork(now: Date) {
     return this.throwableQuery(() =>
@@ -1196,30 +1190,14 @@ export class SupportRepository extends BaseRepository<Orm, Schema, Record<string
     )[0];
   }
   metricCase(id: string, tx?: SupportTransaction) {
-    const db = tx ?? this.orm;
     return this.throwableQuery(async () => {
-      const [row] = await db.select().from(supportCases).where(eq(supportCases.id, id));
+      const [row] = await this.readMetricCases([id], tx);
       if (!row) return null;
-      const messages = await db
-        .select({
-          sequence: supportMessages.sequence,
-          authorKind: supportMessages.authorKind,
-          visibility: supportMessages.visibility,
-          publishedAt: supportMessages.publishedAt,
-        })
-        .from(supportMessages)
-        .where(eq(supportMessages.caseId, id));
-      const events = await db
-        .select({
-          sequence: supportEvents.sequence,
-          type: supportEvents.type,
-          occurredAt: supportEvents.occurredAt,
-          data: supportEvents.data,
-        })
-        .from(supportEvents)
-        .where(eq(supportEvents.caseId, id))
-        .orderBy(asc(supportEvents.sequence));
-      return { ...row, messages, events };
+      return {
+        ...row,
+        messages: row.messages.map(({ caseId: _caseId, ...message }) => message),
+        events: row.events.map(({ caseId: _caseId, ...event }) => event),
+      };
     });
   }
   feedback(caseId: string, cycle: number, tx?: SupportTransaction) {
@@ -1318,40 +1296,43 @@ export class SupportRepository extends BaseRepository<Orm, Schema, Record<string
     );
   }
   metricCases(ids: string[]) {
-    return this.throwableQuery(async () => {
-      if (!ids.length) return [];
-      const rows = await this.orm.select().from(supportCases).where(inArray(supportCases.id, ids));
-      const messages = await this.orm
-        .select({
-          caseId: supportMessages.caseId,
-          sequence: supportMessages.sequence,
-          authorKind: supportMessages.authorKind,
-          visibility: supportMessages.visibility,
-          publishedAt: supportMessages.publishedAt,
-        })
-        .from(supportMessages)
-        .where(inArray(supportMessages.caseId, ids));
-      const events = await this.orm
-        .select({
-          caseId: supportEvents.caseId,
-          sequence: supportEvents.sequence,
-          type: supportEvents.type,
-          occurredAt: supportEvents.occurredAt,
-          data: supportEvents.data,
-        })
-        .from(supportEvents)
-        .where(inArray(supportEvents.caseId, ids))
-        .orderBy(asc(supportEvents.sequence));
-      const byCase = new Map(
-        rows.map((row) => [
-          row.id,
-          { ...row, messages: [] as typeof messages, events: [] as typeof events },
-        ])
-      );
-      for (const message of messages) byCase.get(message.caseId)?.messages.push(message);
-      for (const event of events) byCase.get(event.caseId)?.events.push(event);
-      return [...byCase.values()];
-    });
+    return this.throwableQuery(() => this.readMetricCases(ids));
+  }
+  private async readMetricCases(ids: string[], tx?: SupportTransaction) {
+    const db = tx ?? this.orm;
+    if (!ids.length) return [];
+    const rows = await db.select().from(supportCases).where(inArray(supportCases.id, ids));
+    if (!rows.length) return [];
+    const messages = await db
+      .select({
+        caseId: supportMessages.caseId,
+        sequence: supportMessages.sequence,
+        authorKind: supportMessages.authorKind,
+        visibility: supportMessages.visibility,
+        publishedAt: supportMessages.publishedAt,
+      })
+      .from(supportMessages)
+      .where(inArray(supportMessages.caseId, ids));
+    const events = await db
+      .select({
+        caseId: supportEvents.caseId,
+        sequence: supportEvents.sequence,
+        type: supportEvents.type,
+        occurredAt: supportEvents.occurredAt,
+        data: supportEvents.data,
+      })
+      .from(supportEvents)
+      .where(inArray(supportEvents.caseId, ids))
+      .orderBy(asc(supportEvents.sequence));
+    const byCase = new Map(
+      rows.map((row) => [
+        row.id,
+        { ...row, messages: [] as typeof messages, events: [] as typeof events },
+      ])
+    );
+    for (const message of messages) byCase.get(message.caseId)?.messages.push(message);
+    for (const event of events) byCase.get(event.caseId)?.events.push(event);
+    return [...byCase.values()];
   }
   casesForUser(userId: string) {
     return this.throwableQuery(() =>
@@ -1537,18 +1518,13 @@ export class SupportRepository extends BaseRepository<Orm, Schema, Record<string
       .where(eq(supportAttachments.userId, userId));
   }
   unreadTotal(userId: string | null, admin: boolean, allCases = admin, guestId?: string | null) {
+    const { receipt, unread } = this.unreadConditions(userId, admin, guestId);
     return this.throwableQuery(async () => {
       const [row] = await this.orm
         .select({ total: count() })
         .from(supportMessages)
         .innerJoin(supportCases, eq(supportCases.id, supportMessages.caseId))
-        .leftJoin(
-          supportReads,
-          and(
-            eq(supportReads.caseId, supportCases.id),
-            guestId ? eq(supportReads.guestId, guestId) : eq(supportReads.userId, userId ?? "")
-          )
-        )
+        .leftJoin(supportReads, receipt)
         .where(
           and(
             guestId
@@ -1557,18 +1533,7 @@ export class SupportRepository extends BaseRepository<Orm, Schema, Record<string
                 ? undefined
                 : eq(supportCases.userId, userId ?? ""),
             isNull(supportCases.purgingAt),
-            isNotNull(supportMessages.publishedAt),
-            admin ? undefined : eq(supportMessages.visibility, "public"),
-            guestId
-              ? or(
-                  isNull(supportMessages.authorGuestId),
-                  ne(supportMessages.authorGuestId, guestId)
-                )
-              : or(
-                  isNull(supportMessages.authorUserId),
-                  ne(supportMessages.authorUserId, userId ?? "")
-                ),
-            sql`not (${supportMessages.id} = any(coalesce(${supportReads.messageIds}, ARRAY[]::text[])))`
+            unread
           )
         );
       return { count: row.total };

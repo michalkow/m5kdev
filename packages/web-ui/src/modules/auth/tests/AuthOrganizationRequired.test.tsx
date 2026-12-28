@@ -46,6 +46,8 @@ jest.mock("react-i18next", () => ({
   }),
 }));
 jest.mock("@heroui/react", () => {
+  const { createContext, useContext } = jest.requireActual<typeof import("react")>("react");
+  const FieldName = createContext<string | undefined>(undefined);
   const Box = ({ children }: { children?: ReactNode }) => <div>{children}</div>;
   const Card = Object.assign(Box, { Header: Box, Title: Box, Description: Box, Content: Box });
   const Alert = Object.assign(Box, { Content: Box, Description: Box });
@@ -79,9 +81,11 @@ jest.mock("@heroui/react", () => {
     Form: ({ children, onSubmit }: { children: ReactNode; onSubmit: () => void }) => (
       <form onSubmit={onSubmit}>{children}</form>
     ),
-    TextField: Box,
+    TextField: ({ name, children }: { name: string; children: ReactNode }) => (
+      <FieldName.Provider value={name}>{children}</FieldName.Provider>
+    ),
     Label: Box,
-    Input: () => <input name="name" />,
+    Input: () => <input name={useContext(FieldName)} />,
     FieldError: () => null,
   };
 });
@@ -164,7 +168,8 @@ it("offers each invitation as primary and new-organization signup as secondary b
 it("creates an Organization only after the secondary action and explicit form submission, then refreshes uncached", async () => {
   await render();
   await act(async () => button("organizationSignup.create").click());
-  const input = container.querySelector("input");
+  expect(mockCreate).not.toHaveBeenCalled();
+  const input = container.querySelector<HTMLInputElement>('input[name="name"]');
   if (!input) throw new Error("Name input missing");
   input.value = "My workplace";
   await act(async () =>
@@ -173,6 +178,7 @@ it("creates an Organization only after the secondary action and explicit form su
       ?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }))
   );
   await settle();
+  expect(mockCreate).toHaveBeenCalledTimes(1);
   expect(mockCreate).toHaveBeenCalledWith({ name: "My workplace" });
   expect(mockActivate).toHaveBeenCalledWith({ organizationId: "new-organization" });
   expect(mockRegisterSession).toHaveBeenCalledWith(undefined, { disableCookieCache: true });
@@ -186,11 +192,22 @@ it("does not reveal invitations to an unverified User", async () => {
   expect(container.textContent).not.toContain("Invited workplace");
 });
 
-it("keeps retry and sign-out available after discovery fails", async () => {
+it("recovers invitations when the User retries a failed discovery", async () => {
+  mockOptions.mockRejectedValueOnce(new Error("Offline"));
+  await render();
+  expect(container.textContent).toContain("auth.organizationSignup.loadError");
+  expect(mockOptions).toHaveBeenCalledTimes(1);
+  await act(async () => button("organizationSignup.retry").click());
+  await settle();
+  expect(mockOptions).toHaveBeenCalledTimes(2);
+  expect(container.textContent).not.toContain("auth.organizationSignup.loadError");
+  expect(button("join: Invited workplace").dataset.variant).toBe("primary");
+});
+
+it("keeps sign-out available after discovery fails", async () => {
   mockOptions.mockRejectedValue(new Error("Offline"));
   await render();
   expect(container.textContent).toContain("auth.organizationSignup.loadError");
-  expect(button("organizationSignup.retry")).toBeTruthy();
   await act(async () => button("organizationSignup.signOut").click());
   expect(mockSignOut).toHaveBeenCalledTimes(1);
 });

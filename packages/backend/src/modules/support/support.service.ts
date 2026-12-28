@@ -2,6 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { readFile, stat } from "node:fs/promises";
 import {
   DEFAULT_SUPPORT_AI_HANDOFF_MESSAGES,
+  type supportBudgetSchema,
   supportCreateCaseSchema,
   supportListSchema,
   supportManifestSchema,
@@ -191,24 +192,10 @@ export class SupportService extends BasePermissionService<
     );
   }
   async createGuestSession(
-    input: {
-      product: string;
-      email: string;
-      name?: string;
-      externalId?: string;
-      uiLocale?: string;
-    },
+    input: z.input<typeof supportSchemas.input.createGuestSession>,
     client: string
   ): ServerResultAsync<{ token: string; expiresAt: Date }> {
-    const parsed = z
-      .object({
-        product: z.string().min(1).max(64),
-        email: z.email().max(254),
-        name: z.string().trim().min(1).max(200).optional(),
-        externalId: z.string().trim().min(1).max(200).optional(),
-        uiLocale: z.string().min(2).max(35).optional(),
-      })
-      .safeParse(input);
+    const parsed = supportSchemas.input.createGuestSession.safeParse(input);
     if (!parsed.success) return this.error("BAD_REQUEST", "Provide valid support contact details");
     const product = getSupportGuestProduct({
       config: this.config.guest,
@@ -389,66 +376,7 @@ export class SupportService extends BasePermissionService<
           },
           tx
         );
-        if (translating)
-          await this.repository.support.queueWork(
-            {
-              caseId: created.id,
-              messageId: first.id,
-              userId,
-              purpose: "outbound",
-              locale: uiLocale,
-              sourceHash: workSourceHash("outbound", first),
-              epoch: created.handlingEpoch,
-            },
-            tx
-          );
-        if (
-          authorKind === "user" &&
-          settings.value.translation.enabled &&
-          this.config.translation?.detect
-        )
-          await this.repository.support.queueWork(
-            {
-              caseId: created.id,
-              messageId: first.id,
-              userId,
-              purpose: "detect",
-              locale: created.uiLocale,
-              sourceHash: hash(first.body),
-              epoch: created.handlingEpoch,
-            },
-            tx
-          );
-        if (
-          authorKind === "user" &&
-          settings.value.translation.enabled &&
-          !settings.value.nativeLocales.includes(created.uiLocale)
-        )
-          await this.repository.support.queueWork(
-            {
-              caseId: created.id,
-              messageId: first.id,
-              userId,
-              purpose: "view",
-              locale: settings.value.fallbackLocale,
-              sourceHash: workSourceHash("view", first),
-              epoch: created.handlingEpoch,
-            },
-            tx
-          );
-        if (created.handling === "ai")
-          await this.repository.support.queueWork(
-            {
-              caseId: created.id,
-              messageId: first.id,
-              userId,
-              purpose: "answer",
-              locale: created.uiLocale,
-              sourceHash: hash(first.body),
-              epoch: created.handlingEpoch,
-            },
-            tx
-          );
+        await this.scheduleAcceptedMessage(created, first, settings.value, tx);
         return created;
       });
       if (result.isOk())
@@ -554,6 +482,55 @@ export class SupportService extends BasePermissionService<
       });
     });
 
+  private queueMessageWork(
+    current: SupportCaseRow,
+    message: SupportMessageRow,
+    purpose: SupportWorkRow["purpose"],
+    tx: SupportTransaction,
+    locale = current.supportLocale ?? current.detectedLocale ?? current.uiLocale
+  ) {
+    return this.repository.support.queueWork(
+      {
+        caseId: current.id,
+        messageId: message.id,
+        userId: current.userId,
+        purpose,
+        locale,
+        sourceHash: workSourceHash(purpose, message),
+        epoch: current.handlingEpoch,
+      },
+      tx
+    );
+  }
+
+  private async scheduleAcceptedMessage(
+    current: SupportCaseRow,
+    message: SupportMessageRow,
+    settings: z.output<typeof supportSettingsSchema>,
+    tx: SupportTransaction
+  ) {
+    if (message.translationState === "pending")
+      await this.queueMessageWork(current, message, "outbound", tx);
+    if (message.authorKind !== "user") return;
+    if (message.body.length && settings.translation.enabled) {
+      if (this.config.translation?.detect)
+        await this.queueMessageWork(current, message, "detect", tx, current.uiLocale);
+      const locale = current.supportLocale ?? current.detectedLocale ?? current.uiLocale;
+      if (!settings.nativeLocales.includes(locale))
+        await this.queueMessageWork(current, message, "view", tx, settings.fallbackLocale);
+    }
+    if (current.handling === "ai") await this.queueMessageWork(current, message, "answer", tx);
+  }
+
+  private async queueLatestAnswer(
+    current: SupportCaseRow,
+    tx: SupportTransaction,
+    knownLatest?: SupportMessageRow
+  ) {
+    const latest = knownLatest ?? (await this.repository.support.latestUserMessage(current.id, tx));
+    if (latest) await this.queueMessageWork(current, latest, "answer", tx);
+  }
+
   readonly sendMessage = this.procedure<unknown, SupportContext>("sendMessage")
     .input(supportSendMessageSchema, true)
     .output(supportSchemas.output.message)
@@ -600,6 +577,13 @@ export class SupportService extends BasePermissionService<
               .error;
           return existing;
         }
+        const authorKind =
+          state.identity.userRole === "admin" &&
+          (state.identity.userId !== current.userId || input.visibility === "internal")
+            ? "admin"
+            : "user";
+        if (input.preview && (authorKind !== "admin" || input.visibility !== "public"))
+          throw this.error("FORBIDDEN", "Only public staff replies can be previewed").error;
         if (input.attachmentIds.length > (this.config.maxAttachments ?? 5))
           throw this.error("BAD_REQUEST", "Too many attachments").error;
         const attachments = await this.repository.support.attachments(
@@ -632,11 +616,6 @@ export class SupportService extends BasePermissionService<
           if (sealed.isErr()) throw sealed.error;
         }
         const now = new Date();
-        const authorKind =
-          state.identity.userRole === "admin" &&
-          (state.identity.userId !== current.userId || input.visibility === "internal")
-            ? "admin"
-            : "user";
         const sourceLocale =
           input.locale?.replaceAll("_", "-") ??
           (authorKind === "admin"
@@ -650,6 +629,7 @@ export class SupportService extends BasePermissionService<
           input.visibility === "public" &&
           settings.value.translation.enabled &&
           sourceLocale !== targetLocale;
+        const held = translating || input.preview;
         const epoch =
           current.handlingEpoch +
           (authorKind === "admin" && input.visibility === "public" && current.handling === "ai"
@@ -686,11 +666,11 @@ export class SupportService extends BasePermissionService<
             targetLocale,
             preview: input.preview,
             publishedBody: translating ? null : input.body,
-            translationState: translating ? "pending" : "none",
+            translationState: translating ? "pending" : input.preview ? "ready" : "none",
             clientId: input.clientId,
             requestHash,
             acceptedAt: now,
-            publishedAt: translating ? null : now,
+            publishedAt: held ? null : now,
           },
           {
             caseId: input.id,
@@ -698,7 +678,7 @@ export class SupportService extends BasePermissionService<
             type:
               input.visibility === "internal"
                 ? "note.created"
-                : translating
+                : held
                   ? "message.accepted"
                   : "message.published",
             actorUserId: state.identity.userId,
@@ -707,7 +687,7 @@ export class SupportService extends BasePermissionService<
             occurredAt: now,
             data: {
               messageSequence: current.lastSequence + 1,
-              visibility: translating ? "internal" : input.visibility,
+              visibility: held ? "internal" : input.visibility,
               cycle:
                 current.status === "resolved" && authorKind === "user"
                   ? current.cycle + 1
@@ -717,7 +697,7 @@ export class SupportService extends BasePermissionService<
           },
           tx
         );
-        if (input.visibility === "public" && !translating) {
+        if (input.visibility === "public" && !held) {
           const updated = await this.repository.support.patchCase(
             input.id,
             authorKind === "user"
@@ -745,68 +725,12 @@ export class SupportService extends BasePermissionService<
           }
         }
         await this.repository.support.linkAttachments(input.attachmentIds, message.id, tx);
-        if (translating)
-          await this.repository.support.queueWork(
-            {
-              caseId: input.id,
-              messageId: message.id,
-              userId: current.userId,
-              purpose: "outbound",
-              locale: targetLocale,
-              sourceHash: workSourceHash("outbound", message),
-              epoch,
-            },
-            tx
-          );
-        else if (
-          hasText &&
-          authorKind === "user" &&
-          settings.value.translation.enabled &&
-          this.config.translation?.detect
-        )
-          await this.repository.support.queueWork(
-            {
-              caseId: input.id,
-              messageId: message.id,
-              userId: current.userId,
-              purpose: "detect",
-              locale: current.uiLocale,
-              sourceHash: hash(message.body),
-              epoch,
-            },
-            tx
-          );
-        if (
-          hasText &&
-          authorKind === "user" &&
-          settings.value.translation.enabled &&
-          !settings.value.nativeLocales.includes(targetLocale)
-        )
-          await this.repository.support.queueWork(
-            {
-              caseId: input.id,
-              messageId: message.id,
-              userId: current.userId,
-              purpose: "view",
-              locale: settings.value.fallbackLocale,
-              sourceHash: workSourceHash("view", message),
-              epoch,
-            },
-            tx
-          );
-        if (authorKind === "user" && current.handling === "ai")
-          await this.repository.support.queueWork(
-            {
-              caseId: input.id,
-              messageId: message.id,
-              userId: current.userId,
-              purpose: "answer",
-              locale: targetLocale,
-              sourceHash: hash(message.body),
-              epoch,
-            },
-            tx
-          );
+        await this.scheduleAcceptedMessage(
+          { ...current, handlingEpoch: epoch },
+          message,
+          settings.value,
+          tx
+        );
         return message;
       });
       if (result.isOk()) await this.notify(input.id, state.case.userId, state.identity.userId);
@@ -989,22 +913,8 @@ export class SupportService extends BasePermissionService<
           },
           tx
         );
-        if (patch.handling === "ai" && updated.waitingOn === "support") {
-          const latest = await this.repository.support.latestUserMessage(input.id, tx);
-          if (latest)
-            await this.repository.support.queueWork(
-              {
-                caseId: input.id,
-                messageId: latest.id,
-                userId: current.userId,
-                purpose: "answer",
-                locale: current.supportLocale ?? current.detectedLocale ?? current.uiLocale,
-                sourceHash: hash(latest.body),
-                epoch: updated.handlingEpoch,
-              },
-              tx
-            );
-        }
+        if (patch.handling === "ai" && updated.waitingOn === "support")
+          await this.queueLatestAnswer(updated, tx);
         return updated;
       });
       if (result.isOk()) await this.notify(id, state.case.userId, ctx.actor.userId);
@@ -1389,12 +1299,11 @@ export class SupportService extends BasePermissionService<
         return this.error("FORBIDDEN", "Working locale requires platform administration");
       if (!this.locales.includes(input.locale))
         return this.error("BAD_REQUEST", "Working locale must be a configured app locale");
-      const result = await this.repository.support.transaction(async (tx) => {
+      return this.repository.support.transaction(async (tx) => {
         await this.repository.support.lockRequest(`support:locale:${ctx.actor.userId}`, tx);
         await this.repository.support.saveWorkingLocale(ctx.actor.userId, input.locale, tx);
         return input;
       });
-      return result;
     });
   readonly setLanguage = this.procedure("setLanguage")
     .input(supportSchemas.input.language, true)
@@ -1432,23 +1341,9 @@ export class SupportService extends BasePermissionService<
           tx
         );
         for (const message of await this.repository.support.heldReplies(current.id, tx))
-          updated = await this.queueOutbound(updated, message, tx);
-        if (updated.handling === "ai" && updated.waitingOn === "support") {
-          const latest = await this.repository.support.latestUserMessage(current.id, tx);
-          if (latest)
-            await this.repository.support.queueWork(
-              {
-                caseId: current.id,
-                messageId: latest.id,
-                userId: current.userId,
-                purpose: "answer",
-                locale: locale ?? current.detectedLocale ?? current.uiLocale,
-                sourceHash: hash(latest.body),
-                epoch: updated.handlingEpoch,
-              },
-              tx
-            );
-        }
+          updated = (await this.queueOutbound(updated, message, tx)).current;
+        if (updated.handling === "ai" && updated.waitingOn === "support")
+          await this.queueLatestAnswer(updated, tx);
         return updated;
       });
       if (result.isOk()) await this.notify(input.id, result.value.userId, ctx.actor.userId);
@@ -1526,33 +1421,28 @@ export class SupportService extends BasePermissionService<
   private async queueOutbound(
     current: SupportCaseRow,
     message: SupportMessageRow,
-    tx: SupportTransaction
+    tx: SupportTransaction,
+    actor: { kind: "system" } | { kind: "admin"; userId: string } = { kind: "system" }
   ) {
-    await this.repository.support.queueWork(
-      {
-        caseId: current.id,
-        messageId: message.id,
-        userId: current.userId,
-        purpose: "outbound",
-        locale: current.supportLocale ?? current.detectedLocale ?? current.uiLocale,
-        sourceHash: workSourceHash("outbound", message),
-        epoch: current.handlingEpoch,
-      },
-      tx
-    );
-    await this.repository.support.updateMessage(
-      message.id,
-      { publishedBody: null, translationState: "pending" },
-      tx
-    );
-    return this.repository.support.record(
-      current,
-      {},
-      "translation.queued",
-      { kind: "system" },
-      { visibility: "internal", messageSequence: message.sequence },
-      tx
-    );
+    await this.queueMessageWork(current, message, "outbound", tx);
+    const reset = () =>
+      this.repository.support.updateMessage(
+        message.id,
+        { publishedBody: null, translationState: "pending" },
+        tx
+      );
+    const record = () =>
+      this.repository.support.record(
+        current,
+        {},
+        "translation.queued",
+        actor,
+        { visibility: "internal", messageSequence: message.sequence },
+        tx
+      );
+    // Manual retries record the staff action first. Automatic requeues reset the reply first.
+    if (actor.kind === "admin") return { current: await record(), message: await reset() };
+    return { message: await reset(), current: await record() };
   }
   private async readyOutbound(
     current: SupportCaseRow,
@@ -1606,6 +1496,21 @@ export class SupportService extends BasePermissionService<
       );
     }
   }
+  private outboundAuthorAuthorized(
+    author: Awaited<ReturnType<SupportRepository["lockUser"]>> | null | undefined,
+    current: SupportCaseRow
+  ): boolean {
+    return (
+      author?.role === "admin" &&
+      !author.closedAt &&
+      !author.banned &&
+      this.checkPermission(
+        createServiceActor({ userId: author.id, userRole: author.role }),
+        "write",
+        current
+      )
+    );
+  }
   readonly controlMessage = this.procedure("controlMessage")
     .input(supportSchemas.input.controlMessage, true)
     .output(supportSchemas.output.message)
@@ -1631,46 +1536,18 @@ export class SupportService extends BasePermissionService<
           : null;
         const recipient = await this.lockRecipient(current, tx);
         if (
-          !author ||
-          author.role !== "admin" ||
-          !this.checkPermission(
-            createServiceActor({ userId: author.id, userRole: author.role }),
-            "write",
-            current
-          ) ||
-          author.closedAt ||
-          author.banned ||
+          !this.outboundAuthorAuthorized(author, current) ||
           !recipient ||
           recipient.closedAt ||
           recipient.banned
         )
           throw this.error("FORBIDDEN", "Publication authorization changed").error;
         if (input.action === "retry") {
-          await this.repository.support.queueWork(
-            {
-              caseId: input.id,
-              messageId: message.id,
-              userId: current.userId,
-              purpose: "outbound",
-              locale: current.supportLocale ?? current.detectedLocale ?? current.uiLocale,
-              sourceHash: workSourceHash("outbound", message),
-              epoch: current.handlingEpoch,
-            },
-            tx
-          );
-          await this.repository.support.record(
-            current,
-            {},
-            "translation.queued",
-            { userId: ctx.actor.userId, kind: "admin" },
-            { visibility: "internal", messageSequence: message.sequence },
-            tx
-          );
-          return this.repository.support.updateMessage(
-            message.id,
-            { publishedBody: null, translationState: "pending" },
-            tx
-          );
+          const queued = await this.queueOutbound(current, message, tx, {
+            userId: ctx.actor.userId,
+            kind: "admin",
+          });
+          return queued.message;
         }
         const body = input.action === "send-original" ? message.body : message.publishedBody;
         if (!body) throw this.error("BAD_REQUEST", "Translation preview is not ready").error;
@@ -1686,11 +1563,71 @@ export class SupportService extends BasePermissionService<
       return result.map((row) => supportSchemas.output.message.parse(row));
     });
 
+  private automationCounts(
+    kind: "translation" | "ai",
+    work: SupportWorkRow,
+    now: Date,
+    tx: SupportTransaction
+  ) {
+    const month = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
+    const day = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+    return this.repository.support.automationCounts(
+      kind,
+      work.userId,
+      month,
+      day,
+      now,
+      tx,
+      work.guestId
+    );
+  }
+
+  private async startAutomation(
+    work: SupportWorkRow,
+    kind: "translation" | "ai",
+    provider: string,
+    inputCharacters: number,
+    budget: z.output<typeof supportBudgetSchema>,
+    tx: SupportTransaction
+  ) {
+    const now = new Date();
+    const counts = await this.automationCounts(kind, work, now, tx);
+    if (counts.monthly >= budget.monthlyCalls || counts.daily >= budget.dailyUserCalls) {
+      await this.repository.support.updateWork(
+        work.id,
+        { state: "failed", error: "usage-limit" },
+        tx
+      );
+      return "limit" as const;
+    }
+    if (counts.running >= budget.concurrency) return "busy" as const;
+    const usage = await this.repository.support.reserveUsage(
+      {
+        workId: work.id,
+        userId: work.userId,
+        guestId: work.guestId,
+        kind,
+        provider,
+        inputCharacters,
+      },
+      tx
+    );
+    const updated = await this.repository.support.updateWork(
+      work.id,
+      {
+        state: "running",
+        attempts: work.attempts + 1,
+        leaseUntil: new Date(now.getTime() + budget.timeoutMs + 5000),
+      },
+      tx
+    );
+    return { work: updated, usageId: usage.id };
+  }
+
   /** Durable worker entry. Work rows and usage reservations survive queue/process restarts. */
   async processWork(): ServerResultAsync<number> {
     const pending = await this.repository.support.pendingWork(new Date());
     if (pending.isErr()) return err(pending.error);
-    let processed = 0;
     for (const candidate of pending.value) {
       if (candidate.purpose === "answer") {
         const answer = await this.processAnswer(candidate);
@@ -1732,14 +1669,7 @@ export class SupportService extends BasePermissionService<
           (work.purpose === "outbound" &&
             (work.epoch !== current.handlingEpoch ||
               message.publishedAt ||
-              author?.role !== "admin" ||
-              !this.checkPermission(
-                createServiceActor({ userId: author.id, userRole: author.role }),
-                "write",
-                current
-              ) ||
-              author.closedAt ||
-              author.banned))
+              !this.outboundAuthorAuthorized(author, current)))
         ) {
           await this.repository.support.updateWork(
             work.id,
@@ -1751,7 +1681,6 @@ export class SupportService extends BasePermissionService<
         }
         if (
           work.purpose === "outbound" &&
-          !message.publishedAt &&
           work.locale !== (current.supportLocale ?? current.detectedLocale ?? current.uiLocale)
         ) {
           await this.repository.support.updateWork(
@@ -1798,55 +1727,25 @@ export class SupportService extends BasePermissionService<
           await this.failUnreplacedOutbound(work, current, message, tx);
           return null;
         }
-        const now = new Date();
-        const month = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
-        const day = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
-        const counts = await this.repository.support.automationCounts(
+        const reservation = await this.startAutomation(
+          work,
           "translation",
-          work.userId,
-          month,
-          day,
-          now,
-          tx,
-          work.guestId
+          provider.id,
+          message.body.length,
+          budget,
+          tx
         );
-        if (counts.monthly >= budget.monthlyCalls || counts.daily >= budget.dailyUserCalls) {
-          await this.repository.support.updateWork(
-            work.id,
-            { state: "failed", error: "usage-limit" },
-            tx
-          );
+        if (reservation === "limit") {
           await this.failUnreplacedOutbound(work, current, message, tx);
           return null;
         }
-        if (counts.running >= budget.concurrency) return null;
-        const usage = await this.repository.support.reserveUsage(
-          {
-            workId: work.id,
-            userId: work.userId,
-            guestId: work.guestId,
-            kind: "translation",
-            provider: provider.id,
-            inputCharacters: message.body.length,
-          },
-          tx
-        );
-        const updated = await this.repository.support.updateWork(
-          work.id,
-          {
-            state: "running",
-            attempts: work.attempts + 1,
-            leaseUntil: new Date(now.getTime() + budget.timeoutMs + 5000),
-          },
-          tx
-        );
-        return { state: "claimed" as const, work: updated, message, current, usageId: usage.id };
+        if (reservation === "busy") return null;
+        return { state: "claimed" as const, ...reservation, message, current };
       });
       if (claimed.isErr()) return err(claimed.error);
       if (claimed.value?.state === "changed") {
         await this.notify(claimed.value.current.id, claimed.value.current.userId, "");
-        processed++;
-        break;
+        return ok(1);
       }
       if (!claimed.value || !provider || !budget) continue;
       const { work, message, usageId } = claimed.value;
@@ -1906,15 +1805,7 @@ export class SupportService extends BasePermissionService<
           !recipient.banned &&
           recipient.lifecycleVersion === work.ownerEpoch &&
           (!author || author.lifecycleVersion === work.authorEpoch) &&
-          (work.purpose !== "outbound" ||
-            (author?.role === "admin" &&
-              !author.closedAt &&
-              !author.banned &&
-              this.checkPermission(
-                createServiceActor({ userId: author.id, userRole: author.role }),
-                "write",
-                current
-              )));
+          (work.purpose !== "outbound" || this.outboundAuthorAuthorized(author, current));
         if (!allowed) {
           await this.repository.support.updateWork(
             work.id,
@@ -1976,7 +1867,7 @@ export class SupportService extends BasePermissionService<
             );
             if (changed)
               for (const held of await this.repository.support.heldReplies(current.id, tx))
-                updated = await this.queueOutbound(updated, held, tx);
+                updated = (await this.queueOutbound(updated, held, tx)).current;
             if (!freshSettings.value.config.nativeLocales.includes(value.locale))
               await this.repository.support.queueWork(
                 {
@@ -1991,18 +1882,7 @@ export class SupportService extends BasePermissionService<
                 tx
               );
             if (changed && current.handling === "ai" && current.waitingOn === "support")
-              await this.repository.support.queueWork(
-                {
-                  caseId: current.id,
-                  messageId: source.id,
-                  userId: current.userId,
-                  purpose: "answer",
-                  locale,
-                  sourceHash: hash(source.body),
-                  epoch: updated.handlingEpoch,
-                },
-                tx
-              );
+              await this.queueLatestAnswer(updated, tx, source);
           }
         } else if (value.text) {
           const rendition = {
@@ -2055,10 +1935,9 @@ export class SupportService extends BasePermissionService<
       });
       if (finished.isErr()) return err(finished.error);
       await this.notify(work.caseId, work.userId, "");
-      processed++;
-      break;
+      return ok(1);
     }
-    return ok(processed);
+    return ok(0);
   }
   readonly getDocumentation = this.procedure("getDocumentation")
     .input(z.object({}), true)
@@ -2363,6 +2242,26 @@ export class SupportService extends BasePermissionService<
       );
     });
 
+  private async answerSourcesCurrent(
+    current: SupportCaseRow | undefined,
+    suppliedSources: SupportMessageRow[],
+    tx: SupportTransaction
+  ): Promise<boolean> {
+    const currentSources = current
+      ? await this.repository.support.messagesByIds(
+          current.id,
+          suppliedSources.map((message) => message.id),
+          tx
+        )
+      : [];
+    return suppliedSources.every((message) =>
+      currentSources.some(
+        (latest) =>
+          latest.id === message.id && answerSourceHash(latest) === answerSourceHash(message)
+      )
+    );
+  }
+
   private async processAnswer(candidate: SupportWorkRow): ServerResultAsync<boolean> {
     const settings = await this.readSettings();
     if (settings.isErr()) return err(settings.error);
@@ -2422,23 +2321,9 @@ export class SupportService extends BasePermissionService<
       const latest = current
         ? await this.repository.support.latestUserMessage(current.id, tx)
         : null;
-      const currentSources = current
-        ? await this.repository.support.messagesByIds(
-            current.id,
-            suppliedSources.map((message) => message.id),
-            tx
-          )
-        : [];
-      const contextCurrent = suppliedSources.every((message) =>
-        currentSources.some(
-          (latest) =>
-            latest.id === message.id && answerSourceHash(latest) === answerSourceHash(message)
-        )
-      );
+      const contextCurrent = await this.answerSourcesCurrent(current, suppliedSources, tx);
       const recipient = await this.lockRecipient(work, tx);
-      const requesterAuthorized = Boolean(
-        current && recipient && this.recipientAuthorized(recipient, current)
-      );
+      const requesterAuthorized = this.recipientAuthorized(recipient, current);
       if (
         !current ||
         !contextCurrent ||
@@ -2450,9 +2335,7 @@ export class SupportService extends BasePermissionService<
         hash(latest.body) !== work.sourceHash ||
         current.status !== "open" ||
         !recipient ||
-        recipient.lifecycleVersion !== work.ownerEpoch ||
-        recipient.closedAt ||
-        recipient.banned
+        recipient.lifecycleVersion !== work.ownerEpoch
       ) {
         await this.repository.support.updateWork(
           work.id,
@@ -2513,54 +2396,20 @@ export class SupportService extends BasePermissionService<
         await this.handoff(current, "no-authorized-evidence-or-capability", tx);
         return { state: "changed" as const };
       }
-      const now = new Date();
-      const month = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
-      const day = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
-      const counts = await this.repository.support.automationCounts(
+      const reservation = await this.startAutomation(
+        work,
         "ai",
-        work.userId,
-        month,
-        day,
-        now,
-        tx,
-        work.guestId
+        provider.id,
+        inputCharacters,
+        budget,
+        tx
       );
-      if (counts.monthly >= budget.monthlyCalls || counts.daily >= budget.dailyUserCalls) {
-        await this.repository.support.updateWork(
-          work.id,
-          { state: "failed", error: "usage-limit" },
-          tx
-        );
+      if (reservation === "limit") {
         await this.handoff(current, "usage-limit", tx);
         return { state: "changed" as const };
       }
-      if (counts.running >= budget.concurrency) return { state: "idle" as const };
-      const usage = await this.repository.support.reserveUsage(
-        {
-          workId: work.id,
-          userId: work.userId,
-          guestId: work.guestId,
-          kind: "ai",
-          provider: provider.id,
-          inputCharacters,
-        },
-        tx
-      );
-      const updated = await this.repository.support.updateWork(
-        work.id,
-        {
-          state: "running",
-          attempts: work.attempts + 1,
-          leaseUntil: new Date(now.getTime() + budget.timeoutMs + 5000),
-        },
-        tx
-      );
-      return {
-        state: "run" as const,
-        work: updated,
-        organizationId: current.organizationId,
-        usageId: usage.id,
-      };
+      if (reservation === "busy") return { state: "idle" as const };
+      return { state: "run" as const, ...reservation, organizationId: current.organizationId };
     });
     if (claimed.isErr()) return err(claimed.error);
     if (claimed.value.state !== "run" || !provider || !budget || !docs || !corpus) {
@@ -2588,19 +2437,7 @@ export class SupportService extends BasePermissionService<
         const latest = current
           ? await this.repository.support.latestUserMessage(current.id, tx)
           : null;
-        const contextMessages = current
-          ? await this.repository.support.messagesByIds(
-              current.id,
-              suppliedSources.map((message) => message.id),
-              tx
-            )
-          : [];
-        const historyCurrent = suppliedSources.every((message) =>
-          contextMessages.some(
-            (latest) =>
-              latest.id === message.id && answerSourceHash(latest) === answerSourceHash(message)
-          )
-        );
+        const historyCurrent = await this.answerSourcesCurrent(current, suppliedSources, tx);
         const live = await this.readSettings(tx);
         if (live.isErr()) throw live.error;
         return Boolean(
@@ -2611,8 +2448,6 @@ export class SupportService extends BasePermissionService<
             current.handling === "ai" &&
             current.handlingEpoch === work.epoch &&
             recipient &&
-            !recipient.closedAt &&
-            !recipient.banned &&
             recipient.lifecycleVersion === work.ownerEpoch &&
             latest?.id === work.messageId &&
             hash(latest.body) === work.sourceHash &&
@@ -2653,16 +2488,7 @@ export class SupportService extends BasePermissionService<
               const live = await this.readSettings(tx);
               if (live.isErr()) throw live.error;
               const limits = live.value.ai.budget;
-              const now = new Date();
-              const counts = await this.repository.support.automationCounts(
-                "ai",
-                work.userId,
-                new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)),
-                new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate())),
-                now,
-                tx,
-                work.guestId
-              );
+              const counts = await this.automationCounts("ai", work, new Date(), tx);
               if (
                 !live.value.ai.enabled ||
                 !limits ||
@@ -2718,23 +2544,9 @@ export class SupportService extends BasePermissionService<
       const latest = current
         ? await this.repository.support.latestUserMessage(current.id, tx)
         : null;
-      const currentSources = current
-        ? await this.repository.support.messagesByIds(
-            current.id,
-            suppliedSources.map((message) => message.id),
-            tx
-          )
-        : [];
-      const contextCurrent = suppliedSources.every((message) =>
-        currentSources.some(
-          (latest) =>
-            latest.id === message.id && answerSourceHash(latest) === answerSourceHash(message)
-        )
-      );
+      const contextCurrent = await this.answerSourcesCurrent(current, suppliedSources, tx);
       const recipient = await this.lockRecipient(work, tx);
-      const requesterAuthorized = Boolean(
-        current && recipient && this.recipientAuthorized(recipient, current)
-      );
+      const requesterAuthorized = this.recipientAuthorized(recipient, current);
       const freshSettings = await this.repository.support.settings(tx);
       if (freshSettings.isErr()) throw freshSettings.error;
       const active = await this.repository.support.corpusActive(
@@ -2752,8 +2564,6 @@ export class SupportService extends BasePermissionService<
         latest?.id !== work.messageId ||
         !recipient ||
         recipient.lifecycleVersion !== work.ownerEpoch ||
-        recipient.closedAt ||
-        recipient.banned ||
         !active ||
         !this.documentationAuthorized(active.manifest) ||
         !freshSettings.value?.config.ai.enabled
@@ -2880,12 +2690,12 @@ export class SupportService extends BasePermissionService<
     await this.notify(work.caseId, work.userId, "");
     return ok(true);
   }
-  private async feedbackForCase(current: SupportCaseRow, tx?: SupportTransaction) {
+  private async feedbackForCase(current: SupportCaseRow) {
     const settings = await this.readSettings();
     if (settings.isErr()) return err(settings.error);
-    const facts = await this.repository.support.metricCase(current.id, tx);
+    const facts = await this.repository.support.metricCase(current.id);
     if (facts.isErr()) return err(facts.error);
-    const rating = await this.repository.support.feedback(current.id, current.cycle, tx);
+    const rating = await this.repository.support.feedback(current.id, current.cycle);
     if (rating.isErr()) return err(rating.error);
     const cycle = facts.value
       ? supportCaseMetrics(facts.value).cycles.find((cycle) => cycle.number === current.cycle)

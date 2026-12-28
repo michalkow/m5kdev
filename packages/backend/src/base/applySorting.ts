@@ -2,12 +2,9 @@ import { asc, desc } from "drizzle-orm";
 import type { PgTableWithColumns } from "drizzle-orm/pg-core";
 
 /**
- * Applies sorting to a drizzle query builder.
- * Returns the query builder with sorting applied.
- * If no sort or order is specified, defaults to createdAt descending.
- * If createdAt column doesn't exist, returns the query unchanged.
+ * Sorts by the requested column or falls back to createdAt, then id.
+ * Defaults to descending order and throws if the selected column is missing.
  */
-
 export const applySorting = <TQuery, TTable extends PgTableWithColumns<any>>(
   query: TQuery,
   table: TTable,

@@ -1,9 +1,8 @@
 import { context, isSpanContextValid, trace } from "@opentelemetry/api";
 import { logs, SeverityNumber } from "@opentelemetry/api-logs";
-import { getActorTelemetrySpanAttributes } from "./telemetry";
+import { getActorTelemetrySpanAttributes, serializeSpanValue } from "./telemetry";
 
 const LOGGER_NAME = "@m5kdev/backend";
-const MAX_LOG_ATTRIBUTE_LENGTH = 4096;
 
 const PINO_LEVEL_TO_SEVERITY: Record<number, SeverityNumber> = {
   10: SeverityNumber.TRACE,
@@ -15,17 +14,6 @@ const PINO_LEVEL_TO_SEVERITY: Record<number, SeverityNumber> = {
 };
 
 const BODY_HINT_KEYS = ["body", "label", "msg", "message"] as const;
-
-function serializeLogAttribute(value: unknown): string {
-  if (value === undefined) return "";
-  try {
-    const serialized = JSON.stringify(value);
-    if (serialized.length <= MAX_LOG_ATTRIBUTE_LENGTH) return serialized;
-    return `${serialized.slice(0, MAX_LOG_ATTRIBUTE_LENGTH)}…[truncated]`;
-  } catch {
-    return "[unserializable]";
-  }
-}
 
 function readErrorMessage(value: unknown): string | undefined {
   if (value instanceof Error) return value.message;
@@ -63,7 +51,7 @@ export function formatLogBody(mergeObject: Record<string, unknown>, message?: st
   const primitiveBody = formatPrimitiveLogBody(mergeObject);
   if (primitiveBody) return primitiveBody;
 
-  return serializeLogAttribute(mergeObject);
+  return serializeSpanValue(mergeObject);
 }
 
 export function getOtelLogMixin(): Record<string, string> {
@@ -90,7 +78,7 @@ function toOtelLogAttributes(
       attributes[key] = value;
       continue;
     }
-    attributes[key] = serializeLogAttribute(value);
+    attributes[key] = serializeSpanValue(value);
   }
   return attributes;
 }
@@ -136,11 +124,7 @@ export function enrichPinoLogArgs(args: unknown[]): unknown[] {
     return Object.keys(mixin).length > 0 ? [mixin, ...args] : args;
   }
 
-  const mergeObject =
-    typeof args[0] === "object" && args[0] !== null
-      ? (args[0] as Record<string, unknown>)
-      : { value: args[0] };
-  const message = typeof args[1] === "string" ? args[1] : undefined;
+  const { mergeObject, message } = parsePinoLogArgs(args);
   const withMixin = { ...mergeObject, ...mixin };
   const body = formatLogBody(withMixin, message);
 

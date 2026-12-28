@@ -50,10 +50,8 @@ const CardsSelect = React.forwardRef<HTMLDivElement, CardsSelectProps>(
       const isSelected = selectedIds.includes(itemId);
 
       if (isSelected) {
-        // Remove from selection
         onSelectionChange(selectedIds.filter((id) => id !== itemId));
       } else {
-        // Add to selection
         if (maxSelections && selectedIds.length >= maxSelections) {
           // If max selections reached, replace the first selection
           onSelectionChange([...selectedIds.slice(1), itemId]);
@@ -63,12 +61,11 @@ const CardsSelect = React.forwardRef<HTMLDivElement, CardsSelectProps>(
       }
     };
 
-    const getGridClasses = () => {
-      return "grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-4 justify-items-center";
-    };
+    const gridClasses =
+      "grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-4 justify-items-center";
 
     return (
-      <div ref={ref} className={cn(getGridClasses(), className)} {...props}>
+      <div ref={ref} className={cn(gridClasses, className)} {...props}>
         {items.map((item) => {
           const isSelected = reversed
             ? !selectedIds.includes(item.id)
@@ -87,7 +84,6 @@ const CardsSelect = React.forwardRef<HTMLDivElement, CardsSelectProps>(
               )}
               onClick={() => handleCardClick(item.id)}
             >
-              {/* Edit button */}
               {item.onEdit && (
                 <div className="absolute top-3 left-3 z-10">
                   <button
@@ -107,7 +103,6 @@ const CardsSelect = React.forwardRef<HTMLDivElement, CardsSelectProps>(
                 </div>
               )}
 
-              {/* Selection indicator */}
               {showCheckbox && (
                 <div className="absolute top-3 right-3 z-10">
                   <div
@@ -123,7 +118,6 @@ const CardsSelect = React.forwardRef<HTMLDivElement, CardsSelectProps>(
                 </div>
               )}
 
-              {/* Card icon */}
               {item.icon && (
                 <div className="flex items-center justify-center pt-6 pb-4">
                   <div className="text-5xl text-primary">

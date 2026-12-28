@@ -23,6 +23,10 @@ This creates the default web app and installs dependencies. Use the
 | `--skip-install`, `--skip-git` | Generate source before installing dependencies or initializing Git. |
 | `--force` | Explicitly allow a nonempty destination. |
 
+The Playwright servers set `APP_ENV=local` and `AUTH_E2E_PROFILE=standard`
+or `waitlist`. Only these local runs mount the test harness routes. Leave
+`AUTH_E2E_PROFILE` unset for everyday development.
+
 ### Choose features
 
 Interactive creation offers feature IDs. Web and Expo already include Auth,
@@ -43,6 +47,12 @@ help. Select individual modules in the interactive prompt:
 
 
 Install [optional backend packages](./index.md#optional-backend-modules) separately.
+
+When you upgrade a Landing-only project with `update --platform web` or
+`update --platform expo`, the CLI keeps a nonempty `BETTER_AUTH_SECRET` from
+`apps/shared/.env`. If that value is missing or blank, it uses the one from
+`apps/landing/.env` or generates a fresh secret if both are empty. The secret
+stays in `apps/shared/.env` and is excluded from managed state.
 
 ### Check module filenames
 

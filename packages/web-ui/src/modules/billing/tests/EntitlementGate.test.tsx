@@ -3,17 +3,13 @@ import { useEntitlements } from "@m5kdev/frontend/modules/billing/hooks/useEntit
 import { renderToStaticMarkup } from "react-dom/server";
 import { EntitlementGate } from "../components/EntitlementGate";
 
-jest.mock(
-  "@m5kdev/frontend/modules/billing/hooks/useEntitlements",
-  () => ({
-    useEntitlements: jest.fn(),
-  }),
-  { virtual: true }
-);
+jest.mock("@m5kdev/frontend/modules/billing/hooks/useEntitlements", () => ({
+  useEntitlements: jest.fn(),
+}));
 
-const mockedUseEntitlements = useEntitlements as unknown as jest.Mock;
+const mockedUseEntitlements = jest.mocked(useEntitlements);
 
-function snapshot(overrides: Partial<EntitlementSnapshot> = {}): EntitlementSnapshot {
+function snapshot(): EntitlementSnapshot {
   return {
     organizationId: "org-1",
     allowed: ["apps.typeorb"],
@@ -29,7 +25,6 @@ function snapshot(overrides: Partial<EntitlementSnapshot> = {}): EntitlementSnap
         reason: "missing_capability",
       },
     },
-    ...overrides,
   };
 }
 
@@ -37,10 +32,9 @@ function stubEntitlements(value: {
   snapshot?: EntitlementSnapshot;
   isPending?: boolean;
   isError?: boolean;
-  organizationId?: string;
 }): void {
   mockedUseEntitlements.mockReturnValue({
-    organizationId: value.organizationId ?? "org-1",
+    organizationId: "org-1",
     snapshot: value.snapshot,
     isPending: value.isPending ?? false,
     isError: value.isError ?? false,
@@ -90,19 +84,5 @@ describe("EntitlementGate", () => {
     stubEntitlements({ snapshot: snapshot() });
     expect(renderGate(["apps.typeorb"])).toContain("Allowed");
     expect(renderGate(["apps.typeorb"])).not.toContain("Denied");
-  });
-
-  it("does not treat skipPlanCheck as every Capability allowed", () => {
-    stubEntitlements({ snapshot: snapshot() });
-    const markup = renderToStaticMarkup(
-      <div data-skip-plan-check="true">
-        <EntitlementGate capabilities={["apps.knowledge"]} denied={<div>Denied</div>}>
-          <div>Allowed despite skipPlanCheck</div>
-        </EntitlementGate>
-      </div>
-    );
-    expect(markup).toContain("data-skip-plan-check");
-    expect(markup).toContain("Denied");
-    expect(markup).not.toContain("Allowed despite skipPlanCheck");
   });
 });

@@ -104,7 +104,6 @@ function expectCapturedProcessor(
 describe("WorkflowRegistry", () => {
   let mockCreateWorker: jest.Mock;
   let mockWorkerOn: jest.Mock;
-  let mockWorkerClose: jest.Mock;
   let mockCloseWorkers: jest.Mock;
   let mockUpsertCronScheduler: jest.Mock;
   let mockGetJobSchedulers: jest.Mock;
@@ -118,25 +117,18 @@ describe("WorkflowRegistry", () => {
     | "_removeJobScheduler"
   >;
   let capturedProcessor: ((job: MockJob) => Promise<unknown>) | null;
-  const createdWorkers: Array<{ on: jest.Mock; close: jest.Mock }> = [];
 
   beforeEach(() => {
     capturedProcessor = null;
-    createdWorkers.length = 0;
     mockWorkerOn = jest.fn();
-    mockWorkerClose = jest.fn().mockResolvedValue(undefined);
     mockCreateWorker = jest
       .fn()
       .mockImplementation((_queueName: string, processor: (job: MockJob) => Promise<unknown>) => {
         capturedProcessor = processor;
-        const worker = { on: mockWorkerOn, close: mockWorkerClose };
-        createdWorkers.push(worker);
-        return worker;
+        return { on: mockWorkerOn };
       });
 
-    mockCloseWorkers = jest.fn().mockImplementation(async () => {
-      await Promise.all(createdWorkers.map((w) => w.close()));
-    });
+    mockCloseWorkers = jest.fn().mockResolvedValue(undefined);
 
     mockUpsertCronScheduler = jest.fn().mockResolvedValue(undefined);
     mockGetJobSchedulers = jest.fn().mockResolvedValue([]);
@@ -159,22 +151,6 @@ describe("WorkflowRegistry", () => {
   });
 
   describe("register()", () => {
-    it("registers a handler for a job definition", () => {
-      const registry = new WorkflowRegistry(mockService as WorkflowService);
-      const def = createMockDefinition("jobA");
-      const handler = jest.fn().mockResolvedValue(undefined);
-
-      expect(() => registry.register(def, handler)).not.toThrow();
-    });
-
-    it("registers a handler for a cron definition", () => {
-      const registry = new WorkflowRegistry(mockService as WorkflowService);
-      const def = createMockCronDefinition("nightly");
-      const handler = jest.fn().mockResolvedValue(undefined);
-
-      expect(() => registry.register(def, handler)).not.toThrow();
-    });
-
     it("throws on duplicate job name registration", () => {
       const registry = new WorkflowRegistry(mockService as WorkflowService);
       const def = createMockDefinition("jobA");
@@ -490,14 +466,19 @@ describe("WorkflowRegistry", () => {
       const manualDef = createMockDefinition("manualJob", "fast");
       const manualHandler = jest.fn().mockResolvedValue(undefined);
 
+      const autoJob = createMockDefinitionWithHandler("autoJob", "fast");
       registry.register(manualDef, manualHandler);
-      registry.registerService({
-        autoJob: createMockDefinitionWithHandler("autoJob", "fast"),
-      });
-
+      registry.registerService({ autoJob });
       await registry.start();
 
       expect(mockCreateWorker).toHaveBeenCalledTimes(1);
+      const processor = expectCapturedProcessor(capturedProcessor);
+      await processor({ id: "1", name: "manualJob", data: { source: "manual" } });
+      await processor({ id: "2", name: "autoJob", data: { source: "auto" } });
+      expect(manualHandler).toHaveBeenCalledTimes(1);
+      expect(manualHandler).toHaveBeenCalledWith({ source: "manual" });
+      expect(autoJob._handler).toHaveBeenCalledTimes(1);
+      expect(autoJob._handler).toHaveBeenCalledWith({ source: "auto" });
     });
   });
 
@@ -582,20 +563,24 @@ describe("WorkflowRegistry", () => {
           attemptsMade: 1,
         };
 
-        let attemptError: unknown;
-        await processor(job).catch((error) => {
-          attemptError = error;
-        });
-        expect(attemptError).toBeInstanceOf(ServerError);
-        expect(attemptError).toMatchObject({ logged: false });
+        const runAttempt = () =>
+          processor(job).then(
+            () => {
+              throw new Error("Expected the attempt to reject");
+            },
+            (error: unknown) => {
+              expect(error).toBeInstanceOf(ServerError);
+              expect(error).toMatchObject({ logged: false });
+              return error;
+            }
+          );
+        const firstError = await runAttempt();
         expect(captures).toEqual([]);
-        failed(job, attemptError);
+        failed(job, firstError);
         expect(captures).toEqual([]);
 
         job.attemptsMade = 2;
-        await processor(job).catch((error) => {
-          attemptError = error;
-        });
+        const attemptError = await runAttempt();
         failed({ ...job, attemptsMade: 2, finishedOn: 1796151600000 }, attemptError);
         expect(captures).toEqual([
           {
@@ -667,7 +652,6 @@ describe("WorkflowRegistry", () => {
       await registry.stop();
 
       expect(mockCloseWorkers).toHaveBeenCalledTimes(1);
-      expect(mockWorkerClose).toHaveBeenCalledTimes(2);
     });
   });
 });

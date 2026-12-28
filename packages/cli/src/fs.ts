@@ -24,7 +24,7 @@ const TEXT_EXTENSIONS = new Set([
   ".mdc",
   ".toml",
 ]);
-/** Extensionless file names treated as text templates; shared with `scripts/prepare-templates.ts`. */
+/** File names treated as text templates regardless of extension. */
 export const TEXT_BASENAMES: ReadonlySet<string> = new Set([
   ".gitignore",
   ".env",
@@ -69,10 +69,8 @@ export async function collectTemplateFiles(
 
   for (const entry of entries) {
     const sourcePath = path.join(templateDirectory, entry.name);
-    const targetName = renderTemplate(
-      entry.name.endsWith(".tpl") ? entry.name.slice(0, -4) : entry.name,
-      context
-    );
+    const fileName = entry.name.endsWith(".tpl") ? entry.name.slice(0, -4) : entry.name;
+    const targetName = renderTemplate(fileName, context);
     const relativePath = relativeBase ? `${relativeBase}/${targetName}` : targetName;
 
     if (relativePath === "template.manifest.json") continue;
@@ -99,16 +97,17 @@ export async function collectTemplateFiles(
     }
     if (!entry.isFile()) continue;
 
+    const text = isTextFile(fileName);
     if (options.ignoreContentFor?.(relativePath)) {
       files.push({
         content: Buffer.alloc(0),
-        kind: isTextFile(entry.name) ? "text" : "binary",
+        kind: text ? "text" : "binary",
         relativePath,
       });
       continue;
     }
 
-    if (!isTextFile(entry.name)) {
+    if (!text) {
       files.push({
         content: await fs.readFile(sourcePath),
         kind: "binary",
@@ -170,10 +169,8 @@ export async function ensureDirectoryState(
   return false;
 }
 
-function isTextFile(fileName: string): boolean {
-  const withoutTpl = fileName.endsWith(".tpl") ? fileName.slice(0, -4) : fileName;
-  if (TEXT_BASENAMES.has(withoutTpl)) return true;
-  return TEXT_EXTENSIONS.has(path.extname(withoutTpl));
+export function isTextFile(basename: string): boolean {
+  return TEXT_BASENAMES.has(basename) || TEXT_EXTENSIONS.has(path.extname(basename));
 }
 
 function matchesExcludedPrefix(relativePath: string, prefix: string): boolean {
@@ -206,7 +203,6 @@ export function applyFeatureMarkers(content: string, enabledFeatures: ReadonlySe
     } else if (skippingFeature === feature) {
       skippingFeature = undefined;
     }
-    // marker lines themselves are never emitted
   }
 
   return out.join("\n");
@@ -217,13 +213,14 @@ export async function copyTemplateDirectory(
   targetDirectory: string,
   context: TemplateContext,
   options: CopyTemplateOptions = {}
-): Promise<void> {
+): Promise<RenderedTemplateFile[]> {
   const files = await collectTemplateFiles(templateDirectory, context, options);
   for (const file of files) {
     const targetPath = path.join(targetDirectory, file.relativePath);
     await fs.mkdir(path.dirname(targetPath), { recursive: true });
     await fs.writeFile(targetPath, file.content);
   }
+  return files;
 }
 
 export async function runInstall(targetDirectory: string): Promise<void> {

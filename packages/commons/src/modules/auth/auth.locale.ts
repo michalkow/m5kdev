@@ -51,22 +51,7 @@ export function toCanonicalLocale(tag: string, allowedLocales: readonly string[]
     allowedByKey.set(buildCompareKeyFromCanonical(locale), locale);
   }
 
-  if (normalized.region) {
-    const regionMatch = allowedByKey.get(`${normalized.language}_${normalized.region}`);
-    if (regionMatch) return regionMatch;
-  }
-
-  if (!normalized.region) {
-    const languageMatch = allowedByKey.get(normalized.language);
-    if (languageMatch) return languageMatch;
-  }
-
-  if (normalized.region) {
-    const languageMatch = allowedByKey.get(normalized.language);
-    if (languageMatch) return languageMatch;
-  }
-
-  return null;
+  return allowedByKey.get(normalized.compareKey) ?? allowedByKey.get(normalized.language) ?? null;
 }
 
 export function toI18nLanguageTag(canonical: string): string {

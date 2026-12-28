@@ -37,10 +37,12 @@ import {
   type AuthPresentation,
   accountClaimPath,
   accountClaimSubject,
+  isInvalidAccountClaim,
   issueAuthFlow,
   verifyClaimContinuation,
   verifyInvitationContinuation,
   verifyWaitlistContinuation,
+  waitlistSignup,
 } from "./auth.continuation";
 import * as auth from "./auth.db";
 import {
@@ -53,14 +55,15 @@ import {
   organizationSignupSchemas,
   waitlistSchemas,
 } from "./auth.dto";
-import type {
-  AuthAccountClaimRepository,
-  AuthInvitationRepository,
-  AuthOrganizationRepository,
-  AuthUserRepository,
+import {
+  type AuthAccountClaimRepository,
+  type AuthInvitationRepository,
+  type AuthOrganizationRepository,
+  type AuthUserRepository,
   AuthWaitlistRepository,
 } from "./auth.repository";
-import { resolveOrganizationCurrency } from "./auth.utils";
+import { waitlistCodeQuery } from "./auth.signup.repository";
+import { resolveOrganizationCurrency, waitlistCodeStatus } from "./auth.utils";
 
 const schema = { ...auth };
 type Schema = typeof schema;
@@ -69,6 +72,7 @@ type Orm = NodePgDatabase<Schema>;
 export type User = InferSelectModel<typeof auth.users>;
 export type Organization = InferSelectModel<typeof auth.organizations>;
 export type Member = InferSelectModel<typeof auth.members>;
+type OrganizationInvite = z.infer<typeof invitationSchemas.output.invite>;
 
 interface AuthServerEventFields {
   readonly resource: string;
@@ -91,10 +95,7 @@ export interface AuthOrganizationServerEventInput extends AuthServerEventFields 
   readonly organizationId: string;
 }
 
-export interface AuthEmitServerEventInput extends AuthServerEventFields {
-  readonly userId: string;
-  readonly organizationId: string | null;
-}
+export interface AuthEmitServerEventInput extends AuthUserServerEventInput {}
 
 const ACCOUNT_CLAIM_MAGIC_LINK_FETCH_MS = 10_000;
 
@@ -283,6 +284,21 @@ export class AuthService extends BasePermissionService<
     return ok({ invitationId: invitation.id, memberId: invitation.memberId });
   }
 
+  private async removeMembershipsOnClose(
+    memberships: readonly Pick<Member, "id" | "organizationId" | "role">[]
+  ): ServerResultAsync<void> {
+    for (const { id, organizationId, role } of memberships) {
+      const billed = await this.billingAdjustSeat({ organizationId, role, delta: -1 });
+      if (billed.isErr()) return err(billed.error);
+      const removed = await this.repository.organization.removeOrganizationMember({
+        organizationId,
+        memberId: id,
+      });
+      if (removed.isErr()) return err(removed.error);
+    }
+    return ok();
+  }
+
   private async closeLiveOrganization(
     organizationId: string
   ): ServerResultAsync<{ id: string; closedAt: Date }> {
@@ -299,19 +315,8 @@ export class AuthService extends BasePermissionService<
     }
     const memberships = await this.repository.organization.listLiveNonOwnerMembers(organizationId);
     if (memberships.isErr()) return err(memberships.error);
-    for (const member of memberships.value) {
-      const billed = await this.billingAdjustSeat({
-        organizationId: member.organizationId,
-        role: member.role,
-        delta: -1,
-      });
-      if (billed.isErr()) return err(billed.error);
-      const removed = await this.repository.organization.removeOrganizationMember({
-        organizationId: member.organizationId,
-        memberId: member.id,
-      });
-      if (removed.isErr()) return err(removed.error);
-    }
+    const removed = await this.removeMembershipsOnClose(memberships.value);
+    if (removed.isErr()) return err(removed.error);
     const billing = this.getBillingService();
     if (billing) {
       const canceled = await billing.cancelOrganizationSubscription({ organizationId });
@@ -382,19 +387,8 @@ export class AuthService extends BasePermissionService<
     if (closedOwned.isErr()) return err(closedOwned.error);
     const memberships = await this.repository.organization.listLiveNonOwnerMemberships(user.id);
     if (memberships.isErr()) return err(memberships.error);
-    for (const member of memberships.value) {
-      const billed = await this.billingAdjustSeat({
-        organizationId: member.organizationId,
-        role: member.role,
-        delta: -1,
-      });
-      if (billed.isErr()) return err(billed.error);
-      const removed = await this.repository.organization.removeOrganizationMember({
-        organizationId: member.organizationId,
-        memberId: member.id,
-      });
-      if (removed.isErr()) return err(removed.error);
-    }
+    const removed = await this.removeMembershipsOnClose(memberships.value);
+    if (removed.isErr()) return err(removed.error);
     const prepared = await this.prepareUserLifecycle("beforeClose", user.id);
     if (prepared.isErr()) return err(prepared.error);
     const closedAt = new Date();
@@ -489,40 +483,9 @@ export class AuthService extends BasePermissionService<
     organizationName: string;
     organizationLocale: string | null | undefined;
     inviterUserId: string;
-    member: {
-      id: string;
-      organizationId: string;
-      userId: string | null;
-      email: string | null;
-      name: string;
-      role: string;
-    };
-    invitation: {
-      id: string;
-      memberId: string | null;
-      email: string;
-      role: string | null;
-      status: string;
-      expiresAt: Date;
-    };
-  }): ServerResultAsync<{
-    member: {
-      id: string;
-      organizationId: string;
-      userId: string | null;
-      email: string;
-      name: string;
-      role: string;
-    };
-    invitation: {
-      id: string;
-      memberId: string | null;
-      email: string;
-      role: string | null;
-      status: string;
-      expiresAt: Date;
-    };
-  }> {
+    member: Omit<OrganizationInvite["member"], "email"> & { email: string | null };
+    invitation: OrganizationInvite["invitation"];
+  }): ServerResultAsync<OrganizationInvite> {
     const inviter = await this.repository.user.findById(inviterUserId);
     if (inviter.isErr()) return err(inviter.error);
     const inviterName = inviter.value?.name || inviter.value?.email || "";
@@ -570,57 +533,39 @@ export class AuthService extends BasePermissionService<
     });
   }
 
-  private async assertCanCreateChildOrganizations(
-    ctx: OrganizationContext
-  ): ServerResultAsync<{ parentId: string; organizationType: string }> {
-    const parentId = ctx.actor.organizationId;
-    const role = ctx.actor.organizationRole;
-    if (!parentId || !["admin", "owner"].includes(role))
-      return this.error("FORBIDDEN", "You are not allowed to create an organization");
+  private async childOrganizationParent(parentId: string) {
     const parent = await this.repository.organization.findById(parentId, undefined, ["type"]);
-    if (parent.isErr()) return err(parent.error);
-    const organizationType = parent.value?.type ?? "organization";
-    if (!["enterprise", "agency"].includes(organizationType))
-      return this.error("FORBIDDEN", "You are not allowed to create an organization");
-    return ok({ parentId, organizationType });
+    return parent.map((row) => {
+      const type = row?.type ?? "organization";
+      return { type, allowsChildren: type === "enterprise" || type === "agency" };
+    });
   }
 
-  private async assertCanManageChildOrganizations(
-    ctx: OrganizationContext
-  ): ServerResultAsync<{ parentId: string; organizationType: string }> {
-    const parentId = ctx.actor.organizationId;
-    const role = ctx.actor.organizationRole;
-
+  private async assertCanManageChildren(ctx: OrganizationContext): ServerResultAsync<string> {
+    const { organizationId: parentId, organizationRole: role } = ctx.actor;
     if (!parentId)
       return this.error(
         "FORBIDDEN",
         "You are not allowed to manage child organizations without a parent organization"
       );
 
-    const parent = await this.repository.organization.findById(parentId, undefined, ["type"]);
+    const parent = await this.childOrganizationParent(parentId);
     if (parent.isErr()) return err(parent.error);
-    const organizationType = parent.value?.type ?? "organization";
-
-    this.logger.info({ parentId, organizationType, role, ctx });
-    if (!["enterprise", "agency"].includes(organizationType))
+    this.logger.info({ parentId, organizationType: parent.value.type, role, ctx });
+    if (!parent.value.allowsChildren)
       return this.error(
         "FORBIDDEN",
         "You are not allowed to manage child organizations in this organization type"
       );
-
     if (!["admin", "owner"].includes(role))
       return this.error(
         "FORBIDDEN",
         "You are not allowed to manage child organizations in this role"
       );
-
-    return ok({ parentId, organizationType });
+    return ok(parentId);
   }
 
   // #region Users
-  // * =============================================================================
-  // * SECTION: Users
-  // * =============================================================================
 
   getOnboarding = this.procedure("getOnboarding")
     .requireAuth()
@@ -785,9 +730,6 @@ export class AuthService extends BasePermissionService<
   // #endregion Users
 
   // #region Organizations
-  // * =============================================================================
-  // * SECTION: Organizations
-  // * =============================================================================
 
   async onCreateOrganization({
     organization,
@@ -948,8 +890,12 @@ export class AuthService extends BasePermissionService<
     .output(organizationSchemas.output.single)
     .requireAuth("organization")
     .handle(async ({ ctx, input }) => {
-      const access = await this.assertCanCreateChildOrganizations(ctx);
-      if (access.isErr()) return err(access.error);
+      const { organizationId: parentId, organizationRole: role } = ctx.actor;
+      const denied = "You are not allowed to create an organization";
+      if (!parentId || !["admin", "owner"].includes(role)) return this.error("FORBIDDEN", denied);
+      const parent = await this.childOrganizationParent(parentId);
+      if (parent.isErr()) return err(parent.error);
+      if (!parent.value.allowsChildren) return this.error("FORBIDDEN", denied);
       const userResult = await this.repository.user.findById(ctx.actor.userId);
       if (userResult.isErr()) return err(userResult.error);
       const locale = userResult.value?.locale ?? this.resolveDefaultLocale();
@@ -977,9 +923,9 @@ export class AuthService extends BasePermissionService<
       }
       const result = await this.repository.organization.createOrganization({
         name: input.name,
-        parentId: access.value.parentId,
+        parentId,
         userId: ctx.actor.userId,
-        role: access.value.organizationType === "agency" ? "admin" : "owner",
+        role: parent.value.type === "agency" ? "admin" : "owner",
         locale,
         currency: organizationCurrency,
       });
@@ -1006,7 +952,7 @@ export class AuthService extends BasePermissionService<
     .output(organizationSchemas.output.child.array())
     .requireAuth("organization")
     .handle(async ({ ctx }) => {
-      const access = await this.assertCanManageChildOrganizations(ctx);
+      const access = await this.assertCanManageChildren(ctx);
       if (access.isErr()) return err(access.error);
       const result = await this.repository.organization.queryList(
         {
@@ -1015,7 +961,7 @@ export class AuthService extends BasePermissionService<
               columnId: "parentId",
               type: "string",
               method: "equals",
-              value: access.value.parentId,
+              value: access.value,
             },
           ],
         },
@@ -1135,13 +1081,13 @@ export class AuthService extends BasePermissionService<
     .output(organizationSchemas.output.child)
     .requireAuth("organization")
     .handle(async ({ input, ctx }) => {
-      const access = await this.assertCanManageChildOrganizations(ctx);
+      const access = await this.assertCanManageChildren(ctx);
       if (access.isErr()) return err(access.error);
 
       const target = await this.repository.organization.findById(input.id, undefined, ["parentId"]);
       if (target.isErr()) return err(target.error);
       if (!target.value) return this.error("NOT_FOUND", "Organization not found");
-      if (target.value.parentId !== access.value.parentId) {
+      if (target.value.parentId !== access.value) {
         return this.error("FORBIDDEN", "You are not allowed to update this organization");
       }
 
@@ -1669,9 +1615,6 @@ export class AuthService extends BasePermissionService<
   // #endregion Organizations
 
   // #region Waitlist
-  // * =============================================================================
-  // * SECTION: Waitlist
-  // * =============================================================================
 
   listAdminWaitlist = this.procedure("listAdminWaitlist")
     .output(waitlistSchemas.output.simple.array())
@@ -1716,21 +1659,13 @@ export class AuthService extends BasePermissionService<
     experience?: PublicExperience
   ) {
     return this.presentationResult(() => {
-      if (
-        !entry.code ||
-        !entry.expiresAt ||
-        entry.status !== "INVITED" ||
-        entry.expiresAt.getTime() <= Date.now()
-      )
-        throw new ExperienceContextError("Waitlist code is invalid or expired");
+      const signup = waitlistSignup(entry);
+      if (!signup) throw new ExperienceContextError("Waitlist code is invalid or expired");
       return issueAuthFlow({
         ...this.presentation,
         experience,
         webOrigin: this.appUrls?.web,
-        purpose: "waitlist-signup",
-        token: entry.code,
-        expiresAt: entry.expiresAt,
-        path: `/signup?${new URLSearchParams({ code: entry.code, ...(entry.email ? { email: entry.email } : {}) })}`,
+        ...signup,
       });
     });
   }
@@ -1881,25 +1816,33 @@ export class AuthService extends BasePermissionService<
   validateWaitlistCode = this.procedure("validateWaitlistCode")
     .input(waitlistSchemas.input.validateCode)
     .handle(async ({ input, ctx }): ServerResultAsync<{ status: string }> => {
-      const status = await this.repository.waitlist.validateWaitlistCode(input.code);
-      if (status.isErr() || status.value.status !== "VALID") return status;
-      const entry = await this.repository.waitlist.queryFind({
-        filters: [{ columnId: "code", type: "string", method: "equals", value: input.code }],
-      });
-      if (entry.isErr()) return err(entry.error);
-      if (!entry.value) return ok({ status: "NOT_FOUND" });
+      const { waitlist } = this.repository;
+      // Custom repositories can deny an otherwise valid code before proof verification.
+      if (waitlist.validateWaitlistCode !== AuthWaitlistRepository.prototype.validateWaitlistCode) {
+        const validation = await waitlist.validateWaitlistCode(input.code);
+        if (validation.isErr()) return err(validation.error);
+        if (validation.value.status !== "VALID") return ok({ status: validation.value.status });
+      }
+      const result = await waitlist.queryFind(waitlistCodeQuery(input.code));
+      if (result.isErr()) return err(result.error);
+      const { status, entry } = waitlistCodeStatus(result.value);
+      if (status !== "VALID") return ok({ status });
       const selected = this.presentationResult(() =>
         verifyWaitlistContinuation({
           ...this.presentation,
           experience: ctx.experience,
-          entry: entry.value!,
+          entry,
           proof: input.experienceFlow,
           requestHeaders: ctx.req?.headers,
         })
       );
       if (selected.isErr()) return err(selected.error);
-      return status;
+      return ok({ status });
     });
+
+  // #endregion Waitlist
+
+  // #region Account Claims
 
   createAccountClaimCode = this.procedure("createAccountClaimCode")
     .input(accountClaimMagicLinkSchemas.input.create)
@@ -1964,12 +1907,7 @@ export class AuthService extends BasePermissionService<
         ? this.error("BAD_REQUEST", "No pending account claim was found")
         : ok(null);
     const row = claim.value;
-    if (
-      row.claimUserId !== ctx.actor?.userId ||
-      row.status !== "INVITED" ||
-      !row.expiresAt ||
-      row.expiresAt.getTime() <= Date.now()
-    )
+    if (isInvalidAccountClaim(row, ctx.actor?.userId))
       return this.error("BAD_REQUEST", "Account claim is invalid or has expired");
     const selected = this.presentationResult(() =>
       verifyClaimContinuation({
@@ -2132,12 +2070,9 @@ export class AuthService extends BasePermissionService<
       return ok(latest.value);
     });
 
-  // #endregion Waitlist
+  // #endregion Account Claims
 
   // #region Invitations
-  // * =============================================================================
-  // * SECTION: Invitations
-  // * =============================================================================
 
   createOrganizationInvitationLink = this.procedure("createOrganizationInvitationLink")
     .input(invitationSchemas.input.link)
@@ -2163,12 +2098,7 @@ export class AuthService extends BasePermissionService<
           state.experience && this.presentation.registry
             ? this.presentation.registry.destination(state.experience, path)
             : resolveWebDestination(origin, path);
-        let destination: URL;
-        try {
-          destination = new URL(canonical, origin);
-        } catch {
-          throw new ExperienceContextError("Invalid invitation destination");
-        }
+        const destination = new URL(canonical);
         destination.searchParams.set("id", state.invitation.id);
         return {
           url: issueAuthFlow({
@@ -2235,12 +2165,6 @@ export class AuthService extends BasePermissionService<
       }),
     })
     .handle(async ({ input, ctx }) => {
-      const existing = await this.repository.organization.findLiveOrganizationMember({
-        organizationId: ctx.actor.organizationId,
-        memberId: input.memberId,
-      });
-      if (existing.isErr()) return err(existing.error);
-
       const member = await this.repository.organization.updateOrganizationMemberName({
         organizationId: ctx.actor.organizationId,
         memberId: input.memberId,
@@ -2354,6 +2278,7 @@ export class AuthService extends BasePermissionService<
       }
 
       const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
+      let pendingId: string | undefined;
       let member = existing.value;
       if (member) {
         if (member.role !== input.role) {
@@ -2367,9 +2292,31 @@ export class AuthService extends BasePermissionService<
         }
         const pending = await this.repository.invitation.findPendingByMemberId(member.id);
         if (pending.isErr()) return err(pending.error);
-        const invitation = pending.value
+        pendingId = pending.value?.id;
+      } else {
+        const organizationId = ctx.actor.organizationId;
+        const left = await this.repository.organization.findLeftMemberByEmail({
+          organizationId,
+          email,
+        });
+        if (left.isErr()) return err(left.error);
+        const billed = await this.billingAdjustSeat({ organizationId, role: input.role, delta: 1 });
+        if (billed.isErr()) return err(billed.error);
+        const seat = { organizationId, email, role: input.role };
+        const invited = left.value
+          ? await this.repository.organization.reviveInvitedMember({
+              ...seat,
+              memberId: left.value.id,
+            })
+          : await this.repository.organization.createInvitedMember(seat);
+        if (invited.isErr()) return err(invited.error);
+        member = invited.value;
+      }
+
+      const invitation =
+        pendingId !== undefined
           ? await this.repository.invitation.update({
-              id: pending.value.id,
+              id: pendingId,
               email,
               role: input.role,
               expiresAt,
@@ -2383,65 +2330,6 @@ export class AuthService extends BasePermissionService<
               inviterId: ctx.actor.userId,
               expiresAt,
             });
-        if (invitation.isErr()) return err(invitation.error);
-        return this.sendOrganizationInviteResult({
-          email,
-          role: input.role,
-          webUrl,
-          experience: state.experience,
-          organizationName: state.organization.name,
-          organizationLocale: state.organization.locale,
-          inviterUserId: ctx.actor.userId,
-          member,
-          invitation: invitation.value,
-        });
-      }
-
-      const left = await this.repository.organization.findLeftMemberByEmail({
-        organizationId: ctx.actor.organizationId,
-        email,
-      });
-      if (left.isErr()) return err(left.error);
-      if (left.value) {
-        const billed = await this.billingAdjustSeat({
-          organizationId: ctx.actor.organizationId,
-          role: input.role,
-          delta: 1,
-        });
-        if (billed.isErr()) return err(billed.error);
-        const revived = await this.repository.organization.reviveInvitedMember({
-          memberId: left.value.id,
-          organizationId: ctx.actor.organizationId,
-          email,
-          role: input.role,
-        });
-        if (revived.isErr()) return err(revived.error);
-        member = revived.value;
-      } else {
-        const billed = await this.billingAdjustSeat({
-          organizationId: ctx.actor.organizationId,
-          role: input.role,
-          delta: 1,
-        });
-        if (billed.isErr()) return err(billed.error);
-        const created = await this.repository.organization.createInvitedMember({
-          organizationId: ctx.actor.organizationId,
-          email,
-          role: input.role,
-        });
-        if (created.isErr()) return err(created.error);
-        member = created.value;
-      }
-
-      const invitation = await this.repository.invitation.create({
-        organizationId: ctx.actor.organizationId,
-        email,
-        role: input.role,
-        status: "pending",
-        memberId: member.id,
-        inviterId: ctx.actor.userId,
-        expiresAt,
-      });
       if (invitation.isErr()) return err(invitation.error);
 
       return this.sendOrganizationInviteResult({
@@ -2634,6 +2522,10 @@ export class AuthService extends BasePermissionService<
       });
     });
 
+  // #endregion Invitations
+
+  // #region User lifecycle
+
   closeUser = this.procedure("closeUser")
     .input(closeUserSchemas.input.close)
     .output(closeUserSchemas.output.closed)
@@ -2748,12 +2640,9 @@ export class AuthService extends BasePermissionService<
       return ok({ id: input.id, closedAt: null });
     });
 
-  // #endregion Invitations
+  // #endregion User lifecycle
 
   // #region Account Claims
-  // * =============================================================================
-  // * SECTION: Account Claims
-  // * =============================================================================
 
   listAccountClaimMagicLinks = this.procedure("listAccountClaimMagicLinks")
     .input(accountClaimMagicLinkSchemas.input.listLinks)
@@ -2826,14 +2715,7 @@ export class AuthService extends BasePermissionService<
       });
       return;
     }
-    this.userEmit({
-      userId: input.userId,
-      resource: input.resource,
-      id: input.id,
-      change: input.change,
-      organizationId: null,
-      snapshot: input.snapshot,
-    });
+    this.userEmit(input);
   }
 
   private parseServerEventEnvelope(

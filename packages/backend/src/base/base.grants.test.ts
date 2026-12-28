@@ -41,7 +41,7 @@ function createMockContext(
   const memberId =
     sessionOverrides.activeOrganizationMemberId ?? (organizationId ? "member-123" : null);
 
-  const actor = createServiceActor({
+  return createServiceActor({
     userId: userOverrides.id ?? "user-123",
     userRole: userOverrides.role ?? "member",
     organizationId,
@@ -50,12 +50,6 @@ function createMockContext(
     teamId: sessionOverrides.activeTeamId ?? null,
     teamRole: sessionOverrides.activeTeamRole ?? null,
   });
-
-  if (!actor) {
-    throw new Error("Expected actor");
-  }
-
-  return actor;
 }
 
 function createMockEntity(overrides: Partial<Entity> = {}): Entity {
@@ -67,10 +61,6 @@ function createMockEntity(overrides: Partial<Entity> = {}): Entity {
     ...overrides,
   };
 }
-
-// ============================================
-// flattenNestedGrants
-// ============================================
 
 describe("flattenNestedGrants", () => {
   it("converts permission object to grants array", () => {
@@ -202,10 +192,6 @@ describe("flattenNestedGrants", () => {
     });
   });
 });
-
-// ============================================
-// checkPermissionSync
-// ============================================
 
 describe("checkPermissionSync", () => {
   describe("edge cases", () => {
@@ -414,7 +400,7 @@ describe("checkPermissionSync", () => {
       const entity = createMockEntity({
         ownership: "member",
         memberId: "member-123",
-        userId: "user-123",
+        userId: null,
         organizationId: "org-1",
       });
 
@@ -434,7 +420,7 @@ describe("checkPermissionSync", () => {
       const entity = createMockEntity({
         ownership: "member",
         memberId: "member-other",
-        userId: "other-user",
+        userId: "user-123",
         organizationId: "org-1",
       });
 
@@ -455,6 +441,7 @@ describe("checkPermissionSync", () => {
         createMockEntity({
           ownership: "member",
           memberId: "member-123",
+          userId: null,
           organizationId: "org-1",
         }),
         createMockEntity({
@@ -624,22 +611,27 @@ describe("checkPermissionSync", () => {
   });
 
   describe("multiple grants", () => {
-    it("checks 'all' access before 'own' access (optimization)", () => {
-      const ctx = createMockContext({ id: "user-123", role: "admin" });
-      const grants: ResourceActionGrant[] = [
-        { level: "user", role: "member", access: "own" }, // Would need entity check
-        { level: "user", role: "admin", access: "all" }, // Should match first in pass 1
-      ];
+    it.each(["user", "team"] as const)(
+      "allows a later 'all' grant without an entity after a %s 'own' grant",
+      (level) => {
+        const ctx = createMockContext(
+          { role: "admin" },
+          { activeTeamId: "team-1", activeTeamRole: "member" }
+        );
+        const grants: ResourceActionGrant[] = [
+          { level, role: "member", access: "own" },
+          { level: "user", role: "admin", access: "all" },
+        ];
 
-      // No entity provided, but should still pass because "all" is checked first
-      expect(checkPermissionSync(ctx, grants)).toBe(true);
-    });
+        expect(checkPermissionSync(ctx, grants)).toBe(true);
+      }
+    );
 
     it("falls back to 'own' access if no 'all' access matches", () => {
       const ctx = createMockContext({ id: "user-123", role: "member" });
       const grants: ResourceActionGrant[] = [
         { level: "user", role: "admin", access: "all" }, // Role doesn't match
-        { level: "user", role: "member", access: "own" }, // Should match in pass 2
+        { level: "user", role: "member", access: "own" }, // Member owns this entity
       ];
       const entity = createMockEntity({ userId: "user-123" });
 
@@ -681,42 +673,16 @@ describe("checkPermissionSync", () => {
     });
   });
 
-  describe("level priority (user -> team -> organization)", () => {
-    it("checks user level before team level", () => {
-      const ctx = createMockContext(
-        { id: "user-123", role: "member" },
-        { activeTeamId: "team-1", activeTeamRole: "member" }
-      );
-
-      // Both levels have matching grants, but user should be checked first
-      const grants: ResourceActionGrant[] = [
-        { level: "team", role: "member", access: "own" },
-        { level: "user", role: "member", access: "all" },
-      ];
-
-      // Should return true from user-level "all" without needing entity
-      expect(checkPermissionSync(ctx, grants)).toBe(true);
-    });
-
-    it("checks team level before organization level", () => {
-      const ctx = createMockContext(
-        { role: "viewer" },
-        {
-          activeTeamId: "team-1",
-          activeTeamRole: "admin",
-          activeOrganizationId: "org-1",
-          activeOrganizationRole: "admin",
-        }
-      );
-
-      const grants: ResourceActionGrant[] = [
-        { level: "organization", role: "admin", access: "all" },
-        { level: "team", role: "admin", access: "all" },
-      ];
-
-      // Both would match, but team is checked before org in the priority
-      expect(checkPermissionSync(ctx, grants)).toBe(true);
-    });
+  it("allows matching 'all' grants for both team and organization", () => {
+    const ctx = createMockContext(
+      { role: "viewer" },
+      { activeTeamId: "team-1", activeTeamRole: "admin", activeOrganizationRole: "admin" }
+    );
+    const grants: ResourceActionGrant[] = [
+      { level: "organization", role: "admin", access: "all" },
+      { level: "team", role: "admin", access: "all" },
+    ];
+    expect(checkPermissionSync(ctx, grants)).toBe(true);
   });
 
   describe("multi-level grants with different roles per level", () => {
@@ -845,7 +811,7 @@ describe("checkPermissionSync", () => {
         organizationId: "org-2",
       });
 
-      // Should pass because user-level "own" matches (checked first in pass 2)
+      // Only user-level ownership matches.
       expect(checkPermissionSync(ctx, grants, entity)).toBe(true);
     });
 
@@ -1008,10 +974,6 @@ describe("checkPermissionSync", () => {
     });
   });
 });
-
-// ============================================
-// checkPermissionAsync
-// ============================================
 
 describe("checkPermissionAsync", () => {
   describe("edge cases", () => {

@@ -1,7 +1,10 @@
 import type { QueryFilters } from "@m5kdev/commons/modules/schemas/query.schema";
-import { useQueryWithParams } from "@m5kdev/frontend/modules/table/hooks/useQueryWithParams";
+import {
+  type QueryWithParamsOptions,
+  useQueryWithParams,
+} from "@m5kdev/frontend/modules/table/hooks/useQueryWithParams";
 import type { QueryParamsState } from "@m5kdev/frontend/modules/table/queryParams";
-import type { UseQueryOptions, UseQueryResult } from "@tanstack/react-query";
+import type { UseQueryResult } from "@tanstack/react-query";
 import type { RowSelectionState, Updater } from "@tanstack/react-table";
 import { useCallback, useMemo, useState } from "react";
 import { useNuqsQueryParams } from "./useNuqsQueryParams";
@@ -21,19 +24,8 @@ export interface NuqsTableReturn<TData> {
   query: UseQueryResult<TData>;
 }
 
-// tRPC queryOptions carries branded query keys and error types that are still valid
-// React Query options, so keep this adapter boundary intentionally permissive.
-// biome-ignore lint/suspicious/noExplicitAny: preserves compatibility with tRPC queryOptions.
-type QueryOptionsLike<TData> = UseQueryOptions<TData, any, TData, any>;
-
-type GetQueryOptionsFn<TInput, TData> = (
-  input: TInput,
-  // biome-ignore lint/suspicious/noExplicitAny: preserves compatibility with tRPC queryOptions.
-  ...args: any[]
-) => QueryOptionsLike<TData>;
-
 export interface NuqsTableOptions<TInput, TData> {
-  getQueryOptions: GetQueryOptionsFn<TInput, TData>;
+  getQueryOptions: QueryWithParamsOptions<TInput, TData>["getQueryOptions"];
   queryParams?: TInput;
   prefix?: string;
   additionalFilters?: QueryFilters;
@@ -57,14 +49,7 @@ const useNuqsTable = <TInput, TData>({
     additionalFilters,
   });
 
-  const [rowSelection, setRowSelectionRaw] = useState<RowSelectionState>({});
-
-  const setRowSelection = useCallback((updater: Updater<RowSelectionState>) => {
-    setRowSelectionRaw((prev: RowSelectionState) => {
-      const next = typeof updater === "function" ? updater(prev) : updater;
-      return next;
-    });
-  }, []);
+  const [rowSelection, setRowSelection] = useState<RowSelectionState>({});
 
   // Keep additionalFilters on the query only. Showing them in the popover
   // re-injects rows the user cannot persist (they are not in `f`), which looks
@@ -104,7 +89,7 @@ const useNuqsTable = <TInput, TData>({
       rowSelection,
       setRowSelection,
     }),
-    [queryState, displayFilters, wrappedSetFilters, rowSelection, setRowSelection]
+    [queryState, displayFilters, wrappedSetFilters, rowSelection]
   );
 
   return {

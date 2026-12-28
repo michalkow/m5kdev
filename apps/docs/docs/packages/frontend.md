@@ -16,6 +16,11 @@ export function ProductName() {
 `AuthProvider` supplies the session and `AppTrpcQueryProvider` connects typed
 queries to the API.
 
+To use the signed-in User’s language for translations, initialize i18next
+before mounting `AuthProvider`. The provider applies the session locale to
+that instance. Apps without i18next initialization, including Starter Expo,
+can use the session without changing the app language.
+
 | Task | API |
 | --- | --- |
 | Upload a browser file or native asset | [useS3Upload](../modules/file/frontend.md) |

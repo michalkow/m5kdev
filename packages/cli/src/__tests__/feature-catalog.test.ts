@@ -65,7 +65,6 @@ describe("McpModule docs", () => {
     const coreModules = modulesIndex.split("## Core Modules")[1]?.split("\n## ")[0];
     expect(coreModules).toContain("](./mcp/index.md)");
     expect(modulesIndex).not.toMatch(/trpc-mcp/);
-    expect(cliDocs).toMatch(/`mcp`/);
-    expect(cliDocs).toMatch(/default off/i);
+    expect(cliDocs).toMatch(/^\|\s*`mcp`\s*\|[^\r\n]*default off/im);
   });
 });

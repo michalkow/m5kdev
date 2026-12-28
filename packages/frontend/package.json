@@ -20,7 +20,6 @@
     "build": "tsdown"
   },
   "dependencies": {
-    "@aws-sdk/s3-request-presigner": "catalog:",
     "@internationalized/date": "catalog:",
     "@react-types/calendar": "catalog:",
     "@react-types/shared": "catalog:",
@@ -54,9 +53,9 @@
     "@types/react-dom": "catalog:",
     "@types/luxon": "catalog:",
     "@trpc/server": "catalog:",
-    "globals": "catalog:",
     "react-i18next": "catalog:",
     "jest": "catalog:",
+    "jest-environment-jsdom": "catalog:",
     "ts-jest": "catalog:",
     "tsdown": "catalog:",
     "typescript": "catalog:",
@@ -157,16 +156,6 @@
       "require": {
         "types": "./dist/src/modules/auth/*.d.ts",
         "default": "./dist/src/modules/auth/*.js"
-      }
-    },
-    "./modules/charts/hooks/*": {
-      "import": {
-        "types": "./dist/src/modules/charts/hooks/*.d.mts",
-        "default": "./dist/src/modules/charts/hooks/*.mjs"
-      },
-      "require": {
-        "types": "./dist/src/modules/charts/hooks/*.d.ts",
-        "default": "./dist/src/modules/charts/hooks/*.js"
       }
     },
     "./modules/file/hooks/*": {

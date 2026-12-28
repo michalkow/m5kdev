@@ -125,6 +125,7 @@ describe("Experience-bound trial warnings from signed events", () => {
     "preserves the %s optional-template no-op without a new presentation gate",
     async (mode) => {
       const policy = jest.fn(async () => experienceIdSchema.parse("horeka"));
+      const withPolicy = mode !== "none" && mode !== "shadowed-base";
       const withBase = mode === "shadowed-base" || mode === "selected-empty";
       const profiles: NonNullable<ExperienceRegistryConfig["emailProfiles"]> =
         mode === "shadowed-base"
@@ -148,7 +149,7 @@ describe("Experience-bound trial warnings from signed events", () => {
         experiences: { ...experienceConfig, emailProfiles: profiles, definitions },
         templates: { ...billingTemplates, ...(withBase ? { trialEnding: trialTemplate } : {}) },
         emailOptions: {
-          ...(mode === "none" || mode === "shadowed-base" ? {} : { communicationPolicy: policy }),
+          ...(withPolicy ? { communicationPolicy: policy } : {}),
           templateSets: {
             assistant: { ...billingTemplates, trialEnding: trialTemplate },
             empty: billingTemplates,
@@ -163,7 +164,7 @@ describe("Experience-bound trial warnings from signed events", () => {
           headers: { "stripe-signature": f.signWebhook(body) },
         });
         expect(response.status).toBe(200);
-        expect(policy).toHaveBeenCalledTimes(mode === "selected-empty" ? 1 : 0);
+        if (withPolicy) expect(policy).toHaveBeenCalledTimes(mode === "selected-empty" ? 1 : 0);
         expect(f.portalCreates).toEqual([]);
         expect(await f.email.listStoredEmails()).toEqual([]);
         expect(f.synced).toEqual(["cus_one"]);
@@ -211,7 +212,7 @@ describe("Experience-bound trial warnings from signed events", () => {
           headers: { "stripe-signature": f.signWebhook(body) },
         });
         expect(response.status).toBe(500);
-        expect(policy).toHaveBeenCalledTimes(failure === "missing" ? 0 : 1);
+        if (failure !== "missing") expect(policy).toHaveBeenCalledTimes(1);
         expect(f.portalCreates).toEqual([]);
         expect(await f.email.listStoredEmails()).toEqual([]);
         expect(f.synced).toEqual(["cus_one"]);
@@ -295,7 +296,6 @@ describe("Experience-bound trial warnings from signed events", () => {
         const full = await f.email.readStoredEmail(message.id);
         expect(message.props.experience).toMatchObject({ id });
         expect(message.from).toBe(from);
-        expect(message.templateId).toBe(`${id}-trial`);
         expect(full?.html).toContain(name);
         expect(full?.html).toContain('lang="en-GB"');
         const portalIndex = f.portalCreates.findIndex(

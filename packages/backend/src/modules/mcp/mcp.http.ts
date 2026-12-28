@@ -29,11 +29,8 @@ function readJwtStringClaim(jwt: McpAccessTokenClaims, key: string): string | un
   return typeof value === "string" ? value : undefined;
 }
 
-function bearerToken(request: Request | globalThis.Request): string {
-  const header =
-    request instanceof globalThis.Request
-      ? request.headers.get("authorization")
-      : request.get("authorization");
+function bearerToken(request: globalThis.Request): string {
+  const header = request.headers.get("authorization");
   if (!header) return "";
   const match = /^Bearer\s+(.+)$/i.exec(header);
   return match?.[1] ?? "";
@@ -89,7 +86,7 @@ async function writeWebResponse(res: Response, response: globalThis.Response): P
   res.send(body);
 }
 
-export function createMcpExpressHandler(input: {
+interface McpHandlerOptions {
   tools: readonly McpToolBinding[];
   /** Per-request discovery filter; direct composition may keep a static catalog. */
   listTools?: (caller: {
@@ -102,7 +99,9 @@ export function createMcpExpressHandler(input: {
   /** Canonical Auth issuer; required when Better Auth uses a dynamic baseURL. */
   issuer?: string;
   serverName: string;
-}): RequestHandler {
+}
+
+export function createMcpExpressHandler(input: McpHandlerOptions): RequestHandler {
   if (typeof input.auth.options.baseURL === "object" && !input.issuer)
     throw new Error("Dynamic Auth requires an explicit canonical MCP issuer");
   const mcpHttp = createMcpHandler(
@@ -129,15 +128,7 @@ export function createMcpExpressHandler(input: {
               name: tool.name,
               arguments: isArgumentRecord(args) ? args : {},
             });
-            if (result.isError) {
-              return {
-                isError: true,
-                content: result.content,
-              };
-            }
-            return {
-              content: result.content,
-            };
+            return { ...result };
           }
         );
       }
@@ -199,31 +190,6 @@ interface McpExpressMount {
   post(path: string, handler: RequestHandler): unknown;
 }
 
-export function mountMcpHttp(input: {
-  express: McpExpressMount;
-  tools: readonly McpToolBinding[];
-  /** Per-request discovery filter; direct composition may keep a static catalog. */
-  listTools?: (caller: {
-    userId: string;
-    oauthClientId: string;
-  }) => Promise<Result<readonly McpToolBinding[], ServerError>>;
-  invoke: (payload: McpInvokeInput) => Promise<Result<unknown, ServerError>>;
-  auth: BetterAuth;
-  resource: string;
-  /** Canonical Auth issuer; required when Better Auth uses a dynamic baseURL. */
-  issuer?: string;
-  serverName: string;
-}): void {
-  input.express.post(
-    MCP_HTTP_PATH,
-    createMcpExpressHandler({
-      tools: input.tools,
-      listTools: input.listTools,
-      invoke: input.invoke,
-      auth: input.auth,
-      resource: input.resource,
-      issuer: input.issuer,
-      serverName: input.serverName,
-    })
-  );
+export function mountMcpHttp(input: McpHandlerOptions & { express: McpExpressMount }): void {
+  input.express.post(MCP_HTTP_PATH, createMcpExpressHandler(input));
 }

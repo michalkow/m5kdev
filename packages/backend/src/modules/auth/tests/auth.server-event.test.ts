@@ -187,15 +187,13 @@ describe("AuthService Server event emit", () => {
         listOrganizationMembers as unknown as AuthOrganizationRepository["listOrganizationMembers"],
     });
 
-    auth.organizationEmit({
+    await auth.organizationEmit({
       organizationId: "org-1",
       resource: "post",
       id: "post-1",
       change: "deleted",
       snapshot: { id: "post-1" },
     });
-    await Promise.resolve();
-    await Promise.resolve();
 
     expect(listOrganizationMembers).toHaveBeenCalledWith("org-1");
     expect(batchEmits).toEqual([
@@ -220,14 +218,12 @@ describe("AuthService Server event emit", () => {
     });
     const error = spyLoggerError(auth);
 
-    auth.organizationEmit({
+    await auth.organizationEmit({
       organizationId: "org-1",
       resource: "post",
       id: "post-1",
       change: "updated",
     });
-    await Promise.resolve();
-    await Promise.resolve();
 
     expect(emits).toEqual([]);
     expect(batchEmits).toEqual([]);
@@ -242,14 +238,12 @@ describe("AuthService Server event emit", () => {
     });
     const error = spyLoggerError(auth);
 
-    auth.organizationEmit({
+    await auth.organizationEmit({
       organizationId: "org-1",
       resource: "post",
       id: "post-1",
       change: "created",
     });
-    await Promise.resolve();
-    await Promise.resolve();
 
     expect(emits).toEqual([]);
     expect(batchEmits).toEqual([]);
@@ -296,6 +290,7 @@ describe("AuthService Server event emit", () => {
         listOrganizationMembers as unknown as AuthOrganizationRepository["listOrganizationMembers"],
     });
 
+    const delivery = jest.spyOn(auth, "organizationEmit");
     auth.emitServerEvent({
       userId: "acting-user",
       organizationId: "org-1",
@@ -303,8 +298,8 @@ describe("AuthService Server event emit", () => {
       id: "post-1",
       change: "updated",
     });
-    await Promise.resolve();
-    await Promise.resolve();
+    expect(delivery).toHaveBeenCalledTimes(1);
+    await delivery.mock.results[0].value;
 
     expect(emits).toEqual([]);
     expect(batchEmits).toEqual([

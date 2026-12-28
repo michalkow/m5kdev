@@ -29,7 +29,6 @@ export const filterSchema = z.object({
 export const filtersSchema = z.array(filterSchema);
 
 export const querySchema = z.object({
-  // TODO: Remove default values
   page: z.number().optional(),
   limit: z.number().optional(),
   sort: z.string().optional(),

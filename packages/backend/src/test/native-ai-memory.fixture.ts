@@ -219,11 +219,18 @@ async function verify() {
           (other) => other.feature === "memory.embedding" && other.operationId === row.operationId
         );
         assert.ok(embedded.length);
+        let sawUserMarker = false;
         for (const leaf of embedded) {
           assert.deepEqual(leaf.attribution, row.attribution);
           const input = dispatched.get(completed.get(leaf.id) ?? "");
-          assert.ok(input?.every((text) => text === "a" || text.includes("marker-" + userId)));
+          assert.ok(input?.length, "Expected nonempty embedding input");
+          for (const text of input) {
+            if (text === "a") continue;
+            assert.ok(text.includes("marker-" + userId));
+            sawUserMarker = true;
+          }
         }
+        assert.ok(sawUserMarker, "Expected an embedding for " + userId + " in " + row.operationId);
       }
     }
     assert.equal(completed.size, dispatched.size);

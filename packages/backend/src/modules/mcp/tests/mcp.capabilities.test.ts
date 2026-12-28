@@ -13,8 +13,7 @@ import type { Pool } from "pg";
 import { ServerError } from "../../../utils/errors";
 import { createTRPCMethods, type RequireEntitlements } from "../../../utils/trpc";
 import * as authTables from "../../auth/auth.db";
-import { collectMcpTools, createMcpToolInvoker } from "../mcp.adapter";
-import { createMcpExpressHandler } from "../mcp.http";
+import { McpModule } from "../mcp.module";
 import {
   createMcpService,
   createMcpTables,
@@ -101,37 +100,21 @@ describe("Capability-aware MCP HTTP", () => {
         })
         .query(() => "both"),
     });
-    const tools = collectMcpTools(router);
     const app = express();
     app.use(express.json());
-    app.post(
-      "/mcp",
-      createMcpExpressHandler({
-        auth: {
-          options: {},
-          $context: Promise.resolve({
-            baseURL: "http://issuer.test/api/auth",
-            internalAdapter: {},
-          }),
-        } as never,
-        resource: "http://resource.test/mcp",
-        serverName: "Capability test",
-        tools,
-        listTools: async ({ userId, oauthClientId }) => {
-          const available = await mcp.listAvailableToolNames(
-            {
-              userId,
-              oauthClientId,
-              tools,
-              requireEntitlements: methods.requireEntitlements,
-            },
-            {}
-          );
-          return available.map((names) => tools.filter((tool) => names.includes(tool.name)));
-        },
-        invoke: createMcpToolInvoker({ router, methods, mcp, tools }),
-      })
-    );
+    new McpModule().express({
+      infra: { express: app },
+      services: { mcp },
+      appConfig: { name: "Capability test", urls: { api: "http://resource.test" } },
+      trpc: { router, methods },
+      auth: {
+        options: {},
+        $context: Promise.resolve({
+          baseURL: "http://issuer.test/api/auth",
+          internalAdapter: {},
+        }),
+      },
+    } as unknown as Parameters<McpModule["express"]>[0]);
     server = await new Promise<Server>((resolve) => {
       const listening = app.listen(0, "127.0.0.1", () => resolve(listening));
     });

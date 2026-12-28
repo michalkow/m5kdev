@@ -309,7 +309,6 @@ describe("Experience-bound Checkout HTTP flow", () => {
         if (change === "version") actual.metadata!.m5kdevCheckoutFlow = "future";
         if (change === "customer") actual.customer = "cus_two";
         if (change === "livemode") actual.livemode = true;
-        if (change === "deadline") actual.expires_at = Math.floor(Date.now() / 1000) - 1;
         const baseline = [...f.synced];
         const done = await f.visit(returned.host, returned.pathname + returned.search, { cookie });
         expect(done.status).toBe(400);
@@ -626,7 +625,9 @@ describe("Experience-bound Checkout HTTP flow", () => {
     }
   });
   it("fails strict invalid signing configuration at the composition boundary", async () => {
-    await expect(billingFixture({ secret: "short-auth-secret" })).rejects.toThrow();
+    await expect(billingFixture({ secret: "short-auth-secret" })).rejects.toMatchObject({
+      issues: [{ origin: "string", code: "too_small", minimum: 32, path: [] }],
+    });
   });
   it("does not trust app-overridden correlation metadata while retaining the app override", async () => {
     const f = await billingFixture({

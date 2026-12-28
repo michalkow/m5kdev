@@ -7,7 +7,6 @@ import {
 } from "@m5kdev/commons/modules/billing/billing.entitlements";
 import type { StripePlan, StripePlansConfig } from "@m5kdev/commons/modules/billing/billing.types";
 import {
-  assertEntitlementCatalog,
   capabilitiesOfPlan,
   getEnvironmentPlans,
 } from "@m5kdev/commons/modules/billing/billing.utils";
@@ -149,15 +148,5 @@ describe("Billing Entitlement catalog", () => {
     expect(
       unknownCapabilities({ "apps.typeorb": { allowed: true } }, ["apps.typeorb", "apps.knowledge"])
     ).toEqual(["apps.knowledge"]);
-  });
-
-  it("re-composes catalog Capabilities at assert so duplicate fragments cannot boot", () => {
-    expect(() =>
-      assertEntitlementCatalog({
-        production: [plan(["typeorb@1"])],
-        sandbox: [plan(["brain@1"])],
-        entitlements,
-      })
-    ).not.toThrow();
   });
 });

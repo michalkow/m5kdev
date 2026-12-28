@@ -1,13 +1,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { TEMPLATE_NAME } from "./constants";
-import {
-  collectTemplateFiles,
-  copyTemplateDirectory,
-  ensureDirectoryState,
-  runGitInit,
-  runInstall,
-} from "./fs";
+import { copyTemplateDirectory, ensureDirectoryState, runGitInit, runInstall } from "./fs";
 import { getTemplateRoot } from "./paths";
 import { resolveCreateCommandOptions } from "./prompts";
 import { createManagedState, getCliVersion, writeManagedState } from "./state";
@@ -47,11 +41,6 @@ export async function scaffoldProject(
   };
 
   const platform = options.platform ?? "web";
-  if (platform === "landing" && options.testHarness) {
-    throw new Error(
-      "The e2e test harness requires a Webapp. Do not pass --with-test-harness with --platform landing."
-    );
-  }
   const enabledFeatures = getEnabledFeatures({
     platform,
     testHarness: Boolean(options.testHarness),
@@ -66,11 +55,7 @@ export async function scaffoldProject(
 
   const createdTargetDirectory = await ensureDirectoryState(targetDirectory, options.force);
   try {
-    await copyTemplateDirectory(templateDirectory, targetDirectory, context, {
-      excludePrefixes,
-      enabledFeatures: templateFeatures,
-    });
-    const renderedFiles = await collectTemplateFiles(templateDirectory, context, {
+    const renderedFiles = await copyTemplateDirectory(templateDirectory, targetDirectory, context, {
       excludePrefixes,
       enabledFeatures: templateFeatures,
     });

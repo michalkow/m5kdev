@@ -35,7 +35,7 @@ export function EntitlementProvider({ children }: { children: ReactNode }): Reac
           (!experienceId || !query.data?.experienceId || query.data.experienceId === experienceId)
             ? query.data
             : undefined,
-        isPending: query.isPending || query.isLoading,
+        isPending: query.isPending,
         isError: query.isError,
       }}
     >

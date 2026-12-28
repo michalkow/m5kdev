@@ -1,14 +1,12 @@
-import type { Server } from "node:http";
-import type { AddressInfo } from "node:net";
 import { toAISdkStream } from "@mastra/ai-sdk";
 import type { Mastra } from "@mastra/core";
 import { pipeUIMessageStreamToResponse } from "ai";
 import type { NextFunction, Response } from "express";
 import express from "express";
 import { ok } from "neverthrow";
+import { withServer } from "../../../test/http";
 import type { Session, User } from "../../auth/auth.lib";
 import type { AuthMiddleware, AuthRequest } from "../../auth/auth.middleware";
-import type { AiUsageRepository } from "../ai.repository";
 import { createAiConversationRouter } from "../ai.router";
 import { AIService } from "../ai.service";
 
@@ -23,59 +21,13 @@ jest.mock("@mastra/rag", () => ({
 }));
 
 jest.mock("@mastra/ai-sdk", () => ({
-  toAISdkStream: jest.fn((result) => result),
+  toAISdkStream: jest.fn(),
 }));
 
 jest.mock("ai", () => ({
-  embed: jest.fn(),
-  embedMany: jest.fn(),
-  generateImage: jest.fn(),
-  generateText: jest.fn(),
   convertToModelMessages: async (messages: unknown[]) => messages,
   pipeUIMessageStreamToResponse: jest.fn(),
-  NoImageGeneratedError: class extends Error {
-    static isInstance(): boolean {
-      return false;
-    }
-  },
-  NoObjectGeneratedError: class extends Error {
-    static isInstance(): boolean {
-      return false;
-    }
-  },
-  Output: {
-    array: jest.fn((params: unknown) => params),
-    object: jest.fn((params: unknown) => params),
-    text: jest.fn(() => ({ type: "text" })),
-  },
 }));
-
-async function withServer(
-  app: express.Express,
-  run: (baseUrl: string) => Promise<void>
-): Promise<void> {
-  const server = await new Promise<Server>((resolve, reject) => {
-    const listening = app.listen(0, "127.0.0.1", () => {
-      resolve(listening);
-    });
-    listening.on("error", reject);
-  });
-
-  try {
-    const { port } = server.address() as AddressInfo;
-    await run(`http://127.0.0.1:${port}`);
-  } finally {
-    await new Promise<void>((resolve, reject) => {
-      server.close((err) => {
-        if (err) {
-          reject(err);
-          return;
-        }
-        resolve();
-      });
-    });
-  }
-}
 
 function rejectAuth(): AuthMiddleware {
   return (_req: AuthRequest, res: Response) => {
@@ -102,16 +54,8 @@ function createMastra(agents: Record<string, { getMemory: () => unknown }>): Mas
   } as unknown as Mastra;
 }
 
-function mountApp(args: {
-  authMiddleware: AuthMiddleware;
-  mastra: Mastra;
-  aiUsage?: Pick<AiUsageRepository, "create">;
-}): express.Express {
-  const service = new AIService(
-    args.aiUsage ? { aiUsage: args.aiUsage as AiUsageRepository } : {},
-    {},
-    { mastra: args.mastra }
-  );
+function mountApp(args: { authMiddleware: AuthMiddleware; mastra: Mastra }): express.Express {
+  const service = new AIService({}, {}, { mastra: args.mastra });
   jest
     .spyOn(service, "agentStream")
     .mockImplementation(async (...args) => ok(await mockNativeStream(...args)));
@@ -134,6 +78,17 @@ const mockNativeStream = jest.fn();
 
 function mockedPipe(): jest.Mock {
   return pipeUIMessageStreamToResponse as unknown as jest.Mock;
+}
+
+function mockSuccessfulStream() {
+  const native = new ReadableStream();
+  const converted = new ReadableStream();
+  mockNativeStream.mockResolvedValue(native);
+  jest.mocked(toAISdkStream).mockReset().mockReturnValue(converted);
+  mockedPipe().mockImplementation(({ response }: { response: Response }) => {
+    response.end("data: streamed\n\n");
+  });
+  return { native, converted };
 }
 
 async function postChat(
@@ -231,13 +186,7 @@ describe("Conversation send HTTP", () => {
   });
 
   it("streams a v7 UIMessage protocol for a known Agent", async () => {
-    const stream = new ReadableStream();
-    mockNativeStream.mockResolvedValue(stream);
-    mockedPipe().mockImplementation(
-      ({ response }: { response: { end: (body: string) => void } }) => {
-        response.end("data: streamed\n\n");
-      }
-    );
+    const { native, converted } = mockSuccessfulStream();
 
     const app = mountApp({
       authMiddleware: acceptAuth(),
@@ -256,23 +205,15 @@ describe("Conversation send HTTP", () => {
     });
 
     expect(toAISdkStream).toHaveBeenCalledWith(
-      stream,
+      native,
       expect.objectContaining({ from: "agent", version: "v7" })
     );
-    expect(mockedPipe()).toHaveBeenCalledWith(
-      expect.objectContaining({
-        stream,
-      })
-    );
+    expect(mockedPipe()).toHaveBeenCalledTimes(1);
+    expect(mockedPipe().mock.calls[0][0].stream).toBe(converted);
   });
 
   it("does not attach Memory when the Agent has none", async () => {
-    mockNativeStream.mockResolvedValue(new ReadableStream());
-    mockedPipe().mockImplementation(
-      ({ response }: { response: { end: (body: string) => void } }) => {
-        response.end("data: streamed\n\n");
-      }
-    );
+    mockSuccessfulStream();
 
     const app = mountApp({
       authMiddleware: acceptAuth(),
@@ -343,12 +284,7 @@ describe("Conversation Memory HTTP", () => {
   });
 
   it("sends only the last user message and stamps memory.resource from the Actor", async () => {
-    mockNativeStream.mockResolvedValue(new ReadableStream());
-    mockedPipe().mockImplementation(
-      ({ response }: { response: { end: (body: string) => void } }) => {
-        response.end("data: streamed\n\n");
-      }
-    );
+    mockSuccessfulStream();
 
     const earlier = {
       id: "msg-0",

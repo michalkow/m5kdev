@@ -1,8 +1,3 @@
-/**
- * E2E fixture seed — used only by the e2e package's prepare scripts, never by
- * generated apps (the CLI excludes this file). The user-facing demo seed lives
- * in ./db.ts.
- */
 import { type RunDbSeedContext, runDb } from "@m5kdev/backend/db";
 import { hashPassword } from "better-auth/crypto";
 import { eq } from "drizzle-orm";
@@ -196,7 +191,7 @@ async function seedExpiredWaitlistCode(orm: SeedOrm): Promise<void> {
   });
 }
 
-async function seedProvisionedClaimUser(orm: SeedOrm): Promise<typeof schema.users.$inferSelect> {
+async function seedProvisionedClaimUser(orm: SeedOrm): Promise<void> {
   const user = await ensureUser({
     orm,
     id: `auth-e2e-claim-user-${profile}`,
@@ -211,9 +206,7 @@ async function seedProvisionedClaimUser(orm: SeedOrm): Promise<typeof schema.use
     .from(schema.accountClaims)
     .where(eq(schema.accountClaims.claimUserId, user.id))
     .limit(1);
-  if (existingClaim) {
-    return user;
-  }
+  if (existingClaim) return;
 
   await orm.insert(schema.accountClaims).values({
     id: `auth-e2e-claim-${profile}`,
@@ -224,6 +217,4 @@ async function seedProvisionedClaimUser(orm: SeedOrm): Promise<typeof schema.use
     createdAt: new Date(),
     updatedAt: new Date(),
   });
-
-  return user;
 }

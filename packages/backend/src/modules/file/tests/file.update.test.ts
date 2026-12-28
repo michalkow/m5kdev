@@ -2,69 +2,29 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { ok } from "neverthrow";
-import { v4 as uuidv4 } from "uuid";
-import type { OrganizationActor } from "../../base/base.actor";
+import { fileInventory, fileNotFound, organizationActor } from "../../../test/jobs.file";
 import type { ServerResultAsync } from "../../base/base.dto";
 import { defaultFileGrants } from "../file.grants";
 import { LocalFileObjectStore } from "../file.local-store";
 import type { FileRepository, FileRow } from "../file.repository";
 import { FileService } from "../file.service";
 
-function organizationActor(overrides: Partial<OrganizationActor> = {}): OrganizationActor {
-  return {
+function memoryFileRepository() {
+  const inventory = fileInventory({
     userId: "user-1",
-    userRole: "user",
-    organizationId: "org-1",
-    organizationRole: "member",
     memberId: "member-1",
-    teamId: null,
-    teamRole: null,
-    ...overrides,
-  };
-}
-
-function memoryFileRepository(): FileRepository {
-  const rows = new Map<string, FileRow>();
+    organizationId: "org-1",
+    key: "stable-key.png",
+    originalName: "old.png",
+    originalExtension: "png",
+    contentType: "image/png",
+    sizeBytes: 12,
+    status: "UPLOADED",
+    uploadedAt: new Date(),
+  });
+  const { rows } = inventory;
   return {
-    async create(data: Partial<FileRow>): ServerResultAsync<FileRow> {
-      const row = {
-        id: uuidv4(),
-        createdAt: new Date(),
-        updatedAt: null,
-        deletedAt: null,
-        userId: data.userId ?? "user-1",
-        memberId: data.memberId ?? "member-1",
-        organizationId: data.organizationId ?? "org-1",
-        bucket: data.bucket ?? "app-bucket",
-        key: data.key ?? "stable-key.png",
-        originalName: data.originalName ?? "old.png",
-        originalExtension: data.originalExtension ?? "png",
-        contentType: data.contentType ?? "image/png",
-        sizeBytes: data.sizeBytes ?? 12,
-        etag: data.etag ?? null,
-        checksumSha256: data.checksumSha256 ?? null,
-        metadata: data.metadata ?? null,
-        status: data.status ?? "UPLOADED",
-        uploadedAt: data.uploadedAt ?? new Date(),
-      } satisfies FileRow;
-      rows.set(row.id, row);
-      return ok(row);
-    },
-    async findActiveById(id: string): ServerResultAsync<FileRow | undefined> {
-      const row = rows.get(id);
-      if (!row || row.deletedAt) return ok(undefined);
-      return ok(row);
-    },
-    async findActiveByBucketAndKey(
-      bucket: string,
-      key: string
-    ): ServerResultAsync<FileRow | undefined> {
-      return ok(
-        [...rows.values()].find(
-          (item) => item.bucket === bucket && item.key === key && !item.deletedAt
-        )
-      );
-    },
+    ...inventory,
     async updateOriginalNameAndMetadata(
       id: string,
       data: {
@@ -74,7 +34,7 @@ function memoryFileRepository(): FileRepository {
       }
     ): ServerResultAsync<FileRow> {
       const row = rows.get(id);
-      if (!row) return ok(row as never);
+      if (!row) return fileNotFound();
       const next = {
         ...row,
         originalName: data.originalName ?? row.originalName,
@@ -86,7 +46,7 @@ function memoryFileRepository(): FileRepository {
       rows.set(id, next);
       return ok(next);
     },
-  } as FileRepository;
+  };
 }
 
 describe("FileService.update", () => {
@@ -104,19 +64,27 @@ describe("FileService.update", () => {
       defaultBucket: "app-bucket",
     });
     const files = memoryFileRepository();
-    const service = new FileService({ file: files, fileS3: store }, {}, defaultFileGrants, {
-      buckets: ["app-bucket"],
-    });
-    return { files, service };
+    const service = new FileService(
+      { file: files as unknown as FileRepository, fileS3: store },
+      {},
+      defaultFileGrants,
+      {
+        buckets: ["app-bucket"],
+      }
+    );
+    return { files, store, service };
   }
 
   it("updates originalName and metadata without changing key or bytes", async () => {
-    const { files, service } = await setup();
-    const created = await files.create({ key: "stable-key.png", sizeBytes: 12 });
-    if (created.isErr()) return;
+    const { files, store, service } = await setup();
+    const bytes = Buffer.from("sample bytes");
+    const created = files.seed({ key: "stable-key.png", sizeBytes: bytes.length });
+    (
+      await store.putS3Object(created.key, bytes, created.contentType, created.bucket)
+    )._unsafeUnwrap();
 
     const updated = await service.update(
-      { fileId: created.value.id, originalName: "renamed.png", metadata: { alt: "shot" } },
+      { fileId: created.id, originalName: "renamed.png", metadata: { alt: "shot" } },
       { actor: organizationActor(), user: { id: "user-1" } }
     );
     expect(updated.isOk()).toBe(true);
@@ -127,15 +95,16 @@ describe("FileService.update", () => {
     expect(updated.value.sizeBytes).toBe(12);
     expect(updated.value.contentType).toBe("image/png");
     expect(updated.value.bucket).toBe("app-bucket");
+    const object = (await store.getS3Object(created.key, created.bucket))._unsafeUnwrap();
+    expect(object.body).toEqual(bytes);
   });
 
   it("does not update a PENDING File", async () => {
     const { files, service } = await setup();
-    const created = await files.create({ status: "PENDING" });
-    if (created.isErr()) return;
+    const created = files.seed({ status: "PENDING" });
 
     const updated = await service.update(
-      { fileId: created.value.id, originalName: "nope.png" },
+      { fileId: created.id, originalName: "nope.png" },
       { actor: organizationActor(), user: { id: "user-1" } }
     );
     expect(updated.isErr()).toBe(true);
@@ -145,11 +114,10 @@ describe("FileService.update", () => {
 
   it("denies another member with write: own", async () => {
     const { files, service } = await setup();
-    const created = await files.create({});
-    if (created.isErr()) return;
+    const created = files.seed({});
 
     const updated = await service.update(
-      { fileId: created.value.id, originalName: "stolen.png" },
+      { fileId: created.id, originalName: "stolen.png" },
       {
         actor: organizationActor({ userId: "user-2", memberId: "member-2" }),
         user: { id: "user-2" },
@@ -162,8 +130,7 @@ describe("FileService.update", () => {
 
   it("updates originalName by bucket and key", async () => {
     const { files, service } = await setup();
-    const created = await files.create({ key: "by-locator.png", sizeBytes: 12 });
-    if (created.isErr()) return;
+    files.seed({ key: "by-locator.png", sizeBytes: 12 });
 
     const updated = await service.update(
       { bucket: "app-bucket", key: "by-locator.png", originalName: "located.png" },

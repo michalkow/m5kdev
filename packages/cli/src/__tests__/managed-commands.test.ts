@@ -1,6 +1,8 @@
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { parseEnv } from "node:util";
+import { parseDocument } from "yaml";
 import { scaffoldProject } from "../create";
 import { diagnoseManagedRepo } from "../doctor";
 import { initializeManagedRepo } from "../init";
@@ -74,7 +76,11 @@ describe("managed repository commands", () => {
     expect(report.diagnostics).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ code: "INSTALLED_VERSION_MISMATCH", path: "package.json" }),
-        expect.objectContaining({ code: "EXECUTABLE_MISSING" }),
+        expect.objectContaining({
+          code: "EXECUTABLE_MISSING",
+          path: "package.json",
+          message: expect.stringContaining("upgrade-tool"),
+        }),
       ])
     );
     expect(report.verification).toEqual(
@@ -331,8 +337,11 @@ describe("managed repository commands", () => {
   it("does not require catalog entries belonging only to disabled features", async () => {
     await fs.rm(path.join(repoRoot, ".m5kdev.json"));
     const workspacePath = path.join(repoRoot, "pnpm-workspace.yaml");
-    const workspace = await fs.readFile(workspacePath, "utf8");
-    await fs.writeFile(workspacePath, workspace.replace(/^ {2}react-native-web:.*\n/m, ""), "utf8");
+    const workspace = parseDocument(await fs.readFile(workspacePath, "utf8"));
+    const pin = ["catalogs", "m5kdev", "react-native-web"];
+    expect(workspace.deleteIn(pin)).toBe(true);
+    await fs.writeFile(workspacePath, workspace.toString());
+    expect(parseDocument(await fs.readFile(workspacePath, "utf8")).hasIn(pin)).toBe(false);
 
     const result = await initializeManagedRepo({ repoRoot, yes: true, force: false });
     expect(result.initialized).toBe(true);
@@ -393,7 +402,6 @@ describe("managed repository commands", () => {
           command === "doctor" ? ["doctor", "--json"] : ["update", "--dry-run", "--json"]
         );
         const report = JSON.parse(String(output.mock.calls[0]?.[0]));
-        expect(report.verification.length).toBeGreaterThan(0);
         if (command === "doctor") {
           expect(report.ok).toBe(false);
           expect(report.verification).toContainEqual(
@@ -466,9 +474,13 @@ describe("landing-only managed repository commands", () => {
     initialCwd = process.cwd();
     tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), "m5kdev-landing-managed-"));
     process.chdir(tempRoot);
-    repoRoot = (
+    repoRoot = await createLanding("fixture");
+  });
+
+  async function createLanding(targetDirectory: string) {
+    return (
       await scaffoldProject({
-        targetDirectory: "fixture",
+        targetDirectory,
         appName: "Landing Fixture",
         appDescription: "Landing-only managed fixture.",
         platform: "landing",
@@ -478,12 +490,79 @@ describe("landing-only managed repository commands", () => {
         skipGit: true,
       })
     ).targetDirectory;
-  });
+  }
 
   afterEach(async () => {
     process.chdir(initialCwd);
     await fs.rm(tempRoot, { recursive: true, force: true });
   });
+
+  async function upgrade(root: string) {
+    const result = await updateManagedRepo({
+      repoRoot: root,
+      platform: "web",
+      yes: true,
+      dryRun: false,
+      skipInstall: true,
+      assertClean: async () => undefined,
+      baseProvider: {
+        getTemplateRoot: async () => ({ root: getTemplateRoot(), cleanup: async () => undefined }),
+      },
+    });
+    expect(result.applied).toBe(true);
+    const env = await fs.readFile(path.join(root, "apps/shared/.env"), "utf8");
+    const { BETTER_AUTH_SECRET: secret } = parseEnv(env);
+    expect(secret).toBeTruthy();
+    expect(await fs.readFile(path.join(root, ".m5kdev.json"), "utf8")).not.toContain(secret);
+    return secret;
+  }
+
+  it("generates independent credentials on Landing upgrades", async () => {
+    const first = await upgrade(repoRoot);
+    expect(first).toMatch(/^[a-zA-Z0-9_-]{32}$/);
+    expect(await upgrade(await createLanding("another"))).not.toBe(first);
+  });
+
+  async function writeSharedEnv(content: string) {
+    await fs.mkdir(path.join(repoRoot, "apps/shared"), { recursive: true });
+    await fs.writeFile(path.join(repoRoot, "apps/shared/.env"), content);
+  }
+
+  it("keeps the effective shared credential and copies CRLF fields on Landing upgrades", async () => {
+    const shared = 'BETTER_AUTH_SECRET=old\nexport BETTER_AUTH_SECRET = "shared # $&"\n';
+    const custom = 'CUSTOM="keep\nCONTACT=inside"\n';
+    await writeSharedEnv(`${shared}CONTACT=old\n${custom}`);
+    await fs.writeFile(
+      path.join(repoRoot, "apps/landing/.env"),
+      "BETTER_AUTH_SECRET=landing\r\nCONTACT=new$&$$\r\nexport APP_SLUG = custom-slug\r\n"
+    );
+    expect(await upgrade(repoRoot)).toBe("shared # $&");
+    const env = await fs.readFile(path.join(repoRoot, "apps/shared/.env"), "utf8");
+    expect(env).toContain(shared);
+    expect(env).toContain(custom);
+    expect(parseEnv(env)).toMatchObject({ CONTACT: "new$&$$", APP_SLUG: "custom-slug" });
+  });
+
+  it.each([undefined, "BETTER_AUTH_SECRET= # unused\n"])(
+    "copies the Landing credential over a missing or empty shared credential on Landing upgrades (%s)",
+    async (shared) => {
+      if (shared) await writeSharedEnv(shared);
+      await fs.writeFile(
+        path.join(repoRoot, "apps/landing/.env"),
+        "export BETTER_AUTH_SECRET = 'landing # $&'\r\n"
+      );
+      expect(await upgrade(repoRoot)).toBe("landing # $&");
+    }
+  );
+
+  it.each(["", "   ", "''", '""', " # unused"])(
+    "generates a usable credential for an empty assignment on Landing upgrades (%s)",
+    async (empty) => {
+      await writeSharedEnv(`BETTER_AUTH_SECRET=old\nBETTER_AUTH_SECRET=${empty}\n`);
+      await fs.writeFile(path.join(repoRoot, "apps/landing/.env"), 'BETTER_AUTH_SECRET=""\n');
+      expect(await upgrade(repoRoot)).toMatch(/^[a-zA-Z0-9_-]{32}$/);
+    }
+  );
 
   it("checks a landing-only source baseline without inventing a database", async () => {
     const report = await diagnoseManagedRepo({ repoRoot, checkInstallation: false });

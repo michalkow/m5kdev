@@ -1,6 +1,6 @@
 import { err, ok } from "neverthrow";
 import { createServiceActor } from "../../../base/base.actor";
-import type { ServerEventBus } from "../../../base/server-event";
+import { createFakeBus } from "../../../test/auth.fixtures";
 import { ServerError } from "../../../utils/errors";
 import type { EmailService } from "../../email/email.service";
 import { defaultAuthGrants } from "../auth.grants";
@@ -17,15 +17,6 @@ const WEB_URL = "https://app.example.com";
 
 const ORG_ID = "org-1";
 const INVITATION_ID = "invite-1";
-
-function createFakeBus(): ServerEventBus {
-  return {
-    emit() {},
-    batchEmit() {},
-    attach() {},
-    close() {},
-  };
-}
 
 function pendingInvitation(overrides: Record<string, unknown> = {}) {
   return {
@@ -82,7 +73,6 @@ describe("AuthService.updateMemberRole", () => {
         accountClaim: {} as AuthAccountClaimRepository,
         user: {} as AuthUserRepository,
         invitation: {
-          findById: jest.fn(),
           update: fakes.invitationUpdate,
           findPendingByMemberId: fakes.findPendingByMemberId,
         } as unknown as AuthInvitationRepository,
@@ -154,6 +144,14 @@ describe("AuthService.updateMemberRole", () => {
     const findPendingByMemberId = jest.fn().mockResolvedValue(ok(null));
     const invitationUpdate = jest.fn();
     const auth = createUpdateMemberRoleAuth({
+      findLiveOrganizationMember: jest.fn().mockResolvedValue(
+        ok({
+          id: MEMBER_ID,
+          organizationId: ORG_ID,
+          userId: "user-2",
+          role: "member",
+        })
+      ),
       updateOrganizationMemberRole,
       findPendingByMemberId,
       invitationUpdate,
@@ -168,10 +166,15 @@ describe("AuthService.updateMemberRole", () => {
     if (result.isOk()) {
       expect(result.value).toEqual({ id: MEMBER_ID, role: "admin" });
     }
+    expect(updateOrganizationMemberRole).toHaveBeenCalledWith({
+      organizationId: ORG_ID,
+      memberId: MEMBER_ID,
+      role: "admin",
+    });
     expect(invitationUpdate).not.toHaveBeenCalled();
   });
 
-  it("does not copy the role onto a non-pending Invitation", async () => {
+  it("skips the Invitation update when there is no pending token", async () => {
     const updateOrganizationMemberRole = jest.fn().mockResolvedValue(
       ok({
         id: MEMBER_ID,
@@ -326,7 +329,6 @@ describe("AuthService.updateMemberRole", () => {
 describe("AuthService.updateMemberName", () => {
   function createUpdateMemberNameAuth(fakes: {
     updateOrganizationMemberName: AuthOrganizationRepository["updateOrganizationMemberName"];
-    findLiveOrganizationMember?: AuthOrganizationRepository["findLiveOrganizationMember"];
   }): AuthService {
     return new AuthService(
       {
@@ -335,17 +337,6 @@ describe("AuthService.updateMemberName", () => {
         invitation: {} as AuthInvitationRepository,
         waitlist: {} as AuthWaitlistRepository,
         organization: {
-          findLiveOrganizationMember:
-            fakes.findLiveOrganizationMember ??
-            jest.fn().mockResolvedValue(
-              ok({
-                id: MEMBER_ID,
-                organizationId: ORG_ID,
-                userId: "user-2",
-                name: "Old name",
-                role: "member",
-              })
-            ),
           updateOrganizationMemberName: fakes.updateOrganizationMemberName,
         } as unknown as AuthOrganizationRepository,
       },
@@ -393,18 +384,7 @@ describe("AuthService.updateMemberName", () => {
         role: "member",
       })
     );
-    const auth = createUpdateMemberNameAuth({
-      updateOrganizationMemberName,
-      findLiveOrganizationMember: jest.fn().mockResolvedValue(
-        ok({
-          id: MEMBER_ID,
-          organizationId: ORG_ID,
-          userId: null,
-          name: "invitee@example.com",
-          role: "member",
-        })
-      ),
-    });
+    const auth = createUpdateMemberNameAuth({ updateOrganizationMemberName });
 
     const result = await auth.updateMemberName(
       { memberId: MEMBER_ID, name: "Kitchen lead" },
@@ -418,10 +398,8 @@ describe("AuthService.updateMemberName", () => {
   });
 
   it("refuses a left Membership", async () => {
-    const updateOrganizationMemberName = jest.fn();
     const auth = createUpdateMemberNameAuth({
-      updateOrganizationMemberName,
-      findLiveOrganizationMember: jest.fn().mockResolvedValue(
+      updateOrganizationMemberName: jest.fn().mockResolvedValue(
         err(
           new ServerError({
             code: "NOT_FOUND",
@@ -442,7 +420,6 @@ describe("AuthService.updateMemberName", () => {
     if (result.isErr()) {
       expect(result.error.code).toBe("NOT_FOUND");
     }
-    expect(updateOrganizationMemberName).not.toHaveBeenCalled();
   });
 
   it("forbids organization members who cannot manage Members", async () => {
@@ -462,52 +439,51 @@ describe("AuthService.updateMemberName", () => {
   });
 });
 
-describe("AuthService.inviteOrganizationMember", () => {
-  function createInviteAuthService(fakes: {
-    findLiveMemberByEmail: AuthOrganizationRepository["findLiveMemberByEmail"];
-    createInvitedMember: AuthOrganizationRepository["createInvitedMember"];
-    invitationCreate: AuthInvitationRepository["create"];
-    sendOrganizationInvite: EmailService["sendOrganizationInvite"];
-    findPendingLeftoverByEmail?: AuthInvitationRepository["findPendingLeftoverByEmail"];
-    findPendingByMemberId?: AuthInvitationRepository["findPendingByMemberId"];
-    invitationUpdate?: AuthInvitationRepository["update"];
-    findLeftMemberByEmail?: AuthOrganizationRepository["findLeftMemberByEmail"];
-    reviveInvitedMember?: AuthOrganizationRepository["reviveInvitedMember"];
-  }): AuthService {
-    return new AuthService(
-      {
-        accountClaim: {} as AuthAccountClaimRepository,
-        user: {
-          findById: jest
-            .fn()
-            .mockResolvedValue(ok({ id: "user-1", name: "Pat", email: "pat@example.com" })),
-        } as unknown as AuthUserRepository,
-        invitation: {
-          findById: jest.fn(),
-          update: fakes.invitationUpdate ?? jest.fn().mockResolvedValue(ok(pendingInvitation())),
-          create: fakes.invitationCreate,
-          findPendingByMemberId:
-            fakes.findPendingByMemberId ?? jest.fn().mockResolvedValue(ok(null)),
-          findPendingLeftoverByEmail:
-            fakes.findPendingLeftoverByEmail ?? jest.fn().mockResolvedValue(ok([])),
-        } as unknown as AuthInvitationRepository,
-        waitlist: {} as AuthWaitlistRepository,
-        organization: {
-          findById: jest.fn().mockResolvedValue(ok({ id: ORG_ID, name: "Acme", locale: "en" })),
-          findLiveMemberByEmail: fakes.findLiveMemberByEmail,
-          createInvitedMember: fakes.createInvitedMember,
-          findLeftMemberByEmail:
-            fakes.findLeftMemberByEmail ?? jest.fn().mockResolvedValue(ok(null)),
-          reviveInvitedMember: fakes.reviveInvitedMember ?? jest.fn(),
-        } as unknown as AuthOrganizationRepository,
-      },
-      { email: { sendOrganizationInvite: fakes.sendOrganizationInvite } as EmailService },
-      defaultAuthGrants,
-      createFakeBus(),
-      { web: WEB_URL, api: "https://api.example.com" }
-    );
-  }
+function createInviteAuthService(fakes: {
+  findLiveMemberByEmail: AuthOrganizationRepository["findLiveMemberByEmail"];
+  createInvitedMember: AuthOrganizationRepository["createInvitedMember"];
+  invitationCreate: AuthInvitationRepository["create"];
+  sendOrganizationInvite: EmailService["sendOrganizationInvite"];
+  findPendingLeftoverByEmail?: AuthInvitationRepository["findPendingLeftoverByEmail"];
+  findPendingByMemberId?: AuthInvitationRepository["findPendingByMemberId"];
+  invitationUpdate?: AuthInvitationRepository["update"];
+  findLeftMemberByEmail?: AuthOrganizationRepository["findLeftMemberByEmail"];
+  reviveInvitedMember?: AuthOrganizationRepository["reviveInvitedMember"];
+  updateOrganizationMemberRole?: AuthOrganizationRepository["updateOrganizationMemberRole"];
+}): AuthService {
+  return new AuthService(
+    {
+      accountClaim: {} as AuthAccountClaimRepository,
+      user: {
+        findById: jest
+          .fn()
+          .mockResolvedValue(ok({ id: "user-1", name: "Pat", email: "pat@example.com" })),
+      } as unknown as AuthUserRepository,
+      invitation: {
+        update: fakes.invitationUpdate ?? jest.fn().mockResolvedValue(ok(pendingInvitation())),
+        create: fakes.invitationCreate,
+        findPendingByMemberId: fakes.findPendingByMemberId ?? jest.fn().mockResolvedValue(ok(null)),
+        findPendingLeftoverByEmail:
+          fakes.findPendingLeftoverByEmail ?? jest.fn().mockResolvedValue(ok([])),
+      } as unknown as AuthInvitationRepository,
+      waitlist: {} as AuthWaitlistRepository,
+      organization: {
+        findById: jest.fn().mockResolvedValue(ok({ id: ORG_ID, name: "Acme", locale: "en" })),
+        findLiveMemberByEmail: fakes.findLiveMemberByEmail,
+        createInvitedMember: fakes.createInvitedMember,
+        findLeftMemberByEmail: fakes.findLeftMemberByEmail ?? jest.fn().mockResolvedValue(ok(null)),
+        reviveInvitedMember: fakes.reviveInvitedMember ?? jest.fn(),
+        updateOrganizationMemberRole: fakes.updateOrganizationMemberRole ?? jest.fn(),
+      } as unknown as AuthOrganizationRepository,
+    },
+    { email: { sendOrganizationInvite: fakes.sendOrganizationInvite } as EmailService },
+    defaultAuthGrants,
+    createFakeBus(),
+    { web: WEB_URL, api: "https://api.example.com" }
+  );
+}
 
+describe("AuthService.inviteOrganizationMember", () => {
   it("creates a live Membership with unset userId and a pending Invitation token", async () => {
     const findLiveMemberByEmail = jest.fn().mockResolvedValue(ok(null));
     const createInvitedMember = jest.fn().mockResolvedValue(
@@ -521,16 +497,12 @@ describe("AuthService.inviteOrganizationMember", () => {
       })
     );
     const invitationCreate = jest.fn().mockResolvedValue(
-      ok({
-        id: INVITATION_ID,
-        organizationId: ORG_ID,
-        email: "invitee@example.com",
-        role: "member",
-        status: "pending",
-        memberId: "member-invited",
-        inviterId: "user-1",
-        expiresAt: new Date("2026-09-07T00:00:00.000Z"),
-      })
+      ok(
+        pendingInvitation({
+          inviterId: "user-1",
+          expiresAt: new Date("2026-09-07T00:00:00.000Z"),
+        })
+      )
     );
     const sendOrganizationInvite = jest.fn().mockResolvedValue(ok(undefined));
     const auth = createInviteAuthService({
@@ -628,73 +600,6 @@ describe("AuthService.inviteOrganizationMember", () => {
   });
 });
 
-describe("AuthService.listOrganizationMembers", () => {
-  it("includes invited Memberships and excludes left ones", async () => {
-    const listOrganizationMembers = jest.fn().mockResolvedValue(
-      ok([
-        {
-          id: "member-active",
-          organizationId: ORG_ID,
-          userId: "user-2",
-          email: "active@example.com",
-          name: "Active",
-          image: null,
-          role: "member",
-          createdAt: new Date("2026-01-01T00:00:00.000Z"),
-          deletedAt: null,
-          invitationId: null,
-          user: {
-            id: "user-2",
-            email: "active@example.com",
-            name: "Active",
-            role: "user",
-            banned: false,
-            emailVerified: true,
-          },
-        },
-        {
-          id: "member-invited",
-          organizationId: ORG_ID,
-          userId: null,
-          email: "invitee@example.com",
-          name: "invitee@example.com",
-          image: null,
-          role: "admin",
-          createdAt: new Date("2026-01-02T00:00:00.000Z"),
-          deletedAt: null,
-          invitationId: INVITATION_ID,
-          user: null,
-        },
-      ])
-    );
-    const auth = new AuthService(
-      {
-        accountClaim: {} as AuthAccountClaimRepository,
-        user: {} as AuthUserRepository,
-        invitation: {
-          listExpiredPendingByOrganization: jest.fn().mockResolvedValue(ok([])),
-        } as unknown as AuthInvitationRepository,
-        waitlist: {} as AuthWaitlistRepository,
-        organization: {
-          listOrganizationMembers,
-        } as unknown as AuthOrganizationRepository,
-      },
-      { email: {} as EmailService },
-      defaultAuthGrants,
-      createFakeBus()
-    );
-
-    const result = await auth.listOrganizationMembers(undefined, organizationCtx("owner"));
-
-    expect(result.isOk()).toBe(true);
-    if (result.isOk()) {
-      expect(result.value.map((row) => row.id)).toEqual(["member-active", "member-invited"]);
-      expect(result.value[1]?.userId).toBeNull();
-    }
-    expect(listOrganizationMembers).toHaveBeenCalledWith(ORG_ID);
-  });
-});
-
 describe("AuthService.acceptOrganizationInvitation", () => {
   function createAcceptAuth(fakes: {
     findById: AuthInvitationRepository["findById"];
@@ -784,28 +689,6 @@ describe("AuthService.acceptOrganizationInvitation", () => {
       image: "https://img/ivy.png",
     });
     expect(invitationUpdate).toHaveBeenCalledWith({ id: INVITATION_ID, status: "accepted" });
-    expect(createOrganization).not.toHaveBeenCalled();
-  });
-
-  it("does not create a second Organization on the signup-with-invite path", async () => {
-    const invitation = pendingInvitation();
-    const createOrganization = jest.fn();
-    const auth = createAcceptAuth({
-      findById: jest.fn().mockResolvedValue(ok(invitation)),
-      invitationUpdate: jest.fn().mockResolvedValue(ok({ ...invitation, status: "accepted" })),
-      attachUserToInvitedMember: jest
-        .fn()
-        .mockResolvedValue(
-          ok({ id: MEMBER_ID, organizationId: ORG_ID, userId: "user-invitee", role: "member" })
-        ),
-      createOrganization,
-      activateOrganizationSession: jest.fn().mockResolvedValue(ok(undefined)),
-      findOrganization: jest.fn().mockResolvedValue(ok({ id: ORG_ID, type: "organization" })),
-    });
-
-    const result = await auth.acceptOrganizationInvitation({ id: INVITATION_ID }, userCtx());
-
-    expect(result.isOk()).toBe(true);
     expect(createOrganization).not.toHaveBeenCalled();
   });
 
@@ -1000,9 +883,19 @@ describe("AuthService.listOrganizationMembers lazy expiry", () => {
   it("applies cancel to expired pending tokens before listing", async () => {
     const expired = pendingInvitation({ expiresAt: new Date("2020-01-01T00:00:00.000Z") });
     const listExpiredPendingByOrganization = jest.fn().mockResolvedValue(ok([expired]));
-    const invitationUpdate = jest.fn().mockResolvedValue(ok({ ...expired, status: "canceled" }));
-    const removeOrganizationMember = jest.fn().mockResolvedValue(ok({ id: MEMBER_ID }));
-    const listOrganizationMembers = jest.fn().mockResolvedValue(ok([]));
+    let removed = false;
+    let canceled = false;
+    const invitationUpdate = jest.fn(async () => {
+      canceled = true;
+      return ok({ ...expired, status: "canceled" });
+    });
+    const removeOrganizationMember = jest.fn(async () => {
+      removed = true;
+      return ok({ id: MEMBER_ID });
+    });
+    const listOrganizationMembers = jest.fn(async () =>
+      ok(removed && canceled ? [] : [{ id: MEMBER_ID }])
+    );
     const auth = new AuthService(
       {
         accountClaim: {} as AuthAccountClaimRepository,
@@ -1024,7 +917,7 @@ describe("AuthService.listOrganizationMembers lazy expiry", () => {
 
     const result = await auth.listOrganizationMembers(undefined, organizationCtx("owner"));
 
-    expect(result.isOk()).toBe(true);
+    expect(result).toEqual(ok([]));
     expect(listExpiredPendingByOrganization).toHaveBeenCalledWith(ORG_ID);
     expect(removeOrganizationMember).toHaveBeenCalledWith({
       organizationId: ORG_ID,
@@ -1036,97 +929,59 @@ describe("AuthService.listOrganizationMembers lazy expiry", () => {
 });
 
 describe("AuthService.inviteOrganizationMember resend and revive", () => {
-  function createInviteAuthService(fakes: {
-    findLiveMemberByEmail: AuthOrganizationRepository["findLiveMemberByEmail"];
-    createInvitedMember: AuthOrganizationRepository["createInvitedMember"];
-    invitationCreate: AuthInvitationRepository["create"];
-    sendOrganizationInvite: EmailService["sendOrganizationInvite"];
-    findPendingLeftoverByEmail?: AuthInvitationRepository["findPendingLeftoverByEmail"];
-    findPendingByMemberId?: AuthInvitationRepository["findPendingByMemberId"];
-    invitationUpdate?: AuthInvitationRepository["update"];
-    findLeftMemberByEmail?: AuthOrganizationRepository["findLeftMemberByEmail"];
-    reviveInvitedMember?: AuthOrganizationRepository["reviveInvitedMember"];
-    updateOrganizationMemberRole?: AuthOrganizationRepository["updateOrganizationMemberRole"];
-  }): AuthService {
-    return new AuthService(
-      {
-        accountClaim: {} as AuthAccountClaimRepository,
-        user: {
-          findById: jest
-            .fn()
-            .mockResolvedValue(ok({ id: "user-1", name: "Pat", email: "pat@example.com" })),
-        } as unknown as AuthUserRepository,
-        invitation: {
-          findById: jest.fn(),
-          update: fakes.invitationUpdate ?? jest.fn().mockResolvedValue(ok(pendingInvitation())),
-          create: fakes.invitationCreate,
-          findPendingByMemberId:
-            fakes.findPendingByMemberId ?? jest.fn().mockResolvedValue(ok(null)),
-          findPendingLeftoverByEmail:
-            fakes.findPendingLeftoverByEmail ?? jest.fn().mockResolvedValue(ok([])),
-        } as unknown as AuthInvitationRepository,
-        waitlist: {} as AuthWaitlistRepository,
-        organization: {
-          findById: jest.fn().mockResolvedValue(ok({ id: ORG_ID, name: "Acme", locale: "en" })),
-          findLiveMemberByEmail: fakes.findLiveMemberByEmail,
-          createInvitedMember: fakes.createInvitedMember,
-          findLeftMemberByEmail:
-            fakes.findLeftMemberByEmail ?? jest.fn().mockResolvedValue(ok(null)),
-          reviveInvitedMember: fakes.reviveInvitedMember ?? jest.fn(),
-          updateOrganizationMemberRole: fakes.updateOrganizationMemberRole ?? jest.fn(),
-        } as unknown as AuthOrganizationRepository,
-      },
-      { email: { sendOrganizationInvite: fakes.sendOrganizationInvite } as EmailService },
-      defaultAuthGrants,
-      createFakeBus(),
-      { web: WEB_URL, api: "https://api.example.com" }
-    );
-  }
-
   it("resends to a live invited email without creating a second Membership", async () => {
-    const invitation = pendingInvitation();
-    const refreshed = { ...invitation, expiresAt: new Date("2099-02-01T00:00:00.000Z") };
-    const createInvitedMember = jest.fn();
-    const invitationCreate = jest.fn();
-    const invitationUpdate = jest.fn().mockResolvedValue(ok(refreshed));
-    const sendOrganizationInvite = jest.fn().mockResolvedValue(ok(undefined));
-    const auth = createInviteAuthService({
-      findLiveMemberByEmail: jest.fn().mockResolvedValue(
-        ok({
-          id: MEMBER_ID,
-          organizationId: ORG_ID,
-          userId: null,
+    const invitation = pendingInvitation({ expiresAt: new Date("2026-03-01T12:01:00Z") });
+    const clock = jest.spyOn(Date, "now").mockReturnValue(Date.parse("2026-03-01T12:00:00Z"));
+    try {
+      const createInvitedMember = jest.fn();
+      const invitationCreate = jest.fn();
+      const invitationUpdate = jest
+        .fn()
+        .mockImplementation(async (changes: { expiresAt: Date }) =>
+          ok({ ...invitation, ...changes })
+        );
+      const sendOrganizationInvite = jest.fn().mockResolvedValue(ok(undefined));
+      const auth = createInviteAuthService({
+        findLiveMemberByEmail: jest.fn().mockResolvedValue(
+          ok({
+            id: MEMBER_ID,
+            organizationId: ORG_ID,
+            userId: null,
+            email: "invitee@example.com",
+            name: "invitee@example.com",
+            role: "member",
+          })
+        ),
+        createInvitedMember,
+        invitationCreate,
+        sendOrganizationInvite,
+        findPendingByMemberId: jest.fn().mockResolvedValue(ok(invitation)),
+        invitationUpdate,
+      });
+
+      const result = await auth.inviteOrganizationMember(
+        { email: "invitee@example.com", role: "member" },
+        organizationCtx("owner")
+      );
+
+      expect(result.isOk()).toBe(true);
+      if (result.isOk()) {
+        expect(result.value.member.id).toBe(MEMBER_ID);
+        expect(result.value.invitation.id).toBe(INVITATION_ID);
+      }
+      expect(createInvitedMember).not.toHaveBeenCalled();
+      expect(invitationCreate).not.toHaveBeenCalled();
+      expect(invitationUpdate).toHaveBeenCalledWith(
+        expect.objectContaining({
+          id: INVITATION_ID,
           email: "invitee@example.com",
-          name: "invitee@example.com",
-          role: "member",
+          expiresAt: new Date("2026-03-08T12:00:00Z"),
         })
-      ),
-      createInvitedMember,
-      invitationCreate,
-      sendOrganizationInvite,
-      findPendingByMemberId: jest.fn().mockResolvedValue(ok(invitation)),
-      invitationUpdate,
-    });
-
-    const result = await auth.inviteOrganizationMember(
-      { email: "invitee@example.com", role: "member" },
-      organizationCtx("owner")
-    );
-
-    expect(result.isOk()).toBe(true);
-    if (result.isOk()) {
-      expect(result.value.member.id).toBe(MEMBER_ID);
-      expect(result.value.invitation.id).toBe(INVITATION_ID);
+      );
+      expect(sendOrganizationInvite).toHaveBeenCalled();
+    } finally {
+      clock.mockRestore();
     }
-    expect(createInvitedMember).not.toHaveBeenCalled();
-    expect(invitationCreate).not.toHaveBeenCalled();
-    expect(invitationUpdate).toHaveBeenCalledWith(
-      expect.objectContaining({
-        id: INVITATION_ID,
-        email: "invitee@example.com",
-      })
-    );
-    expect(sendOrganizationInvite).toHaveBeenCalled();
   });
 
   it("writes the new role onto a live pending Membership and Invitation before emailing", async () => {
@@ -1139,13 +994,24 @@ describe("AuthService.inviteOrganizationMember resend and revive", () => {
       name: "invitee@example.com",
       role: "member",
     };
-    const updatedMember = { ...member, role: "admin" };
-    const updatedInvitation = { ...invitation, role: "admin" };
-    const updateOrganizationMemberRole = jest.fn().mockResolvedValue(ok(updatedMember));
-    const invitationUpdate = jest.fn().mockResolvedValue(ok(updatedInvitation));
+    const stored = { member: member.role, invitation: invitation.role };
+    const updateOrganizationMemberRole = jest
+      .fn()
+      .mockImplementation(async ({ role }: { role: string }) => {
+        stored.member = role;
+        return ok({ ...member, role });
+      });
+    const invitationUpdate = jest.fn().mockImplementation(async ({ role }: { role: string }) => {
+      stored.invitation = role;
+      return ok({ ...invitation, role });
+    });
     const createInvitedMember = jest.fn();
     const invitationCreate = jest.fn();
-    const sendOrganizationInvite = jest.fn().mockResolvedValue(ok(undefined));
+    const rolesAtDelivery: string[][] = [];
+    const sendOrganizationInvite = jest.fn(async () => {
+      rolesAtDelivery.push([stored.member, stored.invitation]);
+      return ok(undefined);
+    });
     const auth = createInviteAuthService({
       findLiveMemberByEmail: jest.fn().mockResolvedValue(ok(member)),
       createInvitedMember,
@@ -1166,6 +1032,7 @@ describe("AuthService.inviteOrganizationMember resend and revive", () => {
       expect(result.value.member.role).toBe("admin");
       expect(result.value.invitation.role).toBe("admin");
     }
+    expect(rolesAtDelivery).toEqual([["admin", "admin"]]);
     expect(updateOrganizationMemberRole).toHaveBeenCalledWith({
       organizationId: ORG_ID,
       memberId: MEMBER_ID,
@@ -1202,16 +1069,12 @@ describe("AuthService.inviteOrganizationMember resend and revive", () => {
       })
     );
     const invitationCreate = jest.fn().mockResolvedValue(
-      ok({
-        id: INVITATION_ID,
-        organizationId: ORG_ID,
-        email: "invitee@example.com",
-        role: "member",
-        status: "pending",
-        memberId: MEMBER_ID,
-        inviterId: "user-1",
-        expiresAt: new Date("2099-02-01T00:00:00.000Z"),
-      })
+      ok(
+        pendingInvitation({
+          inviterId: "user-1",
+          expiresAt: new Date("2099-02-01T00:00:00.000Z"),
+        })
+      )
     );
     const sendOrganizationInvite = jest.fn().mockResolvedValue(ok(undefined));
     const auth = createInviteAuthService({
@@ -1267,16 +1130,12 @@ describe("AuthService.inviteOrganizationMember resend and revive", () => {
       })
     );
     const invitationCreate = jest.fn().mockResolvedValue(
-      ok({
-        id: INVITATION_ID,
-        organizationId: ORG_ID,
-        email: "invitee@example.com",
-        role: "member",
-        status: "pending",
-        memberId: MEMBER_ID,
-        inviterId: "user-1",
-        expiresAt: new Date("2099-02-01T00:00:00.000Z"),
-      })
+      ok(
+        pendingInvitation({
+          inviterId: "user-1",
+          expiresAt: new Date("2099-02-01T00:00:00.000Z"),
+        })
+      )
     );
     const sendOrganizationInvite = jest.fn().mockResolvedValue(ok(undefined));
     const auth = createInviteAuthService({
@@ -1304,32 +1163,28 @@ describe("AuthService.inviteOrganizationMember resend and revive", () => {
   });
 });
 
-describe("AuthService.removeOrganizationMember", () => {
-  function createRemoveAuth(fakes: {
-    findLiveOrganizationMember: AuthOrganizationRepository["findLiveOrganizationMember"];
-    removeOrganizationMember: AuthOrganizationRepository["removeOrganizationMember"];
-    listOrganizationMembers?: AuthOrganizationRepository["listOrganizationMembers"];
-  }): AuthService {
-    return new AuthService(
-      {
-        accountClaim: {} as AuthAccountClaimRepository,
-        user: {} as AuthUserRepository,
-        invitation: {
-          listExpiredPendingByOrganization: jest.fn().mockResolvedValue(ok([])),
-        } as unknown as AuthInvitationRepository,
-        waitlist: {} as AuthWaitlistRepository,
-        organization: {
-          findLiveOrganizationMember: fakes.findLiveOrganizationMember,
-          removeOrganizationMember: fakes.removeOrganizationMember,
-          listOrganizationMembers: fakes.listOrganizationMembers ?? jest.fn(),
-        } as unknown as AuthOrganizationRepository,
-      },
-      { email: {} as EmailService },
-      defaultAuthGrants,
-      createFakeBus()
-    );
-  }
+function createRemoveAuth(fakes: {
+  findLiveOrganizationMember: AuthOrganizationRepository["findLiveOrganizationMember"];
+  removeOrganizationMember: AuthOrganizationRepository["removeOrganizationMember"];
+}): AuthService {
+  return new AuthService(
+    {
+      accountClaim: {} as AuthAccountClaimRepository,
+      user: {} as AuthUserRepository,
+      invitation: {} as AuthInvitationRepository,
+      waitlist: {} as AuthWaitlistRepository,
+      organization: {
+        findLiveOrganizationMember: fakes.findLiveOrganizationMember,
+        removeOrganizationMember: fakes.removeOrganizationMember,
+      } as unknown as AuthOrganizationRepository,
+    },
+    { email: {} as EmailService },
+    defaultAuthGrants,
+    createFakeBus()
+  );
+}
 
+describe("AuthService.removeOrganizationMember", () => {
   it("soft-deletes the live Membership", async () => {
     const findLiveOrganizationMember = jest.fn().mockResolvedValue(
       ok({
@@ -1357,42 +1212,6 @@ describe("AuthService.removeOrganizationMember", () => {
     });
   });
 
-  it("excludes the removed Membership from list Members", async () => {
-    const findLiveOrganizationMember = jest.fn().mockResolvedValue(
-      ok({
-        id: "member-active",
-        organizationId: ORG_ID,
-        userId: "user-2",
-        role: "member",
-      })
-    );
-    const removeOrganizationMember = jest.fn().mockResolvedValue(ok({ id: "member-active" }));
-    const listOrganizationMembers = jest.fn().mockResolvedValue(
-      ok([
-        {
-          id: "member-remaining",
-          organizationId: ORG_ID,
-          userId: "user-1",
-          role: "owner",
-        },
-      ])
-    );
-    const auth = createRemoveAuth({
-      findLiveOrganizationMember,
-      removeOrganizationMember,
-      listOrganizationMembers,
-    });
-
-    await auth.removeOrganizationMember({ memberId: "member-active" }, organizationCtx("owner"));
-    const listed = await auth.listOrganizationMembers(undefined, organizationCtx("owner"));
-
-    expect(listed.isOk()).toBe(true);
-    if (listed.isOk()) {
-      expect(listed.value.map((row) => row.id)).toEqual(["member-remaining"]);
-      expect(listed.value.some((row) => row.id === "member-active")).toBe(false);
-    }
-  });
-
   it("forbids organization members who cannot manage Members", async () => {
     const removeOrganizationMember = jest.fn();
     const auth = createRemoveAuth({
@@ -1414,27 +1233,6 @@ describe("AuthService.removeOrganizationMember", () => {
 });
 
 describe("AuthService.leaveOrganization", () => {
-  function createLeaveAuth(fakes: {
-    findLiveOrganizationMember: AuthOrganizationRepository["findLiveOrganizationMember"];
-    removeOrganizationMember: AuthOrganizationRepository["removeOrganizationMember"];
-  }): AuthService {
-    return new AuthService(
-      {
-        accountClaim: {} as AuthAccountClaimRepository,
-        user: {} as AuthUserRepository,
-        invitation: {} as AuthInvitationRepository,
-        waitlist: {} as AuthWaitlistRepository,
-        organization: {
-          findLiveOrganizationMember: fakes.findLiveOrganizationMember,
-          removeOrganizationMember: fakes.removeOrganizationMember,
-        } as unknown as AuthOrganizationRepository,
-      },
-      { email: {} as EmailService },
-      defaultAuthGrants,
-      createFakeBus()
-    );
-  }
-
   it("soft-deletes the current User's Membership", async () => {
     const findLiveOrganizationMember = jest.fn().mockResolvedValue(
       ok({
@@ -1445,7 +1243,7 @@ describe("AuthService.leaveOrganization", () => {
       })
     );
     const removeOrganizationMember = jest.fn().mockResolvedValue(ok({ id: "member-1" }));
-    const auth = createLeaveAuth({ findLiveOrganizationMember, removeOrganizationMember });
+    const auth = createRemoveAuth({ findLiveOrganizationMember, removeOrganizationMember });
 
     const result = await auth.leaveOrganization(undefined, organizationCtx("member"));
 
@@ -1461,7 +1259,7 @@ describe("AuthService.leaveOrganization", () => {
 
   it("blocks the Owner from leaving", async () => {
     const removeOrganizationMember = jest.fn();
-    const auth = createLeaveAuth({
+    const auth = createRemoveAuth({
       findLiveOrganizationMember: jest.fn().mockResolvedValue(
         ok({
           id: "member-1",

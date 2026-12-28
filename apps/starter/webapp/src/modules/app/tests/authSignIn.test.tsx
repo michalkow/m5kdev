@@ -12,19 +12,6 @@ import { createRoot, type Root } from "react-dom/client";
 import { initReactI18next } from "react-i18next";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router";
 
-// Substitute the external SDK and UI primitives; all project auth code runs unchanged.
-jest.mock("better-auth/react", () => ({ createAuthClient: () => ({}) }), { virtual: true });
-jest.mock(
-  "better-auth/client/plugins",
-  () => ({
-    adminClient: () => ({}),
-    inferAdditionalFields: () => ({}),
-    inferOrgAdditionalFields: () => ({}),
-    lastLoginMethodClient: () => ({}),
-    organizationClient: () => ({}),
-  }),
-  { virtual: true }
-);
 jest.mock(
   "@heroui/react",
   () => {
@@ -179,7 +166,11 @@ async function renderLogin({
   await act(async () => {
     root.render(
       <AppConfigProvider
-        config={{ appName: "Test", appUrl: "http://localhost", serverUrl: "http://localhost" }}
+        config={{
+          appName: "Test",
+          appUrl: "http://localhost",
+          serverUrl: "https://api.example.test",
+        }}
       >
         <AuthProvider
           authClient={client as unknown as ComponentProps<typeof AuthProvider>["authClient"]}
@@ -316,37 +307,26 @@ it("does not record signup that waits for email verification", async () => {
 
 it("records a correlated successful OAuth return once and preserves its destination", async () => {
   const onSignIn = jest.fn();
-  await renderLogin({
-    props: { onSignIn },
-    form: <AuthPublicProviders providers={["google"]} returnTo="/reports?tab=recent#summary" />,
+  const callbackURL = await startOAuth({
+    onSignIn,
+    props: { returnTo: "/reports?tab=recent#summary" },
   });
-  await act(async () => {
-    container
-      .querySelector("button:not([data-action])")
-      ?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
-  });
-  expect(client.signIn.social).toHaveBeenCalledTimes(1);
   expect(onSignIn).not.toHaveBeenCalled();
-  const callbackURL = client.signIn.social.mock.calls[0][0].callbackURL;
   expect(callbackURL).toMatch(/\/auth\/sign-in\//);
   currentSession = signedInSession;
-  await act(async () => root.unmount());
-  root = createRoot(container);
-  await renderLogin({ props: { onSignIn }, initialEntry: new URL(callbackURL).pathname });
+  await returnFromOAuth({ callbackURL, onSignIn });
   expect(onSignIn).toHaveBeenCalledTimes(1);
   expect(onSignIn).toHaveBeenCalledWith(signedInSession);
   expect(container.textContent).toContain("Signed-in destination");
   expect(container.querySelector("[data-location]")?.textContent).toBe(
     "/reports?tab=recent#summary"
   );
-  await act(async () => root.unmount());
-  root = createRoot(container);
-  await renderLogin({ props: { onSignIn }, initialEntry: new URL(callbackURL).pathname });
+  await returnFromOAuth({ callbackURL, onSignIn });
   expect(onSignIn).toHaveBeenCalledTimes(1);
 });
 
 async function startOAuth({
-  onSignIn = jest.fn(),
+  onSignIn,
   props = {},
 }: {
   onSignIn?: jest.Mock;
@@ -361,6 +341,7 @@ async function startOAuth({
       .querySelector("button:not([data-action])")
       ?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
   });
+  expect(client.signIn.social).toHaveBeenCalledTimes(1);
   return client.signIn.social.mock.calls[0][0].callbackURL as string;
 }
 
@@ -390,17 +371,15 @@ it.each(["google", "linkedin", "microsoft"])(
         trialPriceId: "price-1",
       },
     });
-    expect(client.signIn.social).toHaveBeenCalledWith(
-      expect.objectContaining({
-        provider,
-        requestSignUp: true,
-        additionalData: {
-          waitlistInvitationCode: "waitlist-1",
-          organizationInvitationCode: "invitation-1",
-          userPriceId: "price-1",
-        },
-      })
-    );
+    expect(client.signIn.social.mock.calls[0][0]).toMatchObject({
+      provider,
+      requestSignUp: true,
+      additionalData: {
+        waitlistInvitationCode: "waitlist-1",
+        organizationInvitationCode: "invitation-1",
+        userPriceId: "price-1",
+      },
+    });
     expect(onSignIn).not.toHaveBeenCalled();
     currentSession = signedInSession;
     await returnFromOAuth({ callbackURL, onSignIn });
@@ -478,18 +457,8 @@ it("keeps redirects local even if a caller supplies an external destination", as
 });
 
 it("retains the original OAuth redirect without a recording handler", async () => {
-  await renderLogin({
-    props: {},
-    form: <AuthPublicProviders providers={["google"]} returnTo="/reports?tab=recent#summary" />,
-  });
-  await act(async () => {
-    container
-      .querySelector("button:not([data-action])")
-      ?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
-  });
-  expect(client.signIn.social).toHaveBeenCalledWith(
-    expect.objectContaining({ callbackURL: "http://localhost/reports?tab=recent#summary" })
-  );
+  const callbackURL = await startOAuth({ props: { returnTo: "/reports?tab=recent#summary" } });
+  expect(callbackURL).toBe("http://localhost/reports?tab=recent#summary");
 });
 
 it("keeps OAuth usable when browser storage is unavailable", async () => {

@@ -1,17 +1,18 @@
 import { ListBox, Select } from "@heroui/react";
 import { CalendarDate, getLocalTimeZone, today } from "@internationalized/date";
 import type { QueryFilters } from "@m5kdev/commons/modules/schemas/query.schema";
-import {
-  calendarDateToEndOfDayUTC,
-  calendarDateToUTC,
-  dateFilterToRangeValue,
-} from "@m5kdev/web-ui/modules/table/filterTransformers";
 import type { DateValue } from "@react-types/calendar";
 import type { RangeValue } from "@react-types/shared";
 import { DateTime } from "luxon";
 import { startTransition, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { FilterHeroDateRangePicker } from "../../table/components/FilterHeroDateControls";
+import type { CalendarDay } from "../filter.types";
+import {
+  calendarDateToEndOfDayUTC,
+  calendarDateToUTC,
+  dateFilterToRangeValue,
+} from "../filterTransformers";
 import { useNuqsQueryParams } from "../hooks/useNuqsQueryParams";
 
 type QuickRangeKey =
@@ -28,9 +29,29 @@ type QuickRangeKey =
 
 const toCalendarDate = (dt: DateTime): CalendarDate => new CalendarDate(dt.year, dt.month, dt.day);
 
-const isSameCalendarDate = (a: CalendarDate, b: CalendarDate) =>
+const isSameCalendarDate = (a: CalendarDay, b: CalendarDay) =>
   a.year === b.year && a.month === b.month && a.day === b.day;
 
+function rangeFilters(
+  filters: QueryFilters | undefined,
+  columnId: string,
+  endColumnId: string,
+  range: RangeValue<CalendarDay> | null
+): QueryFilters {
+  const next = filters?.filter((f) => f.columnId !== columnId && f.columnId !== endColumnId) ?? [];
+  // Intersect also includes ongoing records whose end column is null.
+  if (range) {
+    next.push({
+      columnId,
+      type: "date",
+      method: "intersect",
+      value: calendarDateToUTC(range.start),
+      valueTo: calendarDateToEndOfDayUTC(range.end),
+      endColumnId,
+    });
+  }
+  return next;
+}
 export interface RangeNuqsDatePickerProps {
   /**
    * The column ID to use for the date filter (e.g., "startedAt")
@@ -77,7 +98,6 @@ export const RangeNuqsDatePicker = ({
   const [quickRange, setQuickRange] = useState<QuickRangeKey | null>(null);
   const [hasInitialized, setHasInitialized] = useState(false);
 
-  // Extract date range from filters using shared helper
   const dateRange = useMemo(() => {
     return dateFilterToRangeValue(filters, columnId);
   }, [filters, columnId]);
@@ -195,40 +215,20 @@ export const RangeNuqsDatePicker = ({
   useEffect(() => {
     if (hasInitialized || !setFilters) return;
 
-    // Check if there's already a valid date range from URL
     if (dateRange) {
       setHasInitialized(true);
       return;
     }
 
-    // No date range set, initialize to "this month"
     const thisMonthOption = quickRangeOptions.find((opt) => opt.key === "thisMonth");
     if (thisMonthOption) {
       setHasInitialized(true);
       setQuickRange("thisMonth");
-
-      // Set filters directly for "this month" range
-      const startDate = thisMonthOption.range.start;
-      const endDate = thisMonthOption.range.end;
-
-      const newFilters: QueryFilters = [
-        ...(filters?.filter((f) => f.columnId !== columnId && f.columnId !== endColumnId) ?? []),
-        {
-          columnId,
-          type: "date" as const,
-          method: "intersect" as const,
-          value: calendarDateToUTC(startDate),
-          valueTo: calendarDateToEndOfDayUTC(endDate),
-          endColumnId,
-        },
-      ];
-
-      setFilters(newFilters);
+      setFilters(rangeFilters(filters, columnId, endColumnId, thisMonthOption.range));
     }
-  }, [dateRange, columnId, endColumnId, quickRangeOptions, hasInitialized, setFilters]);
+  }, [dateRange, filters, columnId, endColumnId, quickRangeOptions, hasInitialized, setFilters]);
 
   useEffect(() => {
-    // Don't sync quickRange if we're still initializing
     if (!hasInitialized) return;
 
     if (!dateRange?.start || !dateRange?.end) {
@@ -236,8 +236,7 @@ export const RangeNuqsDatePicker = ({
       return;
     }
 
-    const start = dateRange.start as unknown as CalendarDate;
-    const end = dateRange.end as unknown as CalendarDate;
+    const { start, end } = dateRange;
 
     const matches = quickRangeOptions.filter(
       (option) =>
@@ -273,39 +272,13 @@ export const RangeNuqsDatePicker = ({
     setQuickRange(preferred?.key ?? null);
   }, [dateRange, quickRangeOptions, quickRange, hasInitialized]);
 
-  // Handle date range changes
   const handleDateRangeChange = (range: RangeValue<DateValue> | null) => {
     if (!setFilters) return;
 
-    if (range === null) {
-      // Explicit clear — remove date filters
-      const newFilters =
-        filters?.filter((f) => f.columnId !== columnId && f.columnId !== endColumnId) ?? [];
-      startTransition(() => setFilters(newFilters));
-      return;
-    }
-
-    // Incomplete range (e.g. only start selected mid-calendar-selection) — keep current filters
-    if (!range.start || !range.end) return;
-
-    // Use intersect to find records where [startedAt, endedAt] overlaps with the selected range
-    // This includes ongoing records (endedAt = NULL) and records that overlap the range
-    const startDate = range.start as unknown as CalendarDate;
-    const endDate = range.end as unknown as CalendarDate;
-
-    const newFilters: QueryFilters = [
-      ...(filters?.filter((f) => f.columnId !== columnId && f.columnId !== endColumnId) ?? []),
-      {
-        columnId,
-        type: "date" as const,
-        method: "intersect" as const,
-        value: calendarDateToUTC(startDate),
-        valueTo: calendarDateToEndOfDayUTC(endDate),
-        endColumnId,
-      },
-    ];
-
-    startTransition(() => setFilters(newFilters));
+    // Only an explicit clear removes filters. Keep them during an incomplete calendar edit.
+    if (range !== null && (!range.start || !range.end)) return;
+    const next = rangeFilters(filters, columnId, endColumnId, range);
+    startTransition(() => setFilters(next));
   };
 
   const handleQuickRangeChange = (key: QuickRangeKey | null) => {
@@ -318,10 +291,7 @@ export const RangeNuqsDatePicker = ({
     if (!option) return;
 
     setQuickRange(key);
-    handleDateRangeChange({
-      start: option.range.start as unknown as DateValue,
-      end: option.range.end as unknown as DateValue,
-    });
+    handleDateRangeChange(option.range);
   };
 
   return (
@@ -333,8 +303,8 @@ export const RangeNuqsDatePicker = ({
         </span>
         <FilterHeroDateRangePicker
           className="w-[300px]"
-          maxValue={today(getLocalTimeZone()) as unknown as DateValue}
-          value={(localRange as RangeValue<DateValue> | null | undefined) ?? null}
+          maxValue={today(getLocalTimeZone())}
+          value={localRange ?? null}
           onChange={(next: RangeValue<DateValue> | null) => setLocalRange(next ?? undefined)}
           onBlur={() => {
             if (localRange !== undefined) {

@@ -29,6 +29,9 @@ Use a trusted Experience id for branded mail.
 ## Inbox and preferences
 
 Each procedure uses the active membership in the selected organization.
+The web inbox and preferences hooks pass `{ organizationId }` for the active
+organization and cache each organization's results separately. Both reads
+stay disabled until an organization is active.
 An absent mute means an offered channel is enabled.
 
 | Procedure | Input | Result |

@@ -1,14 +1,13 @@
 import fs from "node:fs/promises";
-import type { Server } from "node:http";
-import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
-import express, { type Express } from "express";
+import express from "express";
 import { Pool } from "pg";
 import { createBackendApp, defineBackendModule } from "./app";
 import type { AuthMiddleware } from "./modules/auth/auth.middleware";
 import { createBillingRouter } from "./modules/billing/billing.router";
 import type { BillingService } from "./modules/billing/billing.service";
+import { withServer } from "./test/http";
 import { createTestPool } from "./test/postgresql";
 
 jest.mock("@m5kdev/commons/utils/trpc", () => ({
@@ -55,30 +54,6 @@ jest.mock("better-auth/node", () => ({
 }));
 
 const WEB_ORIGIN = "http://localhost:5173";
-
-async function withServer(app: Express, run: (baseUrl: string) => Promise<void>): Promise<void> {
-  const server = await new Promise<Server>((resolve, reject) => {
-    const listening = app.listen(0, "127.0.0.1", () => {
-      resolve(listening);
-    });
-    listening.on("error", reject);
-  });
-
-  try {
-    const { port } = server.address() as AddressInfo;
-    await run(`http://127.0.0.1:${port}`);
-  } finally {
-    await new Promise<void>((resolve, reject) => {
-      server.close((err) => {
-        if (err) {
-          reject(err);
-          return;
-        }
-        resolve();
-      });
-    });
-  }
-}
 
 describe("createBackendApp HTTP shell", () => {
   let client: Pool;
@@ -480,8 +455,9 @@ describe("createBackendApp HTTP shell", () => {
 
   it("applies JSON and CORS onto a passed Express app after caller middleware", async () => {
     const expressApp = express();
-    expressApp.use((_req, res, next) => {
+    expressApp.use((req, res, next) => {
       res.setHeader("X-Caller", "1");
+      res.setHeader("X-Unparsed", String(req.body === undefined && !req.readableEnded));
       next();
     });
     const built = createBackendApp({
@@ -493,12 +469,25 @@ describe("createBackendApp HTTP shell", () => {
       res.json({ ok: true });
     });
 
+    built.express.app.post("/echo", (req, res) => {
+      res.json(req.body);
+    });
+
     await withServer(built.express.app, async (baseUrl) => {
       const response = await fetch(`${baseUrl}/ping`, {
         headers: { Origin: WEB_ORIGIN },
       });
       expect(response.headers.get("x-caller")).toBe("1");
       expect(response.headers.get("access-control-allow-origin")).toBe(WEB_ORIGIN);
+
+      const payload = { hello: "kernel" };
+      const echo = await fetch(`${baseUrl}/echo`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Origin: WEB_ORIGIN },
+        body: JSON.stringify(payload),
+      });
+      expect(echo.headers.get("x-unparsed")).toBe("true");
+      expect(await echo.json()).toEqual(payload);
     });
   });
 

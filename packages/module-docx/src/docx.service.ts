@@ -11,9 +11,6 @@ export class DocxService extends BaseService<never, never> {
     if (htmlResult.isErr()) return err(htmlResult.error);
     const html = htmlResult.value.value;
 
-    const markdownResult = this.throwable(() => ok(turndown.turndown(html)));
-    if (markdownResult.isErr()) return err(markdownResult.error);
-
-    return ok(markdownResult.value);
+    return this.throwable(() => ok(turndown.turndown(html)));
   }
 }

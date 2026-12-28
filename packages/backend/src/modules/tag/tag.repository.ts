@@ -23,21 +23,26 @@ export class TagRepository extends BaseTableRepository<
   Record<string, never>,
   Schema["tags"]
 > {
+  private ownerFilter(userId: string, memberId?: string | null) {
+    return memberId ? eq(this.schema.tags.memberId, memberId) : eq(this.schema.tags.userId, userId);
+  }
+
+  private selectLinkedTags(db: Orm, data: TagLinkSchema[]) {
+    const tagIds = data.map((tag) => tag.tagId);
+    return db.select().from(this.schema.tags).where(inArray(this.schema.tags.id, tagIds));
+  }
+
   async link(
     { userId, memberId, ...data }: TagLinkSchema & { userId: string; memberId?: string | null },
     tx?: Orm
   ): Promise<TaggingSelectOutputResult> {
     const db = tx ?? this.orm;
 
-    const ownershipFilter = memberId
-      ? eq(this.schema.tags.memberId, memberId)
-      : eq(this.schema.tags.userId, userId);
-
     const foundTagResult = await this.throwableQuery(() =>
       db
         .select({ id: this.schema.tags.id })
         .from(this.schema.tags)
-        .where(and(eq(this.schema.tags.id, data.tagId), ownershipFilter))
+        .where(and(eq(this.schema.tags.id, data.tagId), this.ownerFilter(userId, memberId)))
         .limit(1)
     );
     if (foundTagResult.isErr()) return err(foundTagResult.error);
@@ -64,26 +69,14 @@ export class TagRepository extends BaseTableRepository<
     );
     if (insertResult.isErr()) return err(insertResult.error);
 
-    const tagsResult = await this.throwableQuery(() =>
-      db
-        .select()
-        .from(this.schema.tags)
-        .where(
-          inArray(
-            this.schema.tags.id,
-            data.map((tag) => tag.tagId)
-          )
-        )
-    );
-    if (tagsResult.isErr()) return err(tagsResult.error);
-    return ok(tagsResult.value);
+    return this.throwableQuery(() => this.selectLinkedTags(db, data));
   }
 
   async set(data: TagLinkSchema[], tx?: Orm): ServerResultAsync<TagSchema[]> {
     const db = tx ?? this.orm;
     if (data.length === 0) return ok([]);
 
-    const tagsResult = await this.throwableQuery(() =>
+    return this.throwableQuery(() =>
       db.transaction(async (trx) => {
         // FIXME: We are assuming that all resourceIds are the same, this is not a good assumption.
         await trx
@@ -92,21 +85,9 @@ export class TagRepository extends BaseTableRepository<
 
         await trx.insert(this.schema.taggings).values(data);
 
-        const tags = await trx
-          .select()
-          .from(this.schema.tags)
-          .where(
-            inArray(
-              this.schema.tags.id,
-              data.map((tag) => tag.tagId)
-            )
-          );
-
-        return tags;
+        return this.selectLinkedTags(trx, data);
       })
     );
-    if (tagsResult.isErr()) return err(tagsResult.error);
-    return ok(tagsResult.value);
   }
 
   async unlink(
@@ -115,15 +96,11 @@ export class TagRepository extends BaseTableRepository<
   ): Promise<TagSelectOutputResult> {
     const db = tx ?? this.orm;
 
-    const ownershipFilter = memberId
-      ? eq(this.schema.tags.memberId, memberId)
-      : eq(this.schema.tags.userId, userId);
-
     const foundTagResult = await this.throwableQuery(() =>
       db
         .select()
         .from(this.schema.tags)
-        .where(and(eq(this.schema.tags.id, data.tagId), ownershipFilter))
+        .where(and(eq(this.schema.tags.id, data.tagId), this.ownerFilter(userId, memberId)))
         .limit(1)
     );
     if (foundTagResult.isErr()) return err(foundTagResult.error);
@@ -223,14 +200,12 @@ export class TagRepository extends BaseTableRepository<
     if (input.resourceIds?.length) {
       filters.push(inArray(this.schema.taggings.resourceId, input.resourceIds as string[]));
     }
-    const rows = await this.throwableQuery(() =>
+    return this.throwableQuery(() =>
       db
         .select()
         .from(this.schema.taggings)
         .where(and(...filters))
     );
-    if (rows.isErr()) return err(rows.error);
-    return ok(rows.value);
   }
 
   async listTaggingsForUser(
@@ -249,9 +224,7 @@ export class TagRepository extends BaseTableRepository<
     const db = tx ?? this.orm;
     const filters = [
       eq(this.schema.taggings.resourceType, input.resourceType),
-      owner.memberId
-        ? eq(this.schema.tags.memberId, owner.memberId)
-        : eq(this.schema.tags.userId, owner.userId),
+      this.ownerFilter(owner.userId, owner.memberId),
       isNull(this.schema.tags.deletedAt),
     ];
 
@@ -259,7 +232,7 @@ export class TagRepository extends BaseTableRepository<
       filters.push(inArray(this.schema.taggings.resourceId, input.resourceIds as string[]));
     }
 
-    const rows = await this.throwableQuery(() =>
+    return this.throwableQuery(() =>
       db
         .select({
           id: this.schema.taggings.id,
@@ -272,8 +245,6 @@ export class TagRepository extends BaseTableRepository<
         .innerJoin(this.schema.tags, eq(this.schema.tags.id, this.schema.taggings.tagId))
         .where(and(...filters))
     );
-    if (rows.isErr()) return err(rows.error);
-    return ok(rows.value);
   }
 
   async list(

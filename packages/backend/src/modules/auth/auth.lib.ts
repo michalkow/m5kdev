@@ -53,6 +53,7 @@ import {
 import { createMcpExperiencePlugin } from "./auth.mcp-experience";
 import { createMcpOAuthPlugins } from "./auth.mcp-plugins";
 import * as oauth from "./auth.oauth.db";
+import { findSignupInvitation } from "./auth.signup.repository";
 import {
   acceptWaitlistCodeAfterUser,
   assertWaitlistCodeUsable,
@@ -84,9 +85,9 @@ function getRecordLocale(record: unknown): string | undefined {
     record !== null &&
     typeof record === "object" &&
     "locale" in record &&
-    typeof (record as { locale: unknown }).locale === "string"
+    typeof record.locale === "string"
   ) {
-    return (record as { locale: string }).locale;
+    return record.locale;
   }
 
   return undefined;
@@ -151,7 +152,7 @@ function joinAppPath(baseUrl: string, pathSegment: string): string {
 }
 
 function setPasswordEndpointPlugin(
-  guard?: (input: {
+  guard: (input: {
     userId: string;
     claimId?: string;
     experienceFlow?: string;
@@ -176,7 +177,7 @@ function setPasswordEndpointPlugin(
         async (ctx) => {
           const { newPassword } = ctx.body;
           const session = ctx.context.session;
-          await guard?.({
+          await guard({
             userId: session.user.id,
             claimId: ctx.body.claimId,
             experienceFlow: ctx.body.experienceFlow,
@@ -266,26 +267,6 @@ export function createBetterAuth<
     : null;
 
   const logger = rootLogger.child({ layer: "betterAuth" });
-
-  const getLegacyWaitlistInvitationCode = async (ctx?: { headers?: Headers | null } | null) => {
-    let code = ctx?.headers?.get("waitlist-invitation-code");
-    if (code) return code;
-    const oauthState = await getOAuthState();
-    if (oauthState) {
-      code = oauthState.waitlistInvitationCode;
-    }
-    return code;
-  };
-
-  const getLegacyOrganizationInvitationCode = async (ctx?: { headers?: Headers | null } | null) => {
-    let code = ctx?.headers?.get("organization-invitation-code");
-    if (code) return code;
-    const oauthState = await getOAuthState();
-    if (oauthState) {
-      code = oauthState.organizationInvitationCode;
-    }
-    return code;
-  };
 
   type SignupContext = { request?: Request; headers?: Headers | null } | null | undefined;
   const signupError = () =>
@@ -392,11 +373,17 @@ export function createBetterAuth<
       throw error;
     }
   };
-  const getSignupCode = async (kind: "organization" | "waitlist", ctx: SignupContext) => {
-    if (!multiExperience || !experienceRegistry)
-      return kind === "organization"
-        ? getLegacyOrganizationInvitationCode(ctx)
-        : getLegacyWaitlistInvitationCode(ctx);
+  const getSignupCode = async (
+    kind: "organization" | "waitlist",
+    ctx: SignupContext
+  ): Promise<string | null | undefined> => {
+    const key = `${kind}InvitationCode` as const;
+    if (!multiExperience || !experienceRegistry) {
+      const code = ctx?.headers?.get(`${kind}-invitation-code`);
+      if (code) return code;
+      const state = await getOAuthState();
+      return state ? state[key] : code;
+    }
     await assertOAuthExperience(ctx);
     const state = await getOAuthState();
     const parsed = state
@@ -410,10 +397,8 @@ export function createBetterAuth<
       ctx?.headers ?? undefined
     );
     await validateSignup(data, experience, kind);
-    return kind === "organization" ? data.organizationInvitationCode : data.waitlistInvitationCode;
+    return data[key];
   };
-  const getOrganizationInvitationCode = (ctx: SignupContext) => getSignupCode("organization", ctx);
-  const getWaitlistInvitationCode = (ctx: SignupContext) => getSignupCode("waitlist", ctx);
 
   const validateClaimUser = async (input: {
     userId: string;
@@ -438,8 +423,7 @@ export function createBetterAuth<
       if (input.claimId) throw signupError();
       return;
     }
-    if (!input.claimId || !claim.expiresAt || claim.expiresAt.getTime() <= Date.now())
-      throw signupError();
+    if (!input.claimId) throw signupError();
     try {
       verifyClaimContinuation({
         registry: experienceRegistry,
@@ -559,6 +543,34 @@ export function createBetterAuth<
     return typeof oauthPriceId === "string" && oauthPriceId ? oauthPriceId : null;
   };
 
+  const requireSignupInvitation = async ({
+    organizationInvitationCode,
+    email,
+    phase,
+  }: {
+    organizationInvitationCode: string;
+    email: string;
+    phase: "before" | "after";
+  }) => {
+    const invitation = await findSignupInvitation({
+      db: orm,
+      schema,
+      code: organizationInvitationCode,
+      email,
+    });
+    if (!invitation) {
+      const message = `Invalid or expired organization invitation code${phase === "after" ? " (after)" : ""}`;
+      logger.error({ message, organizationInvitationCode });
+      throw new APIError("NOT_FOUND", { message });
+    }
+    if (!invitation.memberId) {
+      const message = "Invitation has no Membership";
+      logger.error({ message, organizationInvitationCode });
+      throw new APIError("BAD_REQUEST", { message });
+    }
+    return { organizationId: invitation.organizationId, memberId: invitation.memberId };
+  };
+
   const getOrganizationLocaleForInvitation = async (organizationId: string) => {
     const [organization] = await orm
       .select({ locale: schema.organizations.locale })
@@ -576,32 +588,14 @@ export function createBetterAuth<
     if (!localeConfig) return undefined;
 
     const requestedLocale = await getUserLocaleFromContext(ctx);
-    const isAdminCreate = shouldVerifyEmailForAdminCreate(ctx);
+    if (!organizationInvitationCode) return resolveAppLocale(requestedLocale, localeConfig);
 
-    if (organizationInvitationCode) {
-      const orgLocale =
-        organizationId != null ? await getOrganizationLocaleForInvitation(organizationId) : null;
-      if (
-        requestedLocale &&
-        toCanonicalLocale(requestedLocale, getAllowedLocaleCodes(localeConfig))
-      ) {
-        return resolveAppLocale(requestedLocale, localeConfig);
-      }
-      if (orgLocale) {
-        return resolveAppLocale(orgLocale, localeConfig);
-      }
-      return resolveAppLocale(null, localeConfig);
-    }
-
-    if (isAdminCreate && requestedLocale) {
-      return resolveAppLocale(requestedLocale, localeConfig);
-    }
-
-    if (requestedLocale) {
-      return resolveAppLocale(requestedLocale, localeConfig);
-    }
-
-    return resolveAppLocale(null, localeConfig);
+    const canonical =
+      requestedLocale && toCanonicalLocale(requestedLocale, getAllowedLocaleCodes(localeConfig));
+    if (canonical) return canonical;
+    const orgLocale =
+      organizationId != null ? await getOrganizationLocaleForInvitation(organizationId) : null;
+    return resolveAppLocale(orgLocale, localeConfig);
   };
 
   const withResolvedLocale = async <T extends Record<string, unknown>>(
@@ -1109,36 +1103,14 @@ export function createBetterAuth<
           before: async (user, ctx) => {
             await assertOAuthExperience(ctx);
             logger.info({ step: "before create user", user, ctx });
-            const organizationInvitationCode = await getOrganizationInvitationCode(ctx);
+            const organizationInvitationCode = await getSignupCode("organization", ctx);
 
-            // If the user is invited to an organization, attach them to the organization
             if (organizationInvitationCode) {
-              const [invitation] = await orm
-                .select()
-                .from(schema.invitations)
-                .where(
-                  and(
-                    eq(schema.invitations.email, user.email),
-                    eq(schema.invitations.id, organizationInvitationCode),
-                    eq(schema.invitations.status, "pending"),
-                    gte(schema.invitations.expiresAt, new Date())
-                  )
-                )
-                .limit(1);
-
-              if (!invitation) {
-                const message = "Invalid or expired organization invitation code";
-                logger.error({ message, organizationInvitationCode });
-                throw new APIError("NOT_FOUND", {
-                  message,
-                });
-              }
-
-              if (!invitation.memberId) {
-                const message = "Invitation has no Membership";
-                logger.error({ message, organizationInvitationCode });
-                throw new APIError("BAD_REQUEST", { message });
-              }
+              const invitation = await requireSignupInvitation({
+                organizationInvitationCode,
+                email: user.email,
+                phase: "before",
+              });
 
               const userWithLocale = await withResolvedLocale(
                 user,
@@ -1154,7 +1126,6 @@ export function createBetterAuth<
               };
             }
 
-            // If user is created by an admin, verify their email
             if (shouldVerifyEmailForAdminCreate(ctx)) {
               const userWithLocale = await withResolvedLocale(user, ctx, null);
               return {
@@ -1165,9 +1136,8 @@ export function createBetterAuth<
               };
             }
 
-            // If user is created by a waitlist code, verify their email
             if (waitlist) {
-              const waitlistCode = await getWaitlistInvitationCode(ctx);
+              const waitlistCode = await getSignupCode("waitlist", ctx);
               if (waitlistCode) {
                 try {
                   await assertWaitlistCodeUsable(orm, schema, waitlistCode);
@@ -1195,9 +1165,8 @@ export function createBetterAuth<
             return { data: userWithLocale };
           },
           after: async (user, ctx) => {
-            // If user is created by a waitlist code, accept the waitlist code
             if (waitlist) {
-              const waitlistCode = await getWaitlistInvitationCode(ctx);
+              const waitlistCode = await getSignupCode("waitlist", ctx);
               if (waitlistCode) {
                 try {
                   const waitlistInvitation = await assertWaitlistCodeUsable(
@@ -1216,33 +1185,13 @@ export function createBetterAuth<
               }
             }
 
-            // If the user is invited to an organization, attach them to the organization
-            const organizationInvitationCode = await getOrganizationInvitationCode(ctx);
+            const organizationInvitationCode = await getSignupCode("organization", ctx);
             if (organizationInvitationCode) {
-              const [invitation] = await orm
-                .select()
-                .from(schema.invitations)
-                .where(
-                  and(
-                    eq(schema.invitations.email, user.email),
-                    eq(schema.invitations.id, organizationInvitationCode),
-                    eq(schema.invitations.status, "pending"),
-                    gte(schema.invitations.expiresAt, new Date())
-                  )
-                )
-                .limit(1);
-
-              if (!invitation) {
-                const message = "Invalid or expired organization invitation code (after)";
-                logger.error({ message, organizationInvitationCode });
-                throw new APIError("NOT_FOUND", { message });
-              }
-
-              if (!invitation.memberId) {
-                const message = "Invitation has no Membership";
-                logger.error({ message, organizationInvitationCode });
-                throw new APIError("BAD_REQUEST", { message });
-              }
+              const invitation = await requireSignupInvitation({
+                organizationInvitationCode,
+                email: user.email,
+                phase: "after",
+              });
 
               const attached = await attachUserToInvitedMember(orm, {
                 memberId: invitation.memberId,

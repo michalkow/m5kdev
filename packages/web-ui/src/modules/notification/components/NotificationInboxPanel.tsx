@@ -37,9 +37,7 @@ function DefaultNotificationInboxRow({
       type="button"
       className="flex w-full flex-col gap-0.5 px-3 py-2 text-left text-sm hover:bg-default-100"
       disabled={!unread || isMarkingRead}
-      onClick={() => {
-        if (unread) markRead(row.id);
-      }}
+      onClick={() => markRead(row.id)}
     >
       <span className={unread ? "font-medium" : "text-default-600"}>{row.title}</span>
       <span className="line-clamp-2 text-default-500">{row.body}</span>

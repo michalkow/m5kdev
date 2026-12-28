@@ -23,25 +23,13 @@ export interface McpToolBinding {
   requiredCapabilities?: readonly string[];
 }
 
-function readProcedureMeta(procedure: unknown): TRPCProcedureMeta | undefined {
+function readProcedureDefinition(procedure: unknown) {
   if ((typeof procedure !== "object" && typeof procedure !== "function") || procedure === null) {
     return undefined;
   }
   const def = (procedure as { _def?: unknown })._def;
   if (typeof def !== "object" || def === null) return undefined;
-  const meta = (def as { meta?: unknown }).meta;
-  if (typeof meta !== "object" || meta === null) return undefined;
-  return meta as TRPCProcedureMeta;
-}
-
-function readProcedureInputs(procedure: unknown): unknown[] {
-  if ((typeof procedure !== "object" && typeof procedure !== "function") || procedure === null) {
-    return [];
-  }
-  const def = (procedure as { _def?: unknown })._def;
-  if (typeof def !== "object" || def === null) return [];
-  const inputs = (def as { inputs?: unknown }).inputs;
-  return Array.isArray(inputs) ? inputs : [];
+  return def as { meta?: unknown; inputs?: unknown };
 }
 
 /** Unwraps optional/default wrappers to the Zod object shape, if any. */
@@ -78,8 +66,10 @@ export function collectMcpTools(router: AnyRouter): McpToolBinding[] {
   }
   const tools = new Map<string, McpToolBinding>();
   for (const [trpcPath, procedure] of Object.entries(procedures as Record<string, unknown>)) {
-    const meta = readProcedureMeta(procedure);
-    if (!meta?.mcp) continue;
+    const def = readProcedureDefinition(procedure);
+    if (!def || typeof def.meta !== "object" || def.meta === null) continue;
+    const meta = def.meta as TRPCProcedureMeta;
+    if (!meta.mcp) continue;
     const name = meta.mcp.name;
     if (typeof name !== "string" || name.length === 0) {
       throw new Error(`MCP tool at "${trpcPath}" requires a non-empty mcp.name`);
@@ -104,7 +94,7 @@ export function collectMcpTools(router: AnyRouter): McpToolBinding[] {
       );
     }
     const domainShape: z.ZodRawShape = {};
-    for (const input of readProcedureInputs(procedure)) {
+    for (const input of Array.isArray(def.inputs) ? def.inputs : []) {
       const shape = objectShape(input);
       if (shape) Object.assign(domainShape, shape);
     }

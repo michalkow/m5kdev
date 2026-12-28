@@ -16,16 +16,11 @@ export class IdeogramRepository extends BaseExternaRepository {
     if (input.negative_prompt) formData.append("negative_prompt", input.negative_prompt);
     if (input.num_images) formData.append("num_images", input.num_images.toString());
 
-    if (input.color_palette) {
-      const jsonResult = this.throwable(() => ok(JSON.stringify(input.color_palette)));
+    for (const key of ["color_palette", "style_codes"] as const) {
+      if (!input[key]) continue;
+      const jsonResult = this.throwable(() => ok(JSON.stringify(input[key])));
       if (jsonResult.isErr()) return err(jsonResult.error);
-      formData.append("color_palette", jsonResult.value);
-    }
-
-    if (input.style_codes) {
-      const jsonResult = this.throwable(() => ok(JSON.stringify(input.style_codes)));
-      if (jsonResult.isErr()) return err(jsonResult.error);
-      formData.append("style_codes", jsonResult.value);
+      formData.append(key, jsonResult.value);
     }
 
     if (input.aspect_ratio) formData.append("aspect_ratio", input.aspect_ratio);

@@ -80,10 +80,10 @@ export type ModuleLifecycleContext<
 
 export type ModuleRuntimeMap = BackendModuleServicesContext["modules"];
 
-/** Marker substring in the module class `name` for the kernel auth slot (see `isAuthKernelModule`). */
+/** Legacy class-name marker. The Kernel discovers authentication through module auth hooks. */
 export const AUTH_MODULE_CLASS_NAME_MARKER = "AuthModule";
 
-/** Context passed to `createBetterAuth` on the auth module (aligned with `BackendAppConfig.auth.factory`). */
+/** Legacy factory context. Module auth hooks receive ModuleAuthHookContext. */
 export type ModuleAuthContext<
   Deps extends BaseModuleDeps = Record<string, never>,
   Services extends Record<string, unknown> = AnyRecord,

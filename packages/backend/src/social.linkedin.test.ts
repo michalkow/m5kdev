@@ -184,56 +184,17 @@ describe("escapeLinkedInText", () => {
     it("does not double-escape already escaped backslashes in mentions", () => {
       const input = "@[Test\\Name](urn:li:person:123)";
       const result = escapeLinkedInText(input);
-      // The mention is preserved as-is, including internal backslash
       expect(result).toBe("@[Test\\Name](urn:li:person:123)");
     });
   });
 
   describe("real-world posts", () => {
     it("handles a full LinkedIn post with hashtags and special characters", () => {
-      const input = `I tried that prompt going around lately: "Draw a picture of how I'm treating you."
+      const opening = `I tried that prompt going around lately: "Draw a picture of how I'm treating you."
 
 
-My result was just a happy little bot (picture included).
-
-
-But when I scrolled through LinkedIn, I noticed something different. People were posting unhappy bots: overworked assistants and robots in chains. There was a lot of "you did it wrong" or "fix it" energy.
-
-
-Here is the thing: I don't anthropomorphize AI. I don't chat with it about my day. I use it as a tool for specific tasks. Yet, I still find myself typing "please" and "thank you" in my prompts.
-
-
-I am the same way with games. In RPGs, I almost always pick the "good guy" route. I tried to play the renegade path in Mass Effect once and couldn't even finish it. It just felt wrong.
-
-
-Contrast that with a trend I've been seeing lately. There are papers and plenty of anecdotes suggesting that negative feedback, harsh wording, or even subtle "threats" can actually squeeze better answers out of these models.
-
-
-That creates a weird tension for me:
-
-
-Intellectually, I know adversarial prompting can work.
-Practically, I can't bring myself to be mean to what is essentially linear algebra wrapped in a UI.
-Personally, I don't think training myself to be rude, even to a tool, is a habit I want to cultivate.
-
-
-Maybe the real optimization isn't about being harsh, but being clear. Well-scoped tasks, concrete constraints, and explicit feedback usually do the heavy lifting anyway.
-
-
-I'm curious how others handle this, especially if you spend most of day in AI tools:
-
-
-Do you consciously change your tone to get better results?
-Have you actually seen consistent gains from theating or adversarial prompts?
-Do you think how we talk to AI will eventually bleed into how we talk to humans?
-
-
-#AI #LLM #PromptEngineering`;
-
-      const expected = `I tried that prompt going around lately: "Draw a picture of how I'm treating you."
-
-
-My result was just a happy little bot \\(picture included\\).
+My result was just a happy little bot `;
+      const body = `.
 
 
 But when I scrolled through LinkedIn, I noticed something different. People were posting unhappy bots: overworked assistants and robots in chains. There was a lot of "you did it wrong" or "fix it" energy.
@@ -267,7 +228,9 @@ Have you actually seen consistent gains from theating or adversarial prompts?
 Do you think how we talk to AI will eventually bleed into how we talk to humans?
 
 
-{hashtag|\\#|AI} {hashtag|\\#|LLM} {hashtag|\\#|PromptEngineering}`;
+`;
+      const input = `${opening}(picture included)${body}#AI #LLM #PromptEngineering`;
+      const expected = `${opening}\\(picture included\\)${body}{hashtag|\\#|AI} {hashtag|\\#|LLM} {hashtag|\\#|PromptEngineering}`;
 
       expect(escapeLinkedInText(input)).toBe(expected);
     });

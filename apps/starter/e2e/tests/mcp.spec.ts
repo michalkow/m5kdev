@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { clearEmails, getUserState, login, profiles, signUp, verifyLatestEmail } from "./helpers";
-import { authorizeMcpClient, callMcpTool, MCP_HTTP_PATH } from "./mcp-helpers";
+import { authorizeMcpClient, callMcpTool, listMcpTools, MCP_HTTP_PATH } from "./mcp-helpers";
 
 const profile = "standard" as const;
 
@@ -48,10 +48,18 @@ test("authenticate through MCP OAuth and call list-organizations, list-posts, an
   });
 
   try {
+    const client = { request, serverUrl, accessToken: session.accessToken };
+    expect((await listMcpTools(client)).sort()).toEqual([
+      "create-post",
+      "list-organizations",
+      "list-posts",
+      // m5k:workflows:start
+      "workflow_get_status",
+      // m5k:workflows:end
+    ]);
+
     const listedOrganizations = await callMcpTool({
-      request,
-      serverUrl,
-      accessToken: session.accessToken,
+      ...client,
       name: "list-organizations",
     });
     expect(listedOrganizations).toEqual(
@@ -64,9 +72,7 @@ test("authenticate through MCP OAuth and call list-organizations, list-posts, an
     );
 
     const listedBefore = await callMcpTool({
-      request,
-      serverUrl,
-      accessToken: session.accessToken,
+      ...client,
       name: "list-posts",
       arguments: { organizationId: organization.id },
     });
@@ -78,9 +84,7 @@ test("authenticate through MCP OAuth and call list-organizations, list-posts, an
     );
 
     const created = await callMcpTool({
-      request,
-      serverUrl,
-      accessToken: session.accessToken,
+      ...client,
       name: "create-post",
       arguments: {
         organizationId: organization.id,
@@ -91,9 +95,7 @@ test("authenticate through MCP OAuth and call list-organizations, list-posts, an
     expect(created).toEqual(expect.objectContaining({ title }));
 
     const listedAfter = await callMcpTool({
-      request,
-      serverUrl,
-      accessToken: session.accessToken,
+      ...client,
       name: "list-posts",
       arguments: { organizationId: organization.id },
     });

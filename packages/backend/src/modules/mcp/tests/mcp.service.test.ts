@@ -1,3 +1,4 @@
+import { ok } from "neverthrow";
 import type { Pool } from "pg";
 import type { McpService } from "../mcp.service";
 import {
@@ -61,12 +62,7 @@ describe("McpService allowlist and consent", () => {
     }
   });
 
-  it("returns none for list-organizations when the allowlist is empty", async () => {
-    await mcp.replaceAllowlist({
-      oauthClientId: MCP_CLIENT_CURSOR,
-      userId: MCP_USER_ID,
-      organizationIds: [],
-    });
+  it("lists no Organizations before this client receives consent", async () => {
     const listed = await mcp.listOrganizations({
       userId: MCP_USER_ID,
       oauthClientId: MCP_CLIENT_CURSOR,
@@ -78,15 +74,11 @@ describe("McpService allowlist and consent", () => {
   });
 
   it("does not treat an invited or soft-deleted Membership as allowlisted", async () => {
-    await mcp.replaceAllowlist({
-      oauthClientId: MCP_CLIENT_CURSOR,
-      userId: MCP_USER_ID,
-      organizationIds: [MCP_ORG_C],
-    });
-    const listed = await mcp.listOrganizations({
-      userId: MCP_USER_ID,
-      oauthClientId: MCP_CLIENT_CURSOR,
-    });
+    const clientUser = { oauthClientId: MCP_CLIENT_CURSOR, userId: MCP_USER_ID };
+    const seeded = await mcp.replaceAllowlist({ ...clientUser, organizationIds: [MCP_ORG_C] });
+    if (seeded.isErr()) throw seeded.error;
+    expect(await mcp.repository.mcp.listOrganizationIds(clientUser)).toEqual(ok([MCP_ORG_C]));
+    const listed = await mcp.listOrganizations(clientUser);
     expect(listed.isOk()).toBe(true);
     if (listed.isOk()) {
       expect(listed.value).toEqual([]);
@@ -113,20 +105,17 @@ describe("McpService allowlist and consent", () => {
   });
 
   it("replaces a consent allowlist with live Memberships only, including empty", async () => {
-    await mcp.replaceConsentAllowlist({
-      oauthClientId: MCP_CLIENT_CURSOR,
-      userId: MCP_USER_ID,
+    const cursor = { oauthClientId: MCP_CLIENT_CURSOR, userId: MCP_USER_ID };
+    const claude = { oauthClientId: MCP_CLIENT_CLAUDE, userId: MCP_USER_ID };
+    const saved = await mcp.replaceConsentAllowlist({
+      ...cursor,
       organizationIds: [MCP_ORG_A, MCP_ORG_C],
     });
-    await mcp.replaceConsentAllowlist({
-      oauthClientId: MCP_CLIENT_CLAUDE,
-      userId: MCP_USER_ID,
-      organizationIds: [MCP_ORG_B],
-    });
-    const cursorList = await mcp.listOrganizations({
-      userId: MCP_USER_ID,
-      oauthClientId: MCP_CLIENT_CURSOR,
-    });
+    if (saved.isErr()) throw saved.error;
+    const other = await mcp.replaceConsentAllowlist({ ...claude, organizationIds: [MCP_ORG_B] });
+    if (other.isErr()) throw other.error;
+    expect(await mcp.repository.mcp.listOrganizationIds(cursor)).toEqual(ok([MCP_ORG_A]));
+    const cursorList = await mcp.listOrganizations(cursor);
     expect(cursorList.isOk()).toBe(true);
     if (cursorList.isOk()) {
       expect(cursorList.value).toEqual([
@@ -134,23 +123,15 @@ describe("McpService allowlist and consent", () => {
       ]);
     }
 
-    await mcp.replaceConsentAllowlist({
-      oauthClientId: MCP_CLIENT_CURSOR,
-      userId: MCP_USER_ID,
-      organizationIds: [],
-    });
-    const emptyList = await mcp.listOrganizations({
-      userId: MCP_USER_ID,
-      oauthClientId: MCP_CLIENT_CURSOR,
-    });
+    const cleared = await mcp.replaceConsentAllowlist({ ...cursor, organizationIds: [] });
+    if (cleared.isErr()) throw cleared.error;
+    expect(await mcp.repository.mcp.listOrganizationIds(cursor)).toEqual(ok([]));
+    const emptyList = await mcp.listOrganizations(cursor);
     expect(emptyList.isOk()).toBe(true);
     if (emptyList.isOk()) {
       expect(emptyList.value).toEqual([]);
     }
-    const claudeList = await mcp.listOrganizations({
-      userId: MCP_USER_ID,
-      oauthClientId: MCP_CLIENT_CLAUDE,
-    });
+    const claudeList = await mcp.listOrganizations(claude);
     expect(claudeList.isOk()).toBe(true);
     if (claudeList.isOk()) {
       expect(claudeList.value).toEqual([

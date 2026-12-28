@@ -1,19 +1,24 @@
 import { type APIRequestContext, expect, type Page, test } from "@playwright/test";
 import {
-  createExpoTrpcClient,
   expectExpoLoginRejected as expectExpoLoginRejectedNative,
   expoLogin as expoLoginNative,
-  expoLogout as expoLogoutNative,
   expoSignUp as expoSignUpNative,
 } from "./expo-helpers";
 import {
   authFetch,
   clearEmails,
   createProvisionedClaimUser,
+  createTrpcClient,
   emailUrl,
+  expectAdditionalMembership,
+  expectBetterAuthInviteForbidden,
+  expectInvalidTokens,
+  expectMembership,
+  expectOtherSessionRevoked,
   findMemberByEmail,
   getUserState,
   latestEmail,
+  logout,
   profiles,
   resetTokenFrom,
   seedOrganizations,
@@ -38,26 +43,35 @@ async function expectAuthOk(response: Awaited<ReturnType<typeof authFetch>>) {
 }
 
 async function inviteOrganizationMember(page: Page, email: string, role: "member" | "admin") {
-  const trpc = await createExpoTrpcClient(page, profile);
+  const trpc = await createTrpcClient(page, profile);
   return trpc.auth.inviteOrganizationMember.mutate({ email, role });
 }
 
 async function listOrganizationMembers(page: Page) {
-  const trpc = await createExpoTrpcClient(page, profile);
+  const trpc = await createTrpcClient(page, profile);
   return trpc.auth.listOrganizationMembers.query();
 }
 
-async function expectBetterAuthInviteForbidden(page: Page, email: string) {
-  const response = await authFetch(page, profile, "/api/auth/organization/invite-member", {
-    method: "POST",
-    body: {
-      organizationId: enterpriseOrgId,
-      email,
-      role: "member",
-    },
+async function addAdminMember(
+  trpc: Awaited<ReturnType<typeof createTrpcClient>>,
+  organizationId: string,
+  email: string
+) {
+  const users = await trpc.auth.searchAdminUsers.query({ q: email, limit: 10 });
+  const user = users.rows.find((row) => row.email === email);
+  expect(user).toBeTruthy();
+
+  await trpc.auth.addAdminOrganizationMember.mutate({
+    organizationId,
+    userId: user?.id ?? "",
+    role: "member",
   });
-  expect(response.ok, `${response.status} ${response.statusText}: ${response.text}`).toBe(false);
-  expect(response.status).toBe(403);
+  const membersAfterAdd = await trpc.auth.listAdminOrganizationMembers.query({
+    organizationId,
+  });
+  const member = membersAfterAdd.members.find((row) => row.user?.email === email);
+  expect(member).toBeTruthy();
+  return member;
 }
 
 test.beforeEach(async ({ request }) => {
@@ -74,17 +88,13 @@ test("signup, verification email, login, protected app, and logout", async ({ pa
   await expoSignUpNative(page, email, password);
   await expect(page.getByTestId("auth-status")).toContainText(/verification email sent/i);
 
-  const verification = await latestEmail(request, profile, {
-    to: email,
-    templateId: "verification",
-  });
-  await request.get(emailUrl(verification));
+  await verifyLatestEmail(request, profile, email, { followRedirects: true });
 
   await expoLoginNative(page, email, password);
   await expect(page.getByText(/editorial posts/i)).toBeVisible();
   await expect(page.getByText(/small blog that protects auth changes/i)).toBeVisible();
 
-  await expoLogoutNative(page);
+  await logout(page);
 });
 
 test("password reset changes credentials through stored email", async ({ page, request }) => {
@@ -133,17 +143,7 @@ test("invalid reset and verification tokens are rejected", async ({ page, reques
       response.url().includes("/api/auth/reset-password") && response.request().method() === "POST"
   );
   await page.getByTestId("reset-password-submit").click();
-  const resetResponse = await resetResponsePromise;
-  expect(
-    resetResponse.ok(),
-    `${resetResponse.status()} ${resetResponse.statusText()}: ${await resetResponse.text()}`
-  ).toBe(false);
-
-  const verificationUrl = new URL(`${profiles[profile].serverUrl}/api/auth/verify-email`);
-  verificationUrl.searchParams.set("token", "invalid-verification-token");
-  verificationUrl.searchParams.set("callbackURL", `${profiles[profile].webUrl}/login`);
-  const verificationResponse = await request.get(verificationUrl.toString(), { maxRedirects: 0 });
-  expect(verificationResponse.ok()).toBe(false);
+  await expectInvalidTokens(await resetResponsePromise, request, profile);
 });
 
 test("duplicate signup with an existing email is rejected", async ({ page, request }) => {
@@ -152,8 +152,18 @@ test("duplicate signup with an existing email is rejected", async ({ page, reque
 
   await createVerifiedExpoAccount(page, request, email, password);
 
+  const before = await getUserState(request, profile, email);
+  const responsePromise = page.waitForResponse(
+    (response) =>
+      response.url().includes("/api/auth/sign-up/email") && response.request().method() === "POST"
+  );
   await expoSignUpNative(page, email, password);
-  await expect(page.getByTestId("auth-status")).toBeVisible();
+  const response = await responsePromise;
+  expect(response.ok(), await response.text()).toBe(true);
+  expect(await response.json()).toMatchObject({ token: null });
+  await expect(page.getByTestId("auth-status")).toContainText(/verification email sent/i);
+  const after = await getUserState(request, profile, email);
+  expect(after.user).toMatchObject({ id: before.user.id, emailVerified: true });
 });
 
 test("organization invite email lets a new user join without creating a separate org", async ({
@@ -179,7 +189,7 @@ test("organization invite email lets a new user join without creating a separate
   });
   expect(emailUrl(invite)).toContain(`/organization/accept-invitation?id=${invited.invitation.id}`);
 
-  await expoLogoutNative(page);
+  await logout(page);
   await page.goto(emailUrl(invite));
   await expect(page).toHaveURL(/\/signup/);
   await page.getByTestId("signup-password").fill("password1234");
@@ -216,26 +226,11 @@ test("organization invite lets an existing user join an additional org", async (
   });
   expect(emailUrl(invite)).toContain("/organization/accept-invitation?id=");
 
-  await expoLogoutNative(page);
+  await logout(page);
   await expoLoginNative(page, email, password);
   await page.goto(emailUrl(invite));
 
-  await expect
-    .poll(async () => {
-      const state = await getUserState(request, profile, email);
-      return state.organizations.length;
-    })
-    .toBe(2);
-
-  const afterInvite = await getUserState(request, profile, email);
-  expect(afterInvite.organizations.map((organization) => organization.id)).toContain(
-    enterpriseOrgId
-  );
-  expect(
-    afterInvite.organizations.find((organization) => organization.id === enterpriseOrgId)?.memberId
-  ).toBe(invited.member.id);
-  expect(afterInvite.latestSession?.activeOrganizationId).toBe(enterpriseOrgId);
-  expect(afterInvite.latestSession?.activeOrganizationMemberId).toBe(invited.member.id);
+  await expectAdditionalMembership(request, profile, email, enterpriseOrgId, invited.member.id);
 });
 
 test("invited membership role change applies before accept", async ({ page, request }) => {
@@ -246,7 +241,7 @@ test("invited membership role change applies before accept", async ({ page, requ
   expect(invited.member.role).toBe("member");
   expect(invited.member.userId).toBeNull();
 
-  const trpc = await createExpoTrpcClient(page, profile);
+  const trpc = await createTrpcClient(page, profile);
   const updated = await trpc.auth.updateMemberRole.mutate({
     memberId: invited.member.id,
     role: "admin",
@@ -270,7 +265,7 @@ test("invited membership role change applies before accept", async ({ page, requ
     to: invitee,
     templateId: "organization-invite",
   });
-  await expoLogoutNative(page);
+  await logout(page);
   await page.goto(emailUrl(invite));
   await expect(page).toHaveURL(/\/signup/);
   await page.getByTestId("signup-password").fill("password1234");
@@ -296,7 +291,7 @@ test("invited membership can be resent, role-updated, canceled, and revived", as
   expect(resent.member.id).toBe(invited.member.id);
   expect(resent.invitation.id).toBe(invited.invitation.id);
 
-  const trpc = await createExpoTrpcClient(page, profile);
+  const trpc = await createTrpcClient(page, profile);
   await trpc.auth.updateMemberRole.mutate({ memberId: invited.member.id, role: "admin" });
   const afterRole = findMemberByEmail(await listOrganizationMembers(page), invitee);
   expect(afterRole?.role).toBe("admin");
@@ -327,33 +322,20 @@ test("live member invite is rejected; remove and leave drop the seat", async ({
     to: email,
     templateId: "organization-invite",
   });
-  await expoLogoutNative(page);
+  await logout(page);
   await expoLoginNative(page, email, password);
   await page.goto(emailUrl(invite));
-  await expect
-    .poll(async () => {
-      const state = await getUserState(request, profile, email);
-      return (
-        state.organizations.find((organization) => organization.id === enterpriseOrgId)?.memberId ??
-        null
-      );
-    })
-    .toBe(invited.member.id);
+  await expectMembership(request, profile, email, enterpriseOrgId, { memberId: invited.member.id });
 
-  await expoLogoutNative(page);
+  await logout(page);
   await expoLoginNative(page, profiles[profile].adminEmail, profiles[profile].adminPassword);
-  const adminTrpc = await createExpoTrpcClient(page, profile);
+  const adminTrpc = await createTrpcClient(page, profile);
   await expect(
     adminTrpc.auth.inviteOrganizationMember.mutate({ email, role: "member" })
   ).rejects.toThrow(/live membership already exists/i);
 
   await adminTrpc.auth.removeOrganizationMember.mutate({ memberId: invited.member.id });
-  await expect
-    .poll(async () => {
-      const state = await getUserState(request, profile, email);
-      return state.organizations.some((organization) => organization.id === enterpriseOrgId);
-    })
-    .toBe(false);
+  await expectMembership(request, profile, email, enterpriseOrgId, null);
 
   const revived = await inviteOrganizationMember(page, email, "member");
   expect(revived.member.id).toBe(invited.member.id);
@@ -362,32 +344,24 @@ test("live member invite is rejected; remove and leave drop the seat", async ({
     to: email,
     templateId: "organization-invite",
   });
-  await expoLogoutNative(page);
+  await logout(page);
   await expoLoginNative(page, email, password);
   await page.goto(emailUrl(reinvite));
-  await expect
-    .poll(async () => {
-      const state = await getUserState(request, profile, email);
-      return (
-        state.organizations.find((organization) => organization.id === enterpriseOrgId)?.memberId ??
-        null
-      );
-    })
-    .toBe(invited.member.id);
+  await expectMembership(request, profile, email, enterpriseOrgId, { memberId: invited.member.id });
 
-  const memberTrpc = await createExpoTrpcClient(page, profile);
+  const memberTrpc = await createTrpcClient(page, profile);
   await memberTrpc.auth.leaveOrganization.mutate();
-  await expect
-    .poll(async () => {
-      const state = await getUserState(request, profile, email);
-      return state.organizations.some((organization) => organization.id === enterpriseOrgId);
-    })
-    .toBe(false);
+  await expectMembership(request, profile, email, enterpriseOrgId, null);
 });
 
 test("Better Auth organization invite HTTP is not a public invite path", async ({ page }) => {
   await expoLoginNative(page, profiles[profile].adminEmail, profiles[profile].adminPassword);
-  await expectBetterAuthInviteForbidden(page, `expo.ba-invite.${Date.now()}@auth-e2e.local`);
+  await expectBetterAuthInviteForbidden(
+    page,
+    profile,
+    enterpriseOrgId,
+    `expo.ba-invite.${Date.now()}@auth-e2e.local`
+  );
 });
 
 test("admin creates, bans, unbans, and authenticates a user", async ({ page, request }) => {
@@ -455,7 +429,7 @@ test("admin creates, bans, unbans, and authenticates a user", async ({ page, req
     })
     .toBe("admin");
 
-  await expoLogoutNative(page);
+  await logout(page);
   const verificationResponse = await request.post(
     `${profiles[profile].serverUrl}/api/auth/send-verification-email`,
     {
@@ -484,56 +458,22 @@ test("admin manages organization members from organization admin", async ({ page
   );
 
   await expoLoginNative(page, profiles[profile].adminEmail, profiles[profile].adminPassword);
-  const trpc = await createExpoTrpcClient(page, profile);
-  const users = await trpc.auth.searchAdminUsers.query({ q: email, limit: 10 });
-  const user = users.rows.find((row) => row.email === email);
-  expect(user).toBeTruthy();
-
-  await trpc.auth.addAdminOrganizationMember.mutate({
-    organizationId: enterpriseOrgId,
-    userId: user?.id ?? "",
-    role: "member",
-  });
-  const membersAfterAdd = await trpc.auth.listAdminOrganizationMembers.query({
-    organizationId: enterpriseOrgId,
-  });
-  const member = membersAfterAdd.members.find((row) => row.user?.email === email);
-  expect(member).toBeTruthy();
-  await expect
-    .poll(async () => {
-      const state = await getUserState(request, profile, email);
-      return (
-        state.organizations.find((organization) => organization.id === enterpriseOrgId)?.role ??
-        null
-      );
-    })
-    .toBe("member");
+  const trpc = await createTrpcClient(page, profile);
+  const member = await addAdminMember(trpc, enterpriseOrgId, email);
+  await expectMembership(request, profile, email, enterpriseOrgId, { role: "member" });
 
   await trpc.auth.updateAdminOrganizationMemberRole.mutate({
     organizationId: enterpriseOrgId,
     memberId: member?.id ?? "",
     role: "admin",
   });
-  await expect
-    .poll(async () => {
-      const state = await getUserState(request, profile, email);
-      return (
-        state.organizations.find((organization) => organization.id === enterpriseOrgId)?.role ??
-        null
-      );
-    })
-    .toBe("admin");
+  await expectMembership(request, profile, email, enterpriseOrgId, { role: "admin" });
 
   await trpc.auth.removeAdminOrganizationMember.mutate({
     organizationId: enterpriseOrgId,
     memberId: member?.id ?? "",
   });
-  await expect
-    .poll(async () => {
-      const state = await getUserState(request, profile, email);
-      return state.organizations.some((organization) => organization.id === enterpriseOrgId);
-    })
-    .toBe(false);
+  await expectMembership(request, profile, email, enterpriseOrgId, null);
 });
 
 test("admin transfers organization ownership to an active member", async ({ page, request }) => {
@@ -543,23 +483,10 @@ test("admin transfers organization ownership to an active member", async ({ page
 
   await createVerifiedExpoAccount(page, request, email, password);
   await expoLoginNative(page, profiles[profile].adminEmail, profiles[profile].adminPassword);
-  const trpc = await createExpoTrpcClient(page, profile);
+  const trpc = await createTrpcClient(page, profile);
   const childOrg = await trpc.auth.createOrganization.mutate({ name: childOrgName });
 
-  const users = await trpc.auth.searchAdminUsers.query({ q: email, limit: 10 });
-  const user = users.rows.find((row) => row.email === email);
-  expect(user).toBeTruthy();
-
-  await trpc.auth.addAdminOrganizationMember.mutate({
-    organizationId: childOrg.id,
-    userId: user?.id ?? "",
-    role: "member",
-  });
-  const membersAfterAdd = await trpc.auth.listAdminOrganizationMembers.query({
-    organizationId: childOrg.id,
-  });
-  const member = membersAfterAdd.members.find((row) => row.user?.email === email);
-  expect(member).toBeTruthy();
+  const member = await addAdminMember(trpc, childOrg.id, email);
 
   const transferred = await trpc.auth.transferOrganizationOwner.mutate({
     organizationId: childOrg.id,
@@ -587,7 +514,7 @@ test("admin organization pagination stays on the selected page", async ({ page, 
   await seedOrganizations(request, profile, { prefix, count: 12 });
 
   await expoLoginNative(page, profiles[profile].adminEmail, profiles[profile].adminPassword);
-  const trpc = await createExpoTrpcClient(page, profile);
+  const trpc = await createTrpcClient(page, profile);
   const firstPage = await trpc.auth.listAdminOrganizations.query({
     q: prefix,
     page: 1,
@@ -624,16 +551,7 @@ test("session management endpoints list and revoke sessions", async ({ page, req
   await createVerifiedExpoAccount(page, request, email, password);
   await expoLoginNative(page, email, password);
 
-  const listResponse = await authFetch(page, profile, "/api/auth/list-sessions");
-  await expectAuthOk(listResponse);
-  expect(Array.isArray(listResponse.json)).toBe(true);
-  expect((listResponse.json as unknown[]).length).toBeGreaterThanOrEqual(1);
-
-  const revokeResponse = await authFetch(page, profile, "/api/auth/revoke-other-sessions", {
-    method: "POST",
-    body: {},
-  });
-  await expectAuthOk(revokeResponse);
+  await expectOtherSessionRevoked(page, request, profile, email, password);
 });
 
 test("Close User refuses login until Admin Restore", async ({ page, request }) => {
@@ -643,13 +561,13 @@ test("Close User refuses login until Admin Restore", async ({ page, request }) =
   await createVerifiedExpoAccount(page, request, email, password);
   await expoLoginNative(page, email, password);
 
-  const userTrpc = await createExpoTrpcClient(page, profile);
+  const userTrpc = await createTrpcClient(page, profile);
   await userTrpc.auth.closeUser.mutate({ email });
 
   await expectExpoLoginRejectedNative(page, email, password);
 
   await expoLoginNative(page, profiles[profile].adminEmail, profiles[profile].adminPassword);
-  const adminTrpc = await createExpoTrpcClient(page, profile);
+  const adminTrpc = await createTrpcClient(page, profile);
   const users = await adminTrpc.auth.searchAdminUsers.query({ q: email, limit: 10 });
   const user = users.rows.find((row) => row.email === email);
   expect(user).toBeTruthy();
@@ -663,7 +581,7 @@ test("admin can create and switch to a child organization from an enterprise org
   request,
 }) => {
   await expoLoginNative(page, profiles[profile].adminEmail, profiles[profile].adminPassword);
-  const trpc = await createExpoTrpcClient(page, profile);
+  const trpc = await createTrpcClient(page, profile);
   const childOrg = await trpc.auth.createOrganization.mutate({
     name: `Expo Child Org ${Date.now()}`,
   });
@@ -682,7 +600,7 @@ test("admin can create and switch to a child organization from an enterprise org
       const state = await getUserState(request, profile, profiles[profile].adminEmail);
       return state.latestSession?.activeOrganizationId ?? null;
     })
-    .not.toBe(enterpriseOrgId);
+    .toBe(childOrg.id);
 });
 
 test("account claim magic link sets real credentials", async ({ page, request }) => {
@@ -693,7 +611,7 @@ test("account claim magic link sets real credentials", async ({ page, request })
   const provisioned = await createProvisionedClaimUser(request, profile, provisionedEmail);
 
   await expoLoginNative(page, profiles[profile].adminEmail, profiles[profile].adminPassword);
-  const trpc = await createExpoTrpcClient(page, profile);
+  const trpc = await createTrpcClient(page, profile);
   const claim = await trpc.auth.createAccountClaimCode.mutate({
     userId: provisioned.user.id,
   });
@@ -702,14 +620,14 @@ test("account claim magic link sets real credentials", async ({ page, request })
     email: claimedEmail,
   });
 
-  await expoLogoutNative(page);
+  await logout(page);
   await page.goto(magicLink.url);
   await expect(page.getByTestId("claim-status")).toContainText(/claim your account/i);
   await page.getByTestId("claim-password").fill(password);
   await page.getByTestId("claim-password-submit").click();
   await expect(page.getByTestId("claim-status")).toContainText(/account claimed/i);
 
-  await expoLogoutNative(page);
+  await logout(page);
   await expoLoginNative(page, claimedEmail, password);
 
   const claimedState = await getUserState(request, profile, claimedEmail);
@@ -728,7 +646,7 @@ test("account claim magic link rejects an email that already belongs to a user",
   const provisioned = await createProvisionedClaimUser(request, profile, provisionedEmail);
 
   await expoLoginNative(page, profiles[profile].adminEmail, profiles[profile].adminPassword);
-  const trpc = await createExpoTrpcClient(page, profile);
+  const trpc = await createTrpcClient(page, profile);
   const claim = await trpc.auth.createAccountClaimCode.mutate({
     userId: provisioned.user.id,
   });
@@ -738,5 +656,5 @@ test("account claim magic link rejects an email that already belongs to a user",
       claimId: claim.id,
       email: profiles[profile].adminEmail,
     })
-  ).rejects.toThrow();
+  ).rejects.toThrow(/email is already in use/i);
 });

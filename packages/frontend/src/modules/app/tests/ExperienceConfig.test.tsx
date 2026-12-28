@@ -3,6 +3,14 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { AppConfigProvider } from "../components/AppConfigProvider";
 import { useAppConfig } from "../hooks/useAppConfig";
 
+const experience = publicExperienceSchema.parse({
+  id: "partner",
+  product: "radar",
+  brand: { name: "Partner Radar" },
+  webOrigin: "https://partner.example.test",
+  apiOrigin: "https://partner.example.test",
+});
+
 function Identity() {
   const config = useAppConfig();
   return (
@@ -13,13 +21,6 @@ function Identity() {
 }
 
 it("renders the selected identity without waiting for authentication", () => {
-  const experience = publicExperienceSchema.parse({
-    id: "partner",
-    product: "radar",
-    brand: { name: "Partner Radar" },
-    webOrigin: "https://partner.example.test",
-    apiOrigin: "https://partner.example.test",
-  });
   expect(
     renderToStaticMarkup(
       <AppConfigProvider config={{ experience }}>
@@ -46,13 +47,6 @@ it("keeps existing single-Experience provider configuration supported", () => {
 });
 
 it("rejects mixed descriptor and singular identity from JavaScript callers", () => {
-  const experience = publicExperienceSchema.parse({
-    id: "partner",
-    product: "radar",
-    brand: { name: "Partner Radar" },
-    webOrigin: "https://partner.example.test",
-    apiOrigin: "https://partner.example.test",
-  });
   // Reflect simulates an untyped consumer at the public component boundary.
   expect(() =>
     Reflect.apply(AppConfigProvider, undefined, [

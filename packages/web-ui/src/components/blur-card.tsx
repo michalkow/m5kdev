@@ -63,15 +63,9 @@ export function BlurCard({
   className,
   link,
 }: BlurCardProps) {
-  // Detect touch device
   const isTouchDevice =
     typeof window !== "undefined" && ("ontouchstart" in window || navigator.maxTouchPoints > 0);
   const [isOpen, setIsOpen] = useState(false);
-
-  // Handler for tap on mobile
-  const handleCardClick = () => {
-    if (isTouchDevice) setIsOpen((open) => !open);
-  };
 
   return (
     <Card
@@ -79,7 +73,7 @@ export function BlurCard({
         "relative overflow-hidden p-0 h-80 w-full flex flex-col justify-start",
         className
       )}
-      onClick={isTouchDevice ? handleCardClick : undefined}
+      onClick={isTouchDevice ? () => setIsOpen((open) => !open) : undefined}
       style={{ touchAction: "manipulation" }}
     >
       <motion.div
@@ -94,7 +88,6 @@ export function BlurCard({
           height: "100%",
         }}
       >
-        {/* Overlay for blur and dim */}
         <motion.div
           variants={{
             rest: { opacity: 0, backdropFilter: "blur(0px)" },
@@ -104,7 +97,6 @@ export function BlurCard({
           className="absolute inset-0 z-10 bg-black/70 pointer-events-none rounded-xl"
           style={{ WebkitBackdropFilter: "blur(8px)" }}
         />
-        {/* Header wrapper */}
         <motion.div
           variants={{
             rest: { height: "5rem" },
@@ -124,8 +116,6 @@ export function BlurCard({
             <div className="flex items-center justify-end pointer-events-auto">{link}</div>
           </div>
         </motion.div>
-        {/* For accessibility, add an invisible img tag */}
-        <img src={image} alt={title} className="invisible w-0 h-0" />
       </motion.div>
     </Card>
   );

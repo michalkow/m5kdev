@@ -70,7 +70,26 @@ jest.mock(
   { virtual: true }
 );
 
-const mockedUseAiChat = useAiChat as unknown as jest.Mock;
+type Chat = ReturnType<typeof useAiChat>;
+
+function stubChat(overrides: Partial<Pick<Chat, "messages" | "status" | "error">> = {}) {
+  jest.mocked(useAiChat).mockReturnValue({
+    id: "thread-1",
+    messages: [],
+    status: "ready",
+    error: undefined,
+    setMessages: jest.fn(),
+    sendMessage: jest.fn(),
+    stop: jest.fn(),
+    regenerate: jest.fn(),
+    resumeStream: jest.fn(),
+    addToolResult: jest.fn(),
+    addToolOutput: jest.fn(),
+    addToolApprovalResponse: jest.fn(),
+    clearError: jest.fn(),
+    ...overrides,
+  });
+}
 
 const userMessage = {
   id: "u1",
@@ -84,7 +103,7 @@ const assistantMessage = {
   parts: [{ type: "text" as const, text: "A **markdown** reply" }],
 };
 
-const assistantWithTools = {
+const assistantWithTools: Chat["messages"][number] = {
   id: "a2",
   role: "assistant" as const,
   parts: [
@@ -107,31 +126,15 @@ const assistantWithTools = {
 };
 
 describe("AiConversation", () => {
-  beforeEach(() => {
-    mockedUseAiChat.mockReturnValue({
-      messages: [],
-      status: "ready",
-      error: undefined,
-      sendMessage: jest.fn(),
-      stop: jest.fn(),
-    });
-  });
+  beforeEach(() => stubChat());
 
-  it("shows the empty state when the Conversation has no turns", () => {
+  it("shows an empty read-only transcript without prompt controls", () => {
     const markup = renderToStaticMarkup(
       <AiConversation threadId="thread-1" agentId="writer">
         <AiConversation.Messages />
       </AiConversation>
     );
     expect(markup).toContain("ai.conversation.empty");
-  });
-
-  it("allows omitting Prompt for a read-only transcript", () => {
-    const markup = renderToStaticMarkup(
-      <AiConversation threadId="thread-1" agentId="writer">
-        <AiConversation.Messages />
-      </AiConversation>
-    );
     expect(markup).not.toContain("ai.conversation.prompt");
     expect(markup).not.toContain("ai.conversation.send");
   });
@@ -143,13 +146,7 @@ describe("AiConversation", () => {
   });
 
   it("renders a user bubble and an assistant markdown row from stub messages", () => {
-    mockedUseAiChat.mockReturnValue({
-      messages: [userMessage, assistantMessage],
-      status: "ready",
-      error: undefined,
-      sendMessage: jest.fn(),
-      stop: jest.fn(),
-    });
+    stubChat({ messages: [userMessage, assistantMessage] });
 
     const markup = renderToStaticMarkup(
       <AiConversation threadId="thread-1" agentId="writer">
@@ -167,13 +164,7 @@ describe("AiConversation", () => {
   });
 
   it("shows a streaming placeholder while waiting for the assistant", () => {
-    mockedUseAiChat.mockReturnValue({
-      messages: [userMessage],
-      status: "submitted",
-      error: undefined,
-      sendMessage: jest.fn(),
-      stop: jest.fn(),
-    });
+    stubChat({ messages: [userMessage], status: "submitted" });
 
     const markup = renderToStaticMarkup(
       <AiConversation threadId="thread-1" agentId="writer">
@@ -184,13 +175,7 @@ describe("AiConversation", () => {
   });
 
   it("shows a stream error", () => {
-    mockedUseAiChat.mockReturnValue({
-      messages: [userMessage],
-      status: "error",
-      error: new Error("stream failed"),
-      sendMessage: jest.fn(),
-      stop: jest.fn(),
-    });
+    stubChat({ messages: [userMessage], status: "error", error: new Error("stream failed") });
 
     const markup = renderToStaticMarkup(
       <AiConversation threadId="thread-1" agentId="writer">
@@ -201,13 +186,7 @@ describe("AiConversation", () => {
   });
 
   it("shows stop while streaming", () => {
-    mockedUseAiChat.mockReturnValue({
-      messages: [userMessage],
-      status: "streaming",
-      error: undefined,
-      sendMessage: jest.fn(),
-      stop: jest.fn(),
-    });
+    stubChat({ messages: [userMessage], status: "streaming" });
 
     const markup = renderToStaticMarkup(
       <AiConversation threadId="thread-1" agentId="writer">
@@ -219,13 +198,7 @@ describe("AiConversation", () => {
   });
 
   it("shows tool parts by default", () => {
-    mockedUseAiChat.mockReturnValue({
-      messages: [userMessage, assistantWithTools],
-      status: "ready",
-      error: undefined,
-      sendMessage: jest.fn(),
-      stop: jest.fn(),
-    });
+    stubChat({ messages: [userMessage, assistantWithTools] });
 
     const markup = renderToStaticMarkup(
       <AiConversation threadId="thread-1" agentId="writer">
@@ -243,13 +216,7 @@ describe("AiConversation", () => {
   });
 
   it("hides all tool parts when showToolCalls is false", () => {
-    mockedUseAiChat.mockReturnValue({
-      messages: [userMessage, assistantWithTools],
-      status: "ready",
-      error: undefined,
-      sendMessage: jest.fn(),
-      stop: jest.fn(),
-    });
+    stubChat({ messages: [userMessage, assistantWithTools] });
 
     const markup = renderToStaticMarkup(
       <AiConversation threadId="thread-1" agentId="writer" showToolCalls={false}>
@@ -263,13 +230,7 @@ describe("AiConversation", () => {
   });
 
   it("allowlists tool names when showToolCalls is a string array", () => {
-    mockedUseAiChat.mockReturnValue({
-      messages: [userMessage, assistantWithTools],
-      status: "ready",
-      error: undefined,
-      sendMessage: jest.fn(),
-      stop: jest.fn(),
-    });
+    stubChat({ messages: [userMessage, assistantWithTools] });
 
     const markup = renderToStaticMarkup(
       <AiConversation threadId="thread-1" agentId="writer" showToolCalls={["search"]}>

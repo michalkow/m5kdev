@@ -1,7 +1,7 @@
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { collectTemplateFiles, copyTemplateDirectory } from "../fs";
+import { copyTemplateDirectory } from "../fs";
 import { ensureNamedImport, transformTypeScript } from "../migrations/ast";
 import type { MigrationDefinition } from "../migrations/types";
 import { getTemplateRoot } from "../paths";
@@ -65,9 +65,8 @@ async function fixture(tempRoot: string, baseOptions: { catalogVersion: string; 
   const baseRoot = path.join(tempRoot, "base");
   const repoRoot = path.join(tempRoot, "repo");
   const manifest = await makeTemplate(baseRoot, baseOptions);
-  const rendered = await collectTemplateFiles(baseRoot, context);
   await fs.mkdir(repoRoot, { recursive: true });
-  await copyTemplateDirectory(baseRoot, repoRoot, context);
+  const rendered = await copyTemplateDirectory(baseRoot, repoRoot, context);
   const state = createManagedState({
     templateVersion: "0.31.0",
     enabledFeatures: new Set(),
@@ -80,6 +79,19 @@ async function fixture(tempRoot: string, baseOptions: { catalogVersion: string; 
     getTemplateRoot: async () => ({ root: baseRoot, cleanup: async () => undefined }),
   };
   return { baseProvider, baseRoot, repoRoot, state };
+}
+
+async function upgradeFixture(tempRoot: string) {
+  const setup = await fixture(tempRoot, {
+    catalogVersion: "1.0.0",
+    source: "export const value = 1;\n",
+  });
+  const targetRoot = path.join(tempRoot, "target");
+  await makeTemplate(targetRoot, {
+    catalogVersion: "2.0.0",
+    source: "export const value = 2;\n",
+  });
+  return { setup, targetRoot };
 }
 
 async function snapshot(root: string): Promise<Record<string, string>> {
@@ -172,14 +184,14 @@ describe("managed update", () => {
         enabledFeatures,
         excludePrefixes: getExcludedFeaturePaths(manifest, enabledFeatures),
       };
-      await copyTemplateDirectory(baseRoot, repoRoot, context, options);
+      const renderedFiles = await copyTemplateDirectory(baseRoot, repoRoot, context, options);
       await writeManagedState(
         repoRoot,
         createManagedState({
           templateVersion: "0.45.2",
           enabledFeatures,
           context,
-          renderedFiles: await collectTemplateFiles(baseRoot, context, options),
+          renderedFiles,
           manifest,
         })
       );
@@ -230,15 +242,7 @@ describe("managed update", () => {
   );
 
   it("performs a complete dry-run with zero writes", async () => {
-    const setup = await fixture(tempRoot, {
-      catalogVersion: "1.0.0",
-      source: "export const value = 1;\n",
-    });
-    const targetRoot = path.join(tempRoot, "target");
-    await makeTemplate(targetRoot, {
-      catalogVersion: "2.0.0",
-      source: "export const value = 2;\n",
-    });
+    const { setup, targetRoot } = await upgradeFixture(tempRoot);
     const before = await snapshot(setup.repoRoot);
     const result = await updateManagedRepo({
       repoRoot: setup.repoRoot,
@@ -263,15 +267,7 @@ describe("managed update", () => {
   });
 
   it("reports a failed install as blocked after applying sources rather than claiming success", async () => {
-    const setup = await fixture(tempRoot, {
-      catalogVersion: "1.0.0",
-      source: "export const value = 1;\n",
-    });
-    const targetRoot = path.join(tempRoot, "target");
-    await makeTemplate(targetRoot, {
-      catalogVersion: "2.0.0",
-      source: "export const value = 2;\n",
-    });
+    const { setup, targetRoot } = await upgradeFixture(tempRoot);
     const result = await updateManagedRepo({
       repoRoot: setup.repoRoot,
       dryRun: false,
@@ -297,15 +293,7 @@ describe("managed update", () => {
   });
 
   it("blocks unsafe preflight paths before writing or installing", async () => {
-    const setup = await fixture(tempRoot, {
-      catalogVersion: "1.0.0",
-      source: "export const value = 1;\n",
-    });
-    const targetRoot = path.join(tempRoot, "target");
-    await makeTemplate(targetRoot, {
-      catalogVersion: "2.0.0",
-      source: "export const value = 2;\n",
-    });
+    const { setup, targetRoot } = await upgradeFixture(tempRoot);
     const outside = path.join(tempRoot, "outside.ts");
     await fs.writeFile(outside, "external source\n");
     await fs.rm(path.join(setup.repoRoot, "source.ts"));
@@ -335,15 +323,7 @@ describe("managed update", () => {
   });
 
   it("reports missing workspace metadata as a preflight blocker without advancing sources", async () => {
-    const setup = await fixture(tempRoot, {
-      catalogVersion: "1.0.0",
-      source: "export const value = 1;\n",
-    });
-    const targetRoot = path.join(tempRoot, "target");
-    await makeTemplate(targetRoot, {
-      catalogVersion: "2.0.0",
-      source: "export const value = 2;\n",
-    });
+    const { setup, targetRoot } = await upgradeFixture(tempRoot);
     await fs.rm(path.join(setup.repoRoot, "pnpm-workspace.yaml"));
     const before = await snapshot(setup.repoRoot);
     const install = jest.fn(async () => undefined);
@@ -371,15 +351,7 @@ describe("managed update", () => {
   it.each([true, false])(
     "keeps missing Git as evidence while allowing only dry-run planning (dry-run: %s)",
     async (dryRun) => {
-      const setup = await fixture(tempRoot, {
-        catalogVersion: "1.0.0",
-        source: "export const value = 1;\n",
-      });
-      const targetRoot = path.join(tempRoot, "target");
-      await makeTemplate(targetRoot, {
-        catalogVersion: "2.0.0",
-        source: "export const value = 2;\n",
-      });
+      const { setup, targetRoot } = await upgradeFixture(tempRoot);
       const commands = path.join(tempRoot, "commands");
       await fs.mkdir(commands);
       await fs.writeFile(
@@ -422,15 +394,7 @@ describe("managed update", () => {
   );
 
   it("reports a dry-run merge as blocked when Git is unavailable instead of throwing", async () => {
-    const setup = await fixture(tempRoot, {
-      catalogVersion: "1.0.0",
-      source: "export const value = 1;\n",
-    });
-    const targetRoot = path.join(tempRoot, "target");
-    await makeTemplate(targetRoot, {
-      catalogVersion: "2.0.0",
-      source: "export const value = 2;\n",
-    });
+    const { setup, targetRoot } = await upgradeFixture(tempRoot);
     await fs.appendFile(path.join(setup.repoRoot, "source.ts"), "// App customization\n");
     const commands = path.join(tempRoot, "commands");
     await fs.mkdir(commands);
@@ -528,7 +492,10 @@ describe("managed update", () => {
     }
   );
 
-  it("applies a fixture migration, validates it, and records its ID", async () => {
+  it.each([
+    { library: "fixture-lib", outcome: "applies and records" },
+    { library: "wrong-lib", outcome: "blocks" },
+  ])("$outcome a migration that imports from $library", async ({ library }) => {
     const setup = await fixture(tempRoot, {
       catalogVersion: "1.0.0",
       source: "export const value = 1;\n",
@@ -538,6 +505,7 @@ describe("managed update", () => {
       catalogVersion: "1.0.0",
       source: "export const value = 1;\n",
     });
+    const before = await snapshot(setup.repoRoot);
     const migration: MigrationDefinition = {
       id: "fixture-add-import",
       targetVersion: "0.32.0",
@@ -549,7 +517,7 @@ describe("managed update", () => {
           kind: "modify",
           path: "source.ts",
           content: Buffer.from(
-            transformTypeScript(source, "source.ts", ensureNamedImport("fixture-lib", "helper"))
+            transformTypeScript(source, "source.ts", ensureNamedImport(library, "helper"))
           ),
           reason: "Fixture AST migration",
         });
@@ -575,8 +543,17 @@ describe("managed update", () => {
       registry: [migration],
       assertClean: async () => undefined,
     });
-    expect(result.applied).toBe(true);
     expect(result.migrations).toEqual([migration.id]);
+    if (library === "wrong-lib") {
+      expect(result.applied).toBe(false);
+      expect(result.conflicts).toContainEqual({
+        path: "source.ts",
+        reason: "[FIXTURE_IMPORT_MISSING] Fixture import validation.",
+      });
+      expect(await snapshot(setup.repoRoot)).toEqual(before);
+      return;
+    }
+    expect(result.applied).toBe(true);
     expect(await fs.readFile(path.join(setup.repoRoot, "source.ts"), "utf8")).toContain(
       "fixture-lib"
     );

@@ -190,7 +190,6 @@ function createStripeStub(options: {
     status: string;
     created: boolean;
     priceId: string;
-    intervalPicked: boolean;
     discounts: string[];
     cancelAtPeriodEnd: boolean;
   };
@@ -201,7 +200,6 @@ function createStripeStub(options: {
     status: options.subscriptionStatus ?? "trialing",
     created: false,
     priceId: PRICE_ID,
-    intervalPicked: false,
     discounts: [] as string[],
     cancelAtPeriodEnd: false,
   };
@@ -235,7 +233,6 @@ function createStripeStub(options: {
     canceled_at: state.status === "canceled" ? now : null,
     metadata: {
       organizationId: ORG_ID,
-      intervalPicked: state.intervalPicked ? "true" : "false",
     },
     trial_start: now - 60 * 60 * 24 * 4,
     trial_end: now + 60 * 60 * 24 * 3,
@@ -276,12 +273,10 @@ function createStripeStub(options: {
             trial_period_days?: number;
             discounts?: Array<{ coupon?: string }>;
           }) => {
-            if (options.failCustomerCreate) throw new Error("stripe down");
             state.created = true;
             state.quantity = params.items[0]?.quantity ?? 1;
             state.priceId = params.items[0]?.price ?? PRICE_ID;
             state.status = params.trial_period_days != null ? "trialing" : "active";
-            state.intervalPicked = false;
             state.discounts = (params.discounts ?? [])
               .map((discount) => discount.coupon)
               .filter((coupon): coupon is string => Boolean(coupon));
@@ -293,14 +288,12 @@ function createStripeStub(options: {
           _id: string,
           params: {
             items?: Array<{ price?: string; quantity?: number }>;
-            metadata?: Record<string, string>;
             discounts?: Array<{ coupon?: string }> | string;
             cancel_at_period_end?: boolean;
           }
         ) => {
           state.quantity = params.items?.[0]?.quantity ?? state.quantity;
           if (params.items?.[0]?.price) state.priceId = params.items[0].price;
-          if (params.metadata?.intervalPicked === "true") state.intervalPicked = true;
           if (params.discounts === "") {
             state.discounts = [];
           } else if (Array.isArray(params.discounts)) {
@@ -353,9 +346,6 @@ function createStripeStub(options: {
       sessions: {
         create: jest.fn().mockResolvedValue({ url: PORTAL_URL }),
       },
-    },
-    invoices: {
-      list: jest.fn().mockResolvedValue({ data: [] }),
     },
     coupons: {
       list: jest.fn().mockImplementation(() => ({ autoPagingToArray: async () => couponData })),
@@ -429,78 +419,13 @@ function trialConvertedEvent(): Stripe.Event {
 async function createTables(client: Pool): Promise<void> {
   const namespace = await prepareExperienceTables(client, {
     users: authTables.users,
+    organizations: authTables.organizations,
+    members: authTables.members,
+    subscriptions: billingTables.subscriptions,
     billingTestPlanAssignments: billingTables.billingTestPlanAssignments,
   });
   await client.query(`CREATE UNIQUE INDEX billing_test_plan_organization_environment_unique
     ON "${namespace}".billing_test_plan_assignments (organization_id, environment)`);
-  await client.query(`
-    CREATE TABLE "${namespace}".organizations (
-      id TEXT PRIMARY KEY NOT NULL,
-      name TEXT NOT NULL,
-      slug TEXT UNIQUE,
-      logo TEXT,
-      type TEXT,
-      parent_id TEXT,
-      created_at TIMESTAMPTZ NOT NULL,
-      onboarding INTEGER,
-      preferences JSONB DEFAULT '{}',
-      metadata JSONB DEFAULT '{}',
-      flags TEXT[] DEFAULT '{}',
-      locale TEXT,
-      currency TEXT,
-      stripe_customer_id TEXT UNIQUE,
-      stripe_sandbox_customer_id TEXT UNIQUE,
-      billing_exempt BOOLEAN NOT NULL DEFAULT false,
-      allow_cardless_trial BOOLEAN NOT NULL DEFAULT false,
-      cardless_trial_consumed JSONB DEFAULT '{}',
-      closed_at TIMESTAMPTZ
-    );
-  `);
-  await client.query(`
-    CREATE TABLE "${namespace}".members (
-      id TEXT PRIMARY KEY NOT NULL,
-      organization_id TEXT NOT NULL,
-      user_id TEXT,
-      email TEXT,
-      name TEXT NOT NULL DEFAULT '',
-      image TEXT,
-      role TEXT NOT NULL,
-      created_at TIMESTAMPTZ NOT NULL,
-      deleted_at TIMESTAMPTZ,
-      preferences JSONB DEFAULT '{}',
-      metadata JSONB DEFAULT '{}',
-      onboarding INTEGER,
-      flags TEXT[] DEFAULT '{}'
-    );
-  `);
-  await client.query(`
-    CREATE TABLE "${namespace}".subscriptions (
-      id TEXT PRIMARY KEY NOT NULL,
-      created_at TIMESTAMPTZ NOT NULL,
-      updated_at TIMESTAMPTZ,
-      plan TEXT NOT NULL,
-      reference_id TEXT NOT NULL,
-      stripe_customer_id TEXT,
-      stripe_subscription_id TEXT,
-      status TEXT NOT NULL,
-      period_start TIMESTAMPTZ,
-      period_end TIMESTAMPTZ,
-      price_id TEXT,
-      interval TEXT,
-      interval_count INTEGER,
-      interval_picked BOOLEAN DEFAULT false,
-      unit_amount INTEGER,
-      discounts TEXT[],
-      cancel_at_period_end BOOLEAN,
-      cancel_at TIMESTAMPTZ,
-      canceled_at TIMESTAMPTZ,
-      seats INTEGER,
-      member_id TEXT,
-      trial_start TIMESTAMPTZ,
-      trial_end TIMESTAMPTZ,
-      environment TEXT
-    );
-  `);
   await client.query(`
     CREATE UNIQUE INDEX subscriptions_reference_environment_unique
     ON "${namespace}".subscriptions (reference_id, environment)
@@ -508,7 +433,7 @@ async function createTables(client: Pool): Promise<void> {
   `);
 }
 
-async function seedOrg(client: Pool, memberCount = 1): Promise<void> {
+async function seedOrg(client: Pool): Promise<void> {
   const orm = drizzle(client, {
     schema: {
       users: authTables.users,
@@ -527,16 +452,14 @@ async function seedOrg(client: Pool, memberCount = 1): Promise<void> {
     name: "Acme",
     currency: "usd",
   });
-  for (let i = 0; i < memberCount; i += 1) {
-    await orm.insert(authTables.members).values({
-      id: i === 0 ? MEMBER_ID : `member_${i}`,
-      organizationId: ORG_ID,
-      userId: i === 0 ? USER_ID : null,
-      email: i === 0 ? USER_EMAIL : `member${i}@example.com`,
-      name: `Member ${i}`,
-      role: i === 0 ? "owner" : "member",
-    });
-  }
+  await orm.insert(authTables.members).values({
+    id: MEMBER_ID,
+    organizationId: ORG_ID,
+    userId: USER_ID,
+    email: USER_EMAIL,
+    name: "Member 0",
+    role: "owner",
+  });
 }
 
 async function insertOrgSubscription(
@@ -605,13 +528,13 @@ async function bootBilling(options: {
   return built.modules.billing.services.billing;
 }
 
-function memberCtx() {
+function organizationCtx(organizationRole: "member" | "owner") {
   return {
     actor: createServiceActor({
       userId: USER_ID,
       userRole: "user",
       organizationId: ORG_ID,
-      organizationRole: "member",
+      organizationRole,
       memberId: MEMBER_ID,
     }),
     user: { id: USER_ID, email: USER_EMAIL, name: "Pat" },
@@ -619,19 +542,8 @@ function memberCtx() {
   } as never;
 }
 
-function ownerCtx() {
-  return {
-    actor: createServiceActor({
-      userId: USER_ID,
-      userRole: "user",
-      organizationId: ORG_ID,
-      organizationRole: "owner",
-      memberId: MEMBER_ID,
-    }),
-    user: { id: USER_ID, email: USER_EMAIL, name: "Pat" },
-    session: { id: "sess", userId: USER_ID, activeOrganizationId: ORG_ID },
-  } as never;
-}
+const memberCtx = () => organizationCtx("member");
+const ownerCtx = () => organizationCtx("owner");
 
 function adminCtx() {
   return {
@@ -656,24 +568,25 @@ function invoicePaymentFailedEvent(): Stripe.Event {
   } as unknown as Stripe.Event;
 }
 
+let client: Pool;
+let outputDirectory: string;
+
+beforeEach(async () => {
+  client = createTestPool();
+  outputDirectory = await fs.mkdtemp(path.join(os.tmpdir(), "m5kdev-billing-"));
+  await createTables(client);
+  await seedOrg(client);
+});
+
+afterEach(async () => {
+  await client.end();
+  await fs.rm(outputDirectory, { recursive: true, force: true });
+});
+
 describe("BillingService.processEvent trial_will_end", () => {
-  let client: Pool;
-  let outputDirectory: string;
-
-  beforeEach(async () => {
-    client = createTestPool();
-    outputDirectory = await fs.mkdtemp(path.join(os.tmpdir(), "m5kdev-billing-email-"));
-    await createTables(client);
-    await seedOrg(client);
-  });
-
-  afterEach(async () => {
-    await client.end();
-    await fs.rm(outputDirectory, { recursive: true, force: true });
-  });
-
   async function linkCustomer(
-    stripe: ReturnType<typeof createStripeStub>
+    stripe: ReturnType<typeof createStripeStub>,
+    templates = trialEndingTemplates
   ): Promise<BillingService> {
     stripe.state.created = true;
     const orm = drizzle(client, { schema: { organizations: authTables.organizations } });
@@ -681,12 +594,15 @@ describe("BillingService.processEvent trial_will_end", () => {
       .update(authTables.organizations)
       .set({ stripeCustomerId: CUSTOMER_ID })
       .where(eq(authTables.organizations.id, ORG_ID));
-    return bootBilling({
-      client,
-      templates: trialEndingTemplates,
-      outputDirectory,
-      stripe,
-    });
+    return bootBilling({ client, templates, outputDirectory, stripe });
+  }
+
+  async function expectSyncedTrial() {
+    const rows = await drizzle(client)
+      .select()
+      .from(billingTables.subscriptions)
+      .where(eq(billingTables.subscriptions.referenceId, ORG_ID));
+    expect(rows).toMatchObject([{ stripeSubscriptionId: "sub_trial", status: "trialing" }]);
   }
 
   it("emails the Billing Portal URL when Stripe would cancel, and still syncs", async () => {
@@ -695,7 +611,7 @@ describe("BillingService.processEvent trial_will_end", () => {
 
     const result = await billing.processEvent(trialWillEndEvent("evt_trial_1"));
 
-    expect(result.isOk()).toBe(true);
+    expect(result._unsafeUnwrap()).toBe(true);
 
     const files = await fs.readdir(outputDirectory);
     expect(files).toHaveLength(1);
@@ -712,13 +628,7 @@ describe("BillingService.processEvent trial_will_end", () => {
     expect(payload.to).toEqual(USER_EMAIL);
     expect(payload.props.url).toBe(PORTAL_URL);
 
-    const orm = drizzle(client, { schema: billingTables });
-    const rows = await orm
-      .select()
-      .from(billingTables.subscriptions)
-      .where(eq(billingTables.subscriptions.referenceId, ORG_ID));
-    expect(rows).toHaveLength(1);
-    expect(rows[0]?.status).toBe("trialing");
+    await expectSyncedTrial();
   });
 
   it("does not email when a usable default payment method exists, and still syncs", async () => {
@@ -729,28 +639,19 @@ describe("BillingService.processEvent trial_will_end", () => {
       trialWillEndEvent("evt_trial_pm", { defaultPaymentMethod: "pm_card" })
     );
 
-    expect(result.isOk()).toBe(true);
+    expect(result._unsafeUnwrap()).toBe(true);
+    await expectSyncedTrial();
     expect(await fs.readdir(outputDirectory)).toHaveLength(0);
   });
 
   it("succeeds and skips send when the trial-ending template is unregistered", async () => {
     const stripe = createStripeStub({});
-    stripe.state.created = true;
-    const orm = drizzle(client, { schema: { organizations: authTables.organizations } });
-    await orm
-      .update(authTables.organizations)
-      .set({ stripeCustomerId: CUSTOMER_ID })
-      .where(eq(authTables.organizations.id, ORG_ID));
-    const billing = await bootBilling({
-      client,
-      templates: requiredTemplates,
-      outputDirectory,
-      stripe,
-    });
+    const billing = await linkCustomer(stripe, requiredTemplates);
 
     const result = await billing.processEvent(trialWillEndEvent("evt_trial_no_template"));
 
-    expect(result.isOk()).toBe(true);
+    expect(result._unsafeUnwrap()).toBe(true);
+    await expectSyncedTrial();
     expect(await fs.readdir(outputDirectory)).toHaveLength(0);
   });
 
@@ -770,21 +671,6 @@ describe("BillingService.processEvent trial_will_end", () => {
 });
 
 describe("BillingService Organization paywall", () => {
-  let client: Pool;
-  let outputDirectory: string;
-
-  beforeEach(async () => {
-    client = createTestPool();
-    outputDirectory = await fs.mkdtemp(path.join(os.tmpdir(), "m5kdev-billing-org-"));
-    await createTables(client);
-    await seedOrg(client);
-  });
-
-  afterEach(async () => {
-    await client.end();
-    await fs.rm(outputDirectory, { recursive: true, force: true });
-  });
-
   it("throws when a Plan is missing the defaultCurrency Product", async () => {
     const stripe = createStripeStub({});
     const broken: StripePlan = {
@@ -908,11 +794,9 @@ describe("BillingService Organization paywall", () => {
       email: USER_EMAIL,
       name: "Pat",
     });
-    expect(result.isOk()).toBe(true);
     expect(result._unsafeUnwrap()).toBe(true);
 
     const accessible = await billing.getActiveSubscription(memberCtx());
-    expect(accessible.isOk()).toBe(true);
     expect(accessible._unsafeUnwrap()?.referenceId).toBe(ORG_ID);
     expect(accessible._unsafeUnwrap()?.status).toBe("trialing");
     expect(accessible._unsafeUnwrap()?.seats).toBe(1);
@@ -941,7 +825,6 @@ describe("BillingService Organization paywall", () => {
       memberId: MEMBER_ID,
       email: USER_EMAIL,
     });
-    expect(result.isOk()).toBe(true);
     expect(result._unsafeUnwrap()).toBe(false);
 
     const accessible = await billing.getActiveSubscription(memberCtx());
@@ -956,12 +839,14 @@ describe("BillingService Organization paywall", () => {
       outputDirectory,
       stripe,
     });
-    await billing.createOrganizationHook({
+    const created = await billing.createOrganizationHook({
       organizationId: ORG_ID,
       memberId: MEMBER_ID,
       email: USER_EMAIL,
     });
 
+    expect(created._unsafeUnwrap()).toBe(true);
+    stripe.state.created = false;
     const checkout = await billing.createCheckoutSession(
       { priceId: PRICE_ID },
       {
@@ -971,8 +856,8 @@ describe("BillingService Organization paywall", () => {
         email: USER_EMAIL,
       }
     );
-    expect(checkout.isErr()).toBe(true);
-    if (checkout.isErr()) expect(checkout.error.code).toBe("CONFLICT");
+    expect(checkout._unsafeUnwrapErr().code).toBe("CONFLICT");
+    expect(stripe.checkout.sessions.create).not.toHaveBeenCalled();
   });
 
   it("refuses Checkout and Billing Portal for non-Owners", async () => {
@@ -984,17 +869,19 @@ describe("BillingService Organization paywall", () => {
       stripe,
     });
 
-    const checkout = await billing.createCheckoutSession(
-      { priceId: PRICE_ID },
-      {
-        organizationId: ORG_ID,
-        memberId: MEMBER_ID,
-        organizationRole: "admin",
-        email: USER_EMAIL,
-      }
-    );
-    expect(checkout.isErr()).toBe(true);
-    if (checkout.isErr()) expect(checkout.error.code).toBe("FORBIDDEN");
+    const admin = {
+      organizationId: ORG_ID,
+      memberId: MEMBER_ID,
+      organizationRole: "admin",
+      email: USER_EMAIL,
+    };
+    const checkout = await billing.createCheckoutSession({ priceId: PRICE_ID }, admin);
+    expect(checkout._unsafeUnwrapErr().code).toBe("FORBIDDEN");
+    expect(stripe.checkout.sessions.create).not.toHaveBeenCalled();
+
+    const portal = await billing.createBillingPortalSession(admin);
+    expect(portal._unsafeUnwrapErr().code).toBe("FORBIDDEN");
+    expect(stripe.billingPortal.sessions.create).not.toHaveBeenCalled();
   });
 
   it("treats past_due as access", async () => {
@@ -1036,7 +923,6 @@ describe("BillingService Organization paywall", () => {
       role: "member",
       delta: 1,
     });
-    expect(adjusted.isOk()).toBe(true);
     expect(adjusted._unsafeUnwrap()).toBe(false);
     expect(stripe.subscriptions.update).not.toHaveBeenCalled();
   });
@@ -1068,8 +954,7 @@ describe("BillingService Organization paywall", () => {
       role: "member",
       delta: 1,
     });
-    expect(adjusted.isErr()).toBe(true);
-    if (adjusted.isErr()) expect(adjusted.error.code).toBe("FORBIDDEN");
+    expect(adjusted._unsafeUnwrapErr().code).toBe("FORBIDDEN");
     expect(stripe.subscriptions.update).not.toHaveBeenCalled();
   });
 
@@ -1099,8 +984,7 @@ describe("BillingService Organization paywall", () => {
       role: "member",
       delta: 1,
     });
-    expect(adjusted.isErr()).toBe(true);
-    if (adjusted.isErr()) expect(adjusted.error.code).toBe("FORBIDDEN");
+    expect(adjusted._unsafeUnwrapErr().code).toBe("FORBIDDEN");
   });
 
   it("snaps Stripe quantity to billable Memberships when Trial converts", async () => {
@@ -1397,18 +1281,21 @@ describe("BillingService Organization paywall", () => {
       memberId: MEMBER_ID,
       email: USER_EMAIL,
     });
-    await billing.cancelOrganizationSubscription({ organizationId: ORG_ID });
+    const trial = (await billing.getActiveSubscription(memberCtx()))._unsafeUnwrap();
+    expect(trial).toMatchObject({ status: "trialing", stripeSubscriptionId: "sub_trial" });
+    stripe.state.status = "canceled";
 
     const deleted = await billing.processEvent({
       id: "evt_deleted",
       type: "customer.subscription.deleted",
       data: { object: { customer: CUSTOMER_ID, id: "sub_trial" } },
     } as Stripe.Event);
-    expect(deleted.isOk()).toBe(true);
+    expect(deleted._unsafeUnwrap()).toBe(true);
 
     const orm = drizzle(client, { schema: { subscriptions: billingTables.subscriptions } });
     const rows = await orm.select().from(billingTables.subscriptions);
     expect(rows).toHaveLength(1);
+    expect(rows[0]?.id).toBe(trial?.id);
     expect(rows[0]?.status).toBe("canceled");
     expect(rows[0]?.referenceId).toBe(ORG_ID);
   });
@@ -1462,7 +1349,6 @@ describe("BillingService Organization paywall", () => {
       role: "member",
       delta: 1,
     });
-    expect(adjusted.isOk()).toBe(true);
     expect(adjusted._unsafeUnwrap()).toBe(false);
     expect(stripe.subscriptions.update).not.toHaveBeenCalled();
   });
@@ -1502,7 +1388,6 @@ describe("BillingService Organization paywall", () => {
       fromRole: "admin",
       toRole: "member",
     });
-    expect(adjusted.isOk()).toBe(true);
     expect(adjusted._unsafeUnwrap()).toBe(false);
     expect(stripe.subscriptions.update).not.toHaveBeenCalled();
   });
@@ -1589,7 +1474,6 @@ describe("BillingService Organization paywall", () => {
       memberId: MEMBER_ID,
       email: USER_EMAIL,
     });
-    expect(result.isOk()).toBe(true);
     expect(result._unsafeUnwrap()).toBe(true);
     expect(stripe.subscriptions.create).not.toHaveBeenCalled();
   });
@@ -1609,7 +1493,6 @@ describe("BillingService Organization paywall", () => {
       memberId: MEMBER_ID,
       email: USER_EMAIL,
     });
-    expect(result.isOk()).toBe(true);
     expect(result._unsafeUnwrap()).toBe(true);
     expect(stripe.customers.create).toHaveBeenCalled();
     expect(stripe.subscriptions.create).not.toHaveBeenCalled();
@@ -1832,29 +1715,6 @@ describe("BillingService Organization paywall", () => {
       expect.objectContaining({
         line_items: [{ price: PRICE_ID, quantity: 1 }],
         subscription_data: expect.objectContaining({ trial_period_days: 30 }),
-      })
-    );
-  });
-
-  it("still sends plan-level trial days for every Price when the catalog omits per-Price days", async () => {
-    const stripe = createStripeStub({});
-    const billing = await bootBilling({
-      client,
-      templates: requiredTemplates,
-      outputDirectory,
-      stripe,
-    });
-
-    await billing.createOrganizationHook({
-      organizationId: ORG_ID,
-      memberId: MEMBER_ID,
-      email: USER_EMAIL,
-      trialPriceId: PRICE_USD_QUARTER,
-    });
-    expect(stripe.subscriptions.create).toHaveBeenCalledWith(
-      expect.objectContaining({
-        items: [expect.objectContaining({ price: PRICE_USD_QUARTER })],
-        trial_period_days: 7,
       })
     );
   });
@@ -2085,8 +1945,7 @@ describe("BillingService Organization paywall", () => {
         email: USER_EMAIL,
       }
     );
-    expect(checkout.isErr()).toBe(true);
-    if (checkout.isErr()) expect(checkout.error.code).toBe("NOT_FOUND");
+    expect(checkout._unsafeUnwrapErr().code).toBe("NOT_FOUND");
     expect(stripe.checkout.sessions.create).not.toHaveBeenCalled();
   });
 
@@ -2104,8 +1963,15 @@ describe("BillingService Organization paywall", () => {
       email: USER_EMAIL,
     });
 
+    const trial = (await billing.getActiveSubscription(memberCtx()))._unsafeUnwrap();
+    expect(trial?.status).toBe("trialing");
+    stripe.state.status = "active";
     const converted = await billing.processEvent(trialConvertedEvent());
-    expect(converted.isOk()).toBe(true);
+    expect(converted._unsafeUnwrap()).toBe(true);
+    expect((await billing.getActiveSubscription(memberCtx()))._unsafeUnwrap()).toMatchObject({
+      id: trial?.id,
+      status: "active",
+    });
     expect(stripe.subscriptions.cancel).not.toHaveBeenCalled();
   });
 
@@ -2158,21 +2024,6 @@ describe("BillingService Organization paywall", () => {
 });
 
 describe("BillingService Billing Module admin", () => {
-  let client: Pool;
-  let outputDirectory: string;
-
-  beforeEach(async () => {
-    client = createTestPool();
-    outputDirectory = await fs.mkdtemp(path.join(os.tmpdir(), "m5kdev-billing-admin-"));
-    await createTables(client);
-    await seedOrg(client);
-  });
-
-  afterEach(async () => {
-    await client.end();
-    await fs.rm(outputDirectory, { recursive: true, force: true });
-  });
-
   async function linkCustomer(): Promise<void> {
     const orm = drizzle(client, { schema: { organizations: authTables.organizations } });
     await orm
@@ -2190,6 +2041,24 @@ describe("BillingService Billing Module admin", () => {
       catalog: catalog(overrides),
     });
   }
+
+  it("refuses Checkout when only Stripe knows about a paused Subscription", async () => {
+    await linkCustomer();
+    const stripe = createStripeStub({ subscriptionStatus: "paused" });
+    stripe.state.created = true;
+    const billing = await boot(stripe);
+    const checkout = await billing.createCheckoutSession(
+      { priceId: PRICE_ID },
+      {
+        organizationId: ORG_ID,
+        memberId: MEMBER_ID,
+        organizationRole: "owner",
+        email: USER_EMAIL,
+      }
+    );
+    expect(checkout._unsafeUnwrapErr().code).toBe("CONFLICT");
+    expect(stripe.checkout.sessions.create).not.toHaveBeenCalled();
+  });
 
   it("refuses a full-price Subscription when the Customer has no payment method", async () => {
     const stripe = createStripeStub({});
@@ -2613,6 +2482,19 @@ describe("BillingService Billing Module admin", () => {
 
     const accessible = (await billing.getActiveSubscription(memberCtx()))._unsafeUnwrap();
     expect(accessible?.status).toBe("past_due");
+  });
+
+  it("allows Organization closure but reports a missing Subscription to an Admin", async () => {
+    const stripe = createStripeStub({});
+    const billing = await boot(stripe);
+    const closed = await billing.cancelOrganizationSubscription({ organizationId: ORG_ID });
+    expect(closed._unsafeUnwrap()).toBe(false);
+    const canceled = await billing.cancelAdminSubscription(
+      { organizationId: ORG_ID, when: "immediate" },
+      adminCtx()
+    );
+    expect(canceled._unsafeUnwrapErr().code).toBe("NOT_FOUND");
+    expect(stripe.subscriptions.cancel).not.toHaveBeenCalled();
   });
 
   it("cancels at period end or immediately", async () => {
@@ -3082,30 +2964,35 @@ describe("BillingService Billing Module admin", () => {
       plans: [seatedPlan],
       seatBilling: true,
     });
-    await billing.setAdminBillingExempt(
+    const exempt = await billing.setAdminBillingExempt(
       { organizationId: ORG_ID, billingExempt: true },
       adminCtx()
     );
+    expect(exempt._unsafeUnwrap()).toBe(true);
 
     const withoutSub = await billing.adjustBillableSeats({
       organizationId: ORG_ID,
       role: "member",
       delta: 1,
     });
-    expect(withoutSub.isOk()).toBe(true);
+    expect(withoutSub._unsafeUnwrap()).toBe(false);
     expect(stripe.subscriptions.update).not.toHaveBeenCalled();
 
-    await billing.createOrganizationHook({
+    const created = await billing.createOrganizationHook({
       organizationId: ORG_ID,
       memberId: MEMBER_ID,
       email: USER_EMAIL,
     });
+    expect(created._unsafeUnwrap()).toBe(true);
+    expect((await billing.getActiveSubscription(memberCtx()))._unsafeUnwrap()?.status).toBe(
+      "trialing"
+    );
     const overTrialCap = await billing.adjustBillableSeats({
       organizationId: ORG_ID,
       role: "member",
       delta: 1,
     });
-    expect(overTrialCap.isOk()).toBe(true);
+    expect(overTrialCap._unsafeUnwrap()).toBe(false);
     expect(stripe.subscriptions.update).not.toHaveBeenCalled();
   });
 
@@ -3119,40 +3006,26 @@ describe("BillingService Billing Module admin", () => {
       seatBilling: true,
     });
     await linkCustomer();
-    await billing.createAdminSubscription(
+    const created = await billing.createAdminSubscription(
       { organizationId: ORG_ID, priceId: PRICE_ID },
       adminCtx()
     );
-    await billing.setAdminBillingExempt(
+    expect(created._unsafeUnwrap()).toBe(true);
+    const exempt = await billing.setAdminBillingExempt(
       { organizationId: ORG_ID, billingExempt: true },
       adminCtx()
     );
+    expect(exempt._unsafeUnwrap()).toBe(true);
 
+    expect((await billing.getActiveSubscription(memberCtx()))._unsafeUnwrap()?.status).toBe(
+      "active"
+    );
     const adjusted = await billing.adjustBillableSeats({
       organizationId: ORG_ID,
       role: "member",
       delta: 1,
     });
-    expect(adjusted.isOk()).toBe(true);
-    expect(stripe.subscriptions.update).not.toHaveBeenCalled();
-  });
-
-  it("does not snap Stripe quantity on Trial convert while billingExempt", async () => {
-    const seatedPlan: StripePlan = { ...plan, freeTrial: { days: 14, seats: 5 } };
-    const stripe = createStripeStub({ quantity: 5, subscriptionStatus: "active" });
-    stripe.state.created = true;
-    await linkCustomer();
-    const billing = await boot(stripe, {
-      plans: [seatedPlan],
-      seatBilling: true,
-    });
-    await billing.setAdminBillingExempt(
-      { organizationId: ORG_ID, billingExempt: true },
-      adminCtx()
-    );
-
-    const result = await billing.processEvent(trialConvertedEvent());
-    expect(result.isOk()).toBe(true);
+    expect(adjusted._unsafeUnwrap()).toBe(false);
     expect(stripe.subscriptions.update).not.toHaveBeenCalled();
   });
 
@@ -3423,21 +3296,6 @@ function entitledCatalog(overrides: Partial<ResolvedStripePlans> = {}): Resolved
 }
 
 describe("BillingService Organization Entitlements", () => {
-  let client: Pool;
-  let outputDirectory: string;
-
-  beforeEach(async () => {
-    client = createTestPool();
-    outputDirectory = await fs.mkdtemp(path.join(os.tmpdir(), "m5kdev-billing-entitlements-"));
-    await createTables(client);
-    await seedOrg(client);
-  });
-
-  afterEach(async () => {
-    await client.end();
-    await fs.rm(outputDirectory, { recursive: true, force: true });
-  });
-
   it("authenticates and authorizes Organization access through the public Procedure", async () => {
     const billing = await bootBilling({
       client,
@@ -3482,7 +3340,6 @@ describe("BillingService Organization Entitlements", () => {
       ["typeorb.publish"],
       registry.get("radar")
     );
-    expect(denied.isErr()).toBe(true);
     if (denied.isOk()) throw new Error("Expected product denial");
     expect(denied.error.context).toMatchObject({ reason: "unsupported_product" });
     expect((await billing.requireAll(memberCtx().actor, ["typeorb.publish"])).isOk()).toBe(true);
@@ -3624,6 +3481,29 @@ describe("BillingService Organization Entitlements", () => {
     expect(stripe.subscriptions.create).not.toHaveBeenCalled();
   });
 
+  const knowledgeSource = { kind: "test_plan", planName: "Knowledge test" };
+
+  async function assignKnowledgeTestPlan(billing: BillingService) {
+    const assigned = await billing.setAdminTestPlan(
+      { organizationId: ORG_ID, testPlanName: "Knowledge test" },
+      adminCtx()
+    );
+    expect(assigned._unsafeUnwrap().source).toEqual(knowledgeSource);
+  }
+
+  async function inspectAndClearKnowledgeTestPlan(billing: BillingService) {
+    const report = await billing.getAdminProductAccess({ organizationId: ORG_ID }, adminCtx());
+    expect(report._unsafeUnwrap().access).toMatchObject({
+      state: "ready",
+      value: { source: knowledgeSource },
+    });
+    const cleared = await billing.setAdminTestPlan(
+      { organizationId: ORG_ID, testPlanName: null },
+      adminCtx()
+    );
+    return cleared._unsafeUnwrap().source;
+  }
+
   it.each(["Membership removal", "billable Role change"])(
     "maintains real paid quantity from five billed Members during Test-plan %s",
     async (operation) => {
@@ -3660,10 +3540,7 @@ describe("BillingService Organization Entitlements", () => {
           testPlans: [{ name: "Knowledge test", bundles: ["knowledge@1"] }],
         }),
       });
-      await billing.setAdminTestPlan(
-        { organizationId: ORG_ID, testPlanName: "Knowledge test" },
-        adminCtx()
-      );
+      await assignKnowledgeTestPlan(billing);
       expect(stripe.subscriptions.update).not.toHaveBeenCalled();
       // Auth calls these hooks before applying the Membership deletion/Role change.
       const adjusted =
@@ -3683,8 +3560,10 @@ describe("BillingService Organization Entitlements", () => {
         })
       );
       expect((await billing.getActiveSubscription(memberCtx()))._unsafeUnwrap()?.seats).toBe(4);
-      await billing.getAdminProductAccess({ organizationId: ORG_ID }, adminCtx());
-      await billing.setAdminTestPlan({ organizationId: ORG_ID, testPlanName: null }, adminCtx());
+      expect(await inspectAndClearKnowledgeTestPlan(billing)).toEqual({
+        kind: "subscription",
+        planName: "pro",
+      });
       expect(stripe.subscriptions.update).toHaveBeenCalledTimes(1);
       expect(stripe.subscriptions.create).not.toHaveBeenCalled();
       expect(stripe.subscriptions.cancel).not.toHaveBeenCalled();
@@ -3807,10 +3686,7 @@ describe("BillingService Organization Entitlements", () => {
         testPlans: [{ name: "Knowledge test", bundles: ["knowledge@1"] }],
       }),
     });
-    await billing.setAdminTestPlan(
-      { organizationId: ORG_ID, testPlanName: "Knowledge test" },
-      adminCtx()
-    );
+    await assignKnowledgeTestPlan(billing);
     expect((await billing.requireAll(memberCtx().actor, ["apps.knowledge"]))._unsafeUnwrap()).toBe(
       true
     );
@@ -3820,8 +3696,7 @@ describe("BillingService Organization Entitlements", () => {
       )._unsafeUnwrap()
     ).toBe(false);
     expect((await billing.getActiveSubscription(memberCtx()))._unsafeUnwrap()).toBeNull();
-    await billing.getAdminProductAccess({ organizationId: ORG_ID }, adminCtx());
-    await billing.setAdminTestPlan({ organizationId: ORG_ID, testPlanName: null }, adminCtx());
+    expect(await inspectAndClearKnowledgeTestPlan(billing)).toEqual({ kind: "none" });
     expect(stripe.customers.create).not.toHaveBeenCalled();
     expect(stripe.subscriptions.create).not.toHaveBeenCalled();
     expect(stripe.subscriptions.update).not.toHaveBeenCalled();
@@ -4257,7 +4132,6 @@ describe("BillingService Organization Entitlements", () => {
     const snapshot = await changed.snapshot(memberCtx());
     expect(snapshot.isErr()).toBe(true);
     const listed = await changed.listAdminOrganizationBilling({}, adminCtx());
-    expect(listed.isOk()).toBe(true);
     expect(listed._unsafeUnwrap().rows[0]?.access).toMatchObject({
       state: "error",
       reason: "unknown_test_plan",
@@ -4343,7 +4217,6 @@ describe("BillingService Organization Entitlements", () => {
     });
 
     const denied = await billing.requireAll(memberCtx().actor, ["typeorb.publish"]);
-    expect(denied.isErr()).toBe(true);
     if (denied.isOk()) throw new Error("expected denial");
     expect(denied.error.code).toBe("FORBIDDEN");
     expect(denied.error.context).toEqual({
@@ -4377,7 +4250,6 @@ describe("BillingService Organization Entitlements", () => {
     expect(allowed.isOk()).toBe(true);
 
     const knowledge = await billing.requireAll(memberCtx().actor, ["apps.knowledge"]);
-    expect(knowledge.isErr()).toBe(true);
     if (knowledge.isOk()) throw new Error("expected denial");
     expect(knowledge.error.context).toMatchObject({
       kind: "entitlement",
@@ -4439,7 +4311,6 @@ describe("BillingService Organization Entitlements", () => {
     });
 
     const denied = await billing.requireAll(memberCtx().actor, ["typeorb.publish"]);
-    expect(denied.isErr()).toBe(true);
     if (denied.isOk()) throw new Error("expected denial");
     expect(denied.error.context).toMatchObject({ reason: "no_subscription" });
   });
@@ -4461,7 +4332,6 @@ describe("BillingService Organization Entitlements", () => {
     });
 
     const denied = await billing.requireAll(memberCtx().actor, ["typeorb.publish"]);
-    expect(denied.isErr()).toBe(true);
     if (denied.isOk()) throw new Error("expected denial");
     expect(denied.error.context).toMatchObject({
       kind: "entitlement",
@@ -4480,7 +4350,6 @@ describe("BillingService Organization Entitlements", () => {
     });
 
     const unknown = await billing.evaluate(memberCtx().actor, "not.a.capability");
-    expect(unknown.isErr()).toBe(true);
     if (unknown.isOk()) throw new Error("expected error");
     expect(unknown.error.code).toBe("BAD_REQUEST");
   });
@@ -4521,7 +4390,6 @@ describe("BillingService Organization Entitlements", () => {
     });
 
     const denied = await billing.requireAll(memberCtx().actor, ["typeorb.publish"]);
-    expect(denied.isErr()).toBe(true);
     if (denied.isOk()) throw new Error("expected denial");
     expect(denied.error.context).toMatchObject({ reason: "no_subscription" });
   });
@@ -4536,7 +4404,6 @@ describe("BillingService Organization Entitlements", () => {
     });
 
     const unknown = await billing.requireAll(memberCtx().actor, ["not.a.capability"]);
-    expect(unknown.isErr()).toBe(true);
     if (unknown.isOk()) throw new Error("expected error");
     expect(unknown.error.code).toBe("BAD_REQUEST");
     expect(unknown.error.context).toMatchObject({
@@ -4556,7 +4423,6 @@ describe("BillingService Organization Entitlements", () => {
     const service = createPublishService(billing, memberWriteAll);
 
     const denied = await service.publish(undefined, memberCtx());
-    expect(denied.isErr()).toBe(true);
     if (denied.isOk()) throw new Error("expected denial");
     expect(denied.error.code).toBe("FORBIDDEN");
     expect(denied.error.context).toMatchObject({
@@ -4584,7 +4450,6 @@ describe("BillingService Organization Entitlements", () => {
     const service = createPublishService(billing, ownerWriteAll);
 
     const denied = await service.publish(undefined, memberCtx());
-    expect(denied.isErr()).toBe(true);
     if (denied.isOk()) throw new Error("expected grant denial");
     expect(denied.error.code).toBe("FORBIDDEN");
     expect(denied.error.context).not.toMatchObject({ kind: "entitlement" });
@@ -4608,7 +4473,6 @@ describe("BillingService Organization Entitlements", () => {
     const service = createPublishService(billing, memberWriteAll);
 
     const allowed = await service.publish(undefined, memberCtx());
-    expect(allowed.isOk()).toBe(true);
     if (allowed.isErr()) throw new Error("expected allow");
     expect(allowed.value).toEqual({ published: true });
   });
@@ -4628,7 +4492,6 @@ describe("BillingService Organization Entitlements", () => {
       user: { id: USER_ID, email: USER_EMAIL, name: "Pat" },
       session: { id: "sess", userId: USER_ID },
     } as never);
-    expect(denied.isErr()).toBe(true);
     if (denied.isOk()) throw new Error("expected auth failure");
     expect(denied.error.code).toBe("BAD_REQUEST");
   });

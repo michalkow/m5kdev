@@ -1,5 +1,6 @@
 import { ok } from "neverthrow";
-import type { ServerEventBus } from "../../../base/server-event";
+import { withAuthDatabase } from "../../../test/auth.database.fixtures";
+import { createFakeBus } from "../../../test/auth.fixtures";
 import type { EmailService } from "../../email/email.service";
 import { defaultAuthGrants } from "../auth.grants";
 import type {
@@ -11,30 +12,18 @@ import type {
 } from "../auth.repository";
 import { AuthService } from "../auth.service";
 
-const DAY_MS = 24 * 60 * 60 * 1000;
 const USER_ID = "user-1";
 const ORG_ID = "org-1";
 const CHILD_ID = "org-child";
 
-function createFakeBus(): ServerEventBus {
-  return {
-    emit() {},
-    batchEmit() {},
-    attach() {},
-    close() {},
-  };
-}
-
 describe("AuthService.purgeExpired", () => {
   function createAuth(fakes: {
     listClosedOrganizationsBefore?: AuthOrganizationRepository["listClosedOrganizationsBefore"];
-    listLiveChildOrganizations?: AuthOrganizationRepository["listLiveChildOrganizations"];
     listChildOrganizations?: AuthOrganizationRepository["listChildOrganizations"];
     listClosedUsersBefore?: AuthUserRepository["listClosedUsersBefore"];
     listOwnedOrganizations?: AuthOrganizationRepository["listOwnedOrganizations"];
     purgeOrganization?: AuthOrganizationRepository["purgeOrganization"];
     purgeUser?: AuthUserRepository["purgeUser"];
-    closeAfterDays?: number;
     hooks?: ConstructorParameters<typeof AuthService>[5];
   }): AuthService {
     return new AuthService(
@@ -49,8 +38,6 @@ describe("AuthService.purgeExpired", () => {
         organization: {
           listClosedOrganizationsBefore:
             fakes.listClosedOrganizationsBefore ?? jest.fn().mockResolvedValue(ok([])),
-          listLiveChildOrganizations:
-            fakes.listLiveChildOrganizations ?? jest.fn().mockResolvedValue(ok([])),
           listChildOrganizations:
             fakes.listChildOrganizations ?? jest.fn().mockResolvedValue(ok([])),
           listOrganizationMembers: jest.fn().mockResolvedValue(ok([{ userId: USER_ID }])),
@@ -64,26 +51,50 @@ describe("AuthService.purgeExpired", () => {
       defaultAuthGrants,
       createFakeBus(),
       undefined,
-      fakes.hooks,
-      undefined,
-      undefined,
-      undefined,
-      fakes.closeAfterDays ?? 30
+      fakes.hooks
     );
   }
 
-  it("keeps Closed rows inside the grace window", async () => {
+  it("uses a 30-day default grace window for Organizations and Users", async () => {
     const listClosedOrganizationsBefore = jest.fn().mockResolvedValue(ok([]));
     const listClosedUsersBefore = jest.fn().mockResolvedValue(ok([]));
     const auth = createAuth({ listClosedOrganizationsBefore, listClosedUsersBefore });
+    const clock = jest.spyOn(Date, "now").mockReturnValue(Date.parse("2026-03-31T12:00:00Z"));
+    try {
+      expect(await auth.purgeExpired()).toEqual(ok({ organizations: 0, users: 0 }));
+      const cutoff = new Date("2026-03-01T12:00:00Z");
+      expect(listClosedOrganizationsBefore).toHaveBeenCalledWith(cutoff);
+      expect(listClosedUsersBefore).toHaveBeenCalledWith(cutoff);
+    } finally {
+      clock.mockRestore();
+    }
+  });
 
-    const result = await auth.purgeExpired();
-
-    expect(result.isOk()).toBe(true);
-    expect(listClosedOrganizationsBefore).toHaveBeenCalled();
-    const cutoff = listClosedOrganizationsBefore.mock.calls[0][0] as Date;
-    expect(Date.now() - cutoff.getTime()).toBeGreaterThan(29 * DAY_MS);
-    expect(listClosedUsersBefore).toHaveBeenCalledWith(cutoff);
+  it("selects only rows Closed at or before the cutoff", async () => {
+    await withAuthDatabase(async ({ orm, schema, organization, user }) => {
+      const cutoff = new Date("2026-03-01T12:00:00Z");
+      const rows = [
+        { id: "older", closedAt: new Date(cutoff.getTime() - 1) },
+        { id: "boundary", closedAt: cutoff },
+        { id: "recent", closedAt: new Date(cutoff.getTime() + 1) },
+        { id: "live", closedAt: null },
+      ];
+      await orm.insert(schema.users).values(
+        rows.map((row) => ({
+          ...row,
+          name: row.id,
+          email: row.id + "@example.com",
+          emailVerified: true,
+        }))
+      );
+      await orm.insert(schema.organizations).values(rows.map((row) => ({ ...row, name: row.id })));
+      const organizations = await organization.listClosedOrganizationsBefore(cutoff);
+      const users = await user.listClosedUsersBefore(cutoff);
+      if (organizations.isErr()) throw organizations.error;
+      if (users.isErr()) throw users.error;
+      expect(organizations.value.map((row) => row.id).sort()).toEqual(["boundary", "older"]);
+      expect(users.value.map((row) => row.id).sort()).toEqual(["boundary", "older"]);
+    });
   });
 
   it("Purges Organizations past grace, children before parents", async () => {

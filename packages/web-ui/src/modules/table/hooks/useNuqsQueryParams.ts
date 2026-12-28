@@ -86,11 +86,7 @@ export const useNuqsQueryParams = (prefix?: string): QueryParamsState => {
 
   const setSorting = useCallback(
     (updater: Updater<SortingState>) => {
-      const currentSorting: SortingState = sort
-        ? [{ id: sort, desc: (order ?? "asc") === "desc" }]
-        : [];
-
-      const next = typeof updater === "function" ? updater(currentSorting) : updater;
+      const next = typeof updater === "function" ? updater(sorting) : updater;
       const first = next[0];
 
       if (!first || !first.id) {
@@ -102,7 +98,7 @@ export const useNuqsQueryParams = (prefix?: string): QueryParamsState => {
       setSort(first.id);
       setOrder(first.desc ? "desc" : "asc");
     },
-    [sort, order, setSort, setOrder]
+    [sorting, setSort, setOrder]
   );
 
   useEffect(() => {
@@ -113,12 +109,11 @@ export const useNuqsQueryParams = (prefix?: string): QueryParamsState => {
 
   const setPagination = useCallback(
     (updater: Updater<PaginationState>) => {
-      const currentState = { pageIndex: page - 1, pageSize: limit };
-      const next = typeof updater === "function" ? updater(currentState) : updater;
-      setPage((next.pageIndex ?? 0) + 1);
-      setLimit(next.pageSize ?? 10);
+      const next = typeof updater === "function" ? updater(pagination) : updater;
+      setPage(next.pageIndex + 1);
+      setLimit(next.pageSize);
     },
-    [page, limit, setPage, setLimit]
+    [pagination, setPage, setLimit]
   );
 
   return useMemo(

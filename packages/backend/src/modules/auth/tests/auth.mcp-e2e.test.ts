@@ -7,6 +7,7 @@ import {
 } from "../auth.mcp-e2e";
 
 describe("e2e MCP CIMD fetch", () => {
+  const previousAppEnv = process.env.APP_ENV;
   const previousFlag = process.env.M5K_MCP_E2E_CIMD;
   const previousNodeEnv = process.env.NODE_ENV;
 
@@ -16,11 +17,13 @@ describe("e2e MCP CIMD fetch", () => {
     } else {
       process.env.M5K_MCP_E2E_CIMD = previousFlag;
     }
-    process.env.NODE_ENV = previousNodeEnv;
+    if (previousAppEnv === undefined) delete process.env.APP_ENV;
+    else process.env.APP_ENV = previousAppEnv;
+    if (previousNodeEnv === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = previousNodeEnv;
   });
 
   it("is enabled only for the e2e flag in the local Deployment environment", () => {
-    const previousAppEnv = process.env.APP_ENV;
     process.env.M5K_MCP_E2E_CIMD = "1";
     process.env.APP_ENV = "local";
     process.env.NODE_ENV = "production";
@@ -30,7 +33,7 @@ describe("e2e MCP CIMD fetch", () => {
     process.env.NODE_ENV = "development";
     expect(isE2eMcpCimdEnabled()).toBe(false);
 
-    process.env.APP_ENV = previousAppEnv;
+    process.env.APP_ENV = "local";
     delete process.env.M5K_MCP_E2E_CIMD;
     expect(isE2eMcpCimdEnabled()).toBe(false);
   });

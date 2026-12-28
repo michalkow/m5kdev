@@ -10,7 +10,8 @@ import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import { drizzle } from "drizzle-orm/node-postgres";
 import type IORedis from "ioredis";
 import type { DeploymentEnvironment } from "../../../base/environment";
-import { createTestPool, prepareTestSchema } from "../../../test/postgresql";
+import { prepareWorkflowSchema } from "../../../test/jobs.postgresql";
+import { createTestPool } from "../../../test/postgresql";
 import { workflows } from "../workflow.db";
 import { WorkflowRepository } from "../workflow.repository";
 import { WorkflowService } from "../workflow.service";
@@ -48,29 +49,7 @@ describe("WorkflowService reconcile Deployment environment scope", () => {
     ).rows[0];
 
   beforeAll(async () => {
-    namespace = await prepareTestSchema(client);
-    await client.query(`
-      CREATE TABLE "${namespace}".workflows (
-        id TEXT PRIMARY KEY NOT NULL,
-        user_id TEXT,
-        environment TEXT NOT NULL DEFAULT 'production',
-        job_id TEXT NOT NULL UNIQUE,
-        job_name TEXT NOT NULL,
-        queue_name TEXT NOT NULL,
-        timeout INTEGER,
-        tags TEXT[] DEFAULT '{}',
-        input JSONB,
-        output JSONB,
-        status TEXT NOT NULL,
-        error TEXT,
-        retries INTEGER NOT NULL DEFAULT 0,
-        finished_at TIMESTAMPTZ,
-        processed_at TIMESTAMPTZ,
-        created_at TIMESTAMPTZ NOT NULL,
-        updated_at TIMESTAMPTZ NOT NULL,
-        CONSTRAINT workflows_environment_queue_job_unique UNIQUE (environment, queue_name, job_id)
-      );
-    `);
+    namespace = await prepareWorkflowSchema(client);
   });
 
   beforeEach(async () => {

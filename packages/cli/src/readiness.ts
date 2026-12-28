@@ -14,7 +14,6 @@ interface PackageManifest {
   dependencies?: Record<string, string>;
   devDependencies?: Record<string, string>;
   scripts?: Record<string, string>;
-  engines?: { node?: string };
   bin?: string | Record<string, string>;
 }
 

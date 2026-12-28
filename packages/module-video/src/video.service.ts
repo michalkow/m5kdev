@@ -1,10 +1,9 @@
 import { spawn } from "node:child_process";
-import { closeSync, existsSync, mkdirSync, openSync } from "node:fs";
+import { existsSync, mkdirSync } from "node:fs";
 import path from "node:path";
 import type { ServerResultAsync } from "@m5kdev/backend/base/base.dto";
 import { BaseService } from "@m5kdev/backend/base/base.service";
 import ffbin from "ffmpeg-ffprobe-static";
-import { err, ok } from "neverthrow";
 import { v4 as uuidv4 } from "uuid";
 
 const uploadsDir = path.join(__dirname, "..", "uploads");
@@ -62,87 +61,55 @@ export class VideoService extends BaseService<never, never> {
     if (start < 0 || end <= start) {
       return this.error("BAD_REQUEST", "Invalid start/end times");
     }
-    const duration = end - start;
-    ensureUploadsDir();
-    const output = path.join(uploadsDir, `${uuidv4()}.mp4`);
-    if (!existsSync(output)) {
-      closeSync(openSync(output, "w"));
-    }
-
-    const ffmpegResult = await this.throwablePromise(() =>
-      runFfmpeg([
-        "-i",
-        file,
-        "-ss",
-        String(start),
-        "-t",
-        String(duration),
-        "-c:v",
-        "libx264",
-        "-c:a",
-        "copy",
-        "-movflags",
-        "+faststart",
-        "-y",
-        output,
-      ])
-    );
-    if (ffmpegResult.isErr()) return err(ffmpegResult.error);
-
-    return ok(output);
+    return this.convert(file, "mp4", [
+      "-ss",
+      String(start),
+      "-t",
+      String(end - start),
+      "-c:v",
+      "libx264",
+      "-c:a",
+      "copy",
+      "-movflags",
+      "+faststart",
+    ]);
   }
 
   async webmToWav(input: string, hz = 48000): ServerResultAsync<string> {
-    ensureUploadsDir();
-    const output = path.join(uploadsDir, `${uuidv4()}.wav`);
-    if (!existsSync(output)) {
-      closeSync(openSync(output, "w"));
-    }
-
-    const ffmpegResult = await this.throwablePromise(() =>
-      runFfmpeg([
-        "-i",
-        input,
-        "-vn",
-        "-c:a",
-        "pcm_s16le",
-        "-ar",
-        String(hz),
-        "-ac",
-        "2",
-        "-f",
-        "wav",
-        "-y",
-        output,
-      ])
-    );
-    if (ffmpegResult.isErr()) return err(ffmpegResult.error);
-    return ok(output);
+    return this.convert(input, "wav", [
+      "-vn",
+      "-c:a",
+      "pcm_s16le",
+      "-ar",
+      String(hz),
+      "-ac",
+      "2",
+      "-f",
+      "wav",
+    ]);
   }
 
   async extractAudioMp3(input: string, kbps = 192, streamIndex = 0): ServerResultAsync<string> {
+    return this.convert(input, "mp3", [
+      "-map",
+      `0:a:${streamIndex}`,
+      "-c:a",
+      "libmp3lame",
+      "-b:a",
+      `${kbps}k`,
+    ]);
+  }
+
+  private async convert(
+    input: string,
+    extension: "mp4" | "wav" | "mp3",
+    args: readonly string[]
+  ): ServerResultAsync<string> {
     ensureUploadsDir();
-    const output = path.join(uploadsDir, `${uuidv4()}.mp3`);
-    if (!existsSync(output)) {
-      closeSync(openSync(output, "w"));
-    }
-
-    const ffmpegResult = await this.throwablePromise(() =>
-      runFfmpeg([
-        "-i",
-        input,
-        "-map",
-        `0:a:${streamIndex}`,
-        "-c:a",
-        "libmp3lame",
-        "-b:a",
-        `${kbps}k`,
-        "-y",
-        output,
-      ])
+    const output = path.join(uploadsDir, `${uuidv4()}.${extension}`);
+    const result = await this.throwablePromise(() =>
+      runFfmpeg(["-i", input, ...args, "-y", output])
     );
-    if (ffmpegResult.isErr()) return err(ffmpegResult.error);
-
-    return ok(output);
+    return result.map(() => output);
   }
 }

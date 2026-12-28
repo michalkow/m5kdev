@@ -68,11 +68,7 @@ export function useFilesRoute(): FilesRouteState {
     isFetching: listQuery.isFetching,
     isUploading: uploadMutation.isPending,
     isDeleting: deleteMutation.isPending,
-    upload: (file: File) => {
-      void uploadMutation.mutateAsync(file).catch(() => undefined);
-    },
-    remove: (fileId: string) => {
-      void deleteMutation.mutateAsync({ fileId }).catch(() => undefined);
-    },
+    upload: (file) => uploadMutation.mutate(file),
+    remove: (fileId) => deleteMutation.mutate({ fileId }),
   };
 }

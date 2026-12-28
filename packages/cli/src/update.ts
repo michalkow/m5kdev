@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import fs from "node:fs/promises";
 import path from "node:path";
-import { promisify } from "node:util";
+import { parseEnv, promisify } from "node:util";
 import semver from "semver";
 import type { ChangeSet, PlannedChange, PlannedConflict } from "./changes";
 import {
@@ -10,7 +10,7 @@ import {
   type VerificationCheck,
 } from "./diagnostics";
 import { diagnoseManagedRepo } from "./doctor";
-import { collectTemplateFiles } from "./fs";
+import { collectTemplateFiles, runInstall } from "./fs";
 import {
   getMigrationRegistry,
   getPendingMigrations,
@@ -21,6 +21,7 @@ import { getTemplateRoot } from "./paths";
 import { resolveHarnessAndModuleOptions } from "./prompts";
 import { type BaseTemplateProvider, reconcileTemplates } from "./reconcile";
 import { getCliVersion, type ManagedState, readManagedState, STATE_FILE_NAME } from "./state";
+import { createBetterAuthSecret } from "./strings";
 import {
   enabledEnvironments,
   environmentFeature,
@@ -165,19 +166,33 @@ async function resolvePlatformUpgrade(options: {
   };
 }
 
-function overlayEnv(base: string, overlay: string): string {
-  if (!overlay.trim()) return base;
-  let next = base;
-  for (const line of overlay.split("\n")) {
-    const match = line.match(/^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/);
-    if (!match) continue;
-    const [, key, value] = match;
-    const assignment = `${key}=${value}`;
-    const pattern = new RegExp(`^${key}=.*$`, "m");
-    if (pattern.test(next)) next = next.replace(pattern, assignment);
-    else next = `${next}${next.endsWith("\n") || next.length === 0 ? "" : "\n"}${assignment}\n`;
+function mergeLandingEnv(shared: string, landing: string, template: string, freshSecret: string) {
+  // Keep the original assignments so quotes, multiline values and dollars survive.
+  const assignment =
+    /^[ \t]*(?:export[ \t]+)?([A-Za-z_][A-Za-z0-9_]*)[ \t]*=[ \t]*(?:"[^"]*"|'[^']*'|`[^`]*`)?[^\r\n]*/gm;
+  const updates = new Map(
+    Array.from(landing.matchAll(assignment), ([line, key]) => [key, line] as const)
+  );
+  if (parseEnv(shared).BETTER_AUTH_SECRET?.trim()) {
+    updates.delete("BETTER_AUTH_SECRET");
+  } else if (!parseEnv(landing).BETTER_AUTH_SECRET?.trim()) {
+    updates.set("BETTER_AUTH_SECRET", `BETTER_AUTH_SECRET=${freshSecret}`);
   }
-  return next;
+
+  let content = shared || template;
+  // Only the last assignment takes effect. Work backwards to keep offsets stable.
+  for (const match of [...content.matchAll(assignment)].reverse()) {
+    const [line, key] = match;
+    const replacement = updates.get(key);
+    if (!replacement) continue;
+    content =
+      content.slice(0, match.index) + replacement + content.slice(match.index + line.length);
+    updates.delete(key);
+  }
+  if (!updates.size) return content;
+  const newline = content.includes("\r\n") ? "\r\n" : "\n";
+  const separator = !content || content.endsWith("\n") ? "" : newline;
+  return content + separator + [...updates.values()].join(newline) + newline;
 }
 
 /**
@@ -233,13 +248,6 @@ const LIVENESS_CHECK_BLOCK = `
 `;
 
 /**
- * Apps that predate Deployment environments deploy from `apps/shared/fly.toml`.
- * Fly configs are `ignore` on update, so add the per-environment files the
- * deploy workflow now reads: Production keeps the existing Fly app (its name,
- * region and machines) plus the /livez check; Development comes from the
- * template. `fly.toml` is left for the maintainer to delete.
- */
-/**
  * The Kernel requires `APP_ENV` and `APP_SLUG` at boot, but local env files are
  * `ignore` on update. Append only the keys a file lacks; never change a value.
  */
@@ -264,7 +272,8 @@ async function planDeploymentEnvironmentKeys(options: {
       ["APP_ENV", file.environment],
       ["APP_SLUG", options.state.template.context.appSlug],
     ];
-    const missing = wanted.filter(([key]) => !new RegExp(`^${key}=`, "m").test(current));
+    const env = parseEnv(current);
+    const missing = wanted.filter(([key]) => env[key] === undefined);
     if (missing.length === 0) continue;
     const lines = missing.map(([key, value]) => `${key}=${value}`).join("\n");
     const separator = current.length === 0 || current.endsWith("\n") ? "" : "\n";
@@ -277,6 +286,13 @@ async function planDeploymentEnvironmentKeys(options: {
   }
 }
 
+/**
+ * Apps that predate Deployment environments deploy from `apps/shared/fly.toml`.
+ * Fly configs are `ignore` on update, so add the per-environment files the
+ * deploy workflow now reads: Production keeps the existing Fly app (its name,
+ * region and machines) plus the /livez check; Development comes from the
+ * template. `fly.toml` is left for the maintainer to delete.
+ */
 async function planPerEnvironmentFlyFiles(options: {
   repoRoot: string;
   templateRoot: string;
@@ -362,28 +378,26 @@ async function planLandingEnvMigration(options: {
     .readFile(path.join(options.repoRoot, landingEnvRelative), "utf8")
     .catch(() => "");
   const existing = await options.changes.read(sharedEnvRelative);
+  const betterAuthSecret = createBetterAuthSecret();
   const files = await collectTemplateFiles(
     options.templateRoot,
-    {
-      ...options.state.template.context,
-      betterAuthSecret: "ignored-by-managed-state",
-    },
-    {
-      enabledFeatures: withImpliedFeatures(new Set(options.state.template.features)),
-    }
+    { ...options.state.template.context, betterAuthSecret },
+    { enabledFeatures: withImpliedFeatures(new Set(options.state.template.features)) }
   );
   const sharedEnv = files.find((file) => file.relativePath === sharedEnvRelative);
-  const base = existing?.toString("utf8") || sharedEnv?.content.toString("utf8") || "";
-  if (base.length > 0) {
-    const content = overlayEnv(base, landingEnv);
-    if (!existing || content !== existing.toString("utf8")) {
-      options.changes.addChange({
-        kind: existing ? "modify" : "add",
-        path: sharedEnvRelative,
-        content: Buffer.from(content),
-        reason: "Copy Landing env into Deploy home",
-      });
-    }
+  const content = mergeLandingEnv(
+    existing?.toString("utf8") ?? "",
+    landingEnv,
+    sharedEnv?.content.toString("utf8") ?? "",
+    betterAuthSecret
+  );
+  if (content && content !== existing?.toString("utf8")) {
+    options.changes.addChange({
+      kind: existing ? "modify" : "add",
+      path: sharedEnvRelative,
+      content: Buffer.from(content),
+      reason: "Copy Landing env into Deploy home",
+    });
   }
   for (const relativePath of [landingEnvRelative, landingExampleRelative]) {
     const present = await fs
@@ -495,7 +509,7 @@ export async function updateManagedRepo(options: UpdateCommandOptions): Promise<
     targetVersion,
     baseProvider: options.baseProvider,
   });
-  if (options.platform && options.platform !== "landing") {
+  if (options.platform) {
     await planLandingEnvMigration({
       repoRoot: options.repoRoot,
       templateRoot,
@@ -593,12 +607,7 @@ export async function updateManagedRepo(options: UpdateCommandOptions): Promise<
   let installFailed = false;
   if (result.installRequired && !options.skipInstall) {
     try {
-      if (options.install) await options.install(path.resolve(options.repoRoot));
-      else
-        await execFileAsync("pnpm", ["install"], {
-          cwd: path.resolve(options.repoRoot),
-          env: process.env,
-        });
+      await (options.install ?? runInstall)(path.resolve(options.repoRoot));
     } catch {
       installFailed = true;
     }

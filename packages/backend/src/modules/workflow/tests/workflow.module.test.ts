@@ -1,7 +1,6 @@
-import type { Server } from "node:http";
-import type { AddressInfo } from "node:net";
 import express, { type Express, type NextFunction, type Request, type Response } from "express";
 import type { ModuleExpressContext } from "../../../base/base.module";
+import { withServer } from "../../../test/http";
 import { WorkflowModule } from "../workflow.module";
 import type { WorkflowService } from "../workflow.service";
 
@@ -17,46 +16,13 @@ jest.mock("better-auth/node", () => ({
   fromNodeHeaders: (headers: unknown) => headers,
 }));
 
-async function withServer(app: Express, run: (baseUrl: string) => Promise<void>): Promise<void> {
-  const server = await new Promise<Server>((resolve, reject) => {
-    const listening = app.listen(0, "127.0.0.1", () => {
-      resolve(listening);
-    });
-    listening.on("error", reject);
-  });
-
-  try {
-    const { port } = server.address() as AddressInfo;
-    await run(`http://127.0.0.1:${port}`);
-  } finally {
-    await new Promise<void>((resolve, reject) => {
-      server.close((err) => {
-        if (err) {
-          reject(err);
-          return;
-        }
-        resolve();
-      });
-    });
-  }
-}
-
-interface BoardMountOptions {
-  boardPath?: string | null;
-  roleAuthMiddleware?: (role: string) => (req: Request, res: Response, next: NextFunction) => void;
-}
-
-function mountWorkflowBoard(options: BoardMountOptions = {}): Express {
+function mountWorkflowBoard(boardPath?: string | null): Express {
   const app = express();
   const workflow = new WorkflowModule({
     queues: { default: {} },
     defaultQueue: "default",
-    ...(options.boardPath !== undefined ? { boardPath: options.boardPath } : {}),
+    boardPath,
   });
-
-  const passThrough = (_req: Request, _res: Response, next: NextFunction): void => {
-    next();
-  };
 
   workflow.express({
     infra: { express: app },
@@ -65,50 +31,38 @@ function mountWorkflowBoard(options: BoardMountOptions = {}): Express {
         getBullMqQueues: (): ReturnType<WorkflowService["getBullMqQueues"]> => [],
       },
     },
-    roleAuthMiddleware: options.roleAuthMiddleware ?? ((_role: string) => passThrough),
+    roleAuthMiddleware: (role: string) => (req: Request, res: Response, next: NextFunction) => {
+      if (req.get("x-test-role") === role) return next();
+      res.sendStatus(403);
+    },
   } as ModuleExpressContext<{ auth: never }, { workflow: WorkflowService }>);
 
   return app;
 }
 
 describe("WorkflowModule Bull Board", () => {
-  it("mounts the board at /admin/queues behind admin-role auth", async () => {
-    const roles: string[] = [];
-    const app = mountWorkflowBoard({
-      roleAuthMiddleware: (role) => {
-        roles.push(role);
-        return (_req, _res, next) => {
-          next();
-        };
-      },
-    });
-
-    await withServer(app, async (baseUrl) => {
-      const response = await fetch(`${baseUrl}/admin/queues`);
-      expect(response.status).not.toBe(404);
-      expect(roles).toEqual(["admin"]);
+  it.each([
+    { boardPath: undefined, path: "/admin/queues" },
+    { boardPath: "/ops/queues", path: "/ops/queues" },
+  ])("requires the admin role at $path", async ({ boardPath, path }) => {
+    await withServer(mountWorkflowBoard(boardPath), async (baseUrl) => {
+      const url = baseUrl + path;
+      const denied = await fetch(url, { headers: { "x-test-role": "user" } });
+      expect(denied.status).toBe(403);
+      const admin = { headers: { "x-test-role": "admin" } };
+      const response = await fetch(url, admin);
+      expect(response.status).toBe(200);
+      expect(response.headers.get("content-type")).toContain("text/html");
+      expect(await response.text()).toContain('id="__UI_CONFIG__"');
+      if (boardPath) {
+        expect((await fetch(`${baseUrl}/admin/queues`, admin)).status).toBe(404);
+      }
     });
   });
 
   it("skips the board when boardPath is null", async () => {
-    const app = mountWorkflowBoard({ boardPath: null });
-
-    await withServer(app, async (baseUrl) => {
-      const response = await fetch(`${baseUrl}/admin/queues`);
-      expect(response.status).toBe(404);
-    });
-  });
-
-  it("mounts the board at a custom boardPath", async () => {
-    const app = mountWorkflowBoard({ boardPath: "/ops/queues" });
-
-    await withServer(app, async (baseUrl) => {
-      const [custom, defaultPath] = await Promise.all([
-        fetch(`${baseUrl}/ops/queues`),
-        fetch(`${baseUrl}/admin/queues`),
-      ]);
-      expect(custom.status).not.toBe(404);
-      expect(defaultPath.status).toBe(404);
+    await withServer(mountWorkflowBoard(null), async (baseUrl) => {
+      expect((await fetch(`${baseUrl}/admin/queues`)).status).toBe(404);
     });
   });
 });

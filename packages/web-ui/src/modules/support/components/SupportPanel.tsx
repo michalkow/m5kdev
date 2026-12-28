@@ -258,7 +258,7 @@ export function SupportPanelView({
                 <h3 className="truncate text-sm font-semibold">
                   {composing ? t("support.chat.new") : title}
                 </h3>
-                {current && status}
+                {status}
               </div>
               {current && (
                 <>

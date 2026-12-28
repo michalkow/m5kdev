@@ -113,6 +113,14 @@ function safeText(schema: ZodType | undefined, text: string) {
   }
 }
 
+function createOperation(attribution: AIAttribution, feature: string): AIOperation {
+  return Object.freeze({
+    id: randomUUID(),
+    attribution: Object.freeze({ ...attribution }),
+    feature,
+  });
+}
+
 export class ManagedModels {
   private readonly scope = new AsyncLocalStorage<AIOperation>();
   private readonly health = {
@@ -159,11 +167,7 @@ export class ManagedModels {
     run: () => Promise<T>
   ): Promise<T> {
     if (this.inheritedOperation(attribution)) return run();
-    const scope = Object.freeze({
-      id: randomUUID(),
-      attribution: Object.freeze({ ...attribution }),
-      feature,
-    });
+    const scope = createOperation(attribution, feature);
     await this.admit?.(scope.attribution);
     return this.scope.run(scope, run);
   }
@@ -173,12 +177,7 @@ export class ManagedModels {
     messages: Parameters<MastraMemory["saveMessages"]>[0]["messages"]
   ) {
     const scope =
-      this.inheritedOperation(attribution) ??
-      Object.freeze({
-        id: randomUUID(),
-        attribution: Object.freeze({ ...attribution }),
-        feature: "memory.save",
-      });
+      this.inheritedOperation(attribution) ?? createOperation(attribution, "memory.save");
     return this.scope.run(scope, () => memory.saveMessages({ messages }));
   }
 

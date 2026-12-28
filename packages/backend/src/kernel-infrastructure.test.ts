@@ -33,6 +33,7 @@ jest.mock("openid-client", () => ({}));
 interface PackageExports {
   readonly exports: Record<string, unknown>;
   readonly dependencies?: Record<string, string>;
+  readonly devDependencies?: Record<string, string>;
   readonly peerDependencies?: Record<string, string>;
 }
 
@@ -89,58 +90,56 @@ describe("Kernel infrastructure package surface", () => {
   });
 
   it("does not depend on pdf-parse, mammoth, turndown, or ffmpeg-ffprobe-static", () => {
-    const manifest = JSON.parse(readFileSync(join(__dirname, "../package.json"), "utf8")) as {
-      dependencies?: Record<string, string>;
-      devDependencies?: Record<string, string>;
-    };
-    expect(manifest.dependencies?.["pdf-parse"]).toBeUndefined();
-    expect(manifest.dependencies?.mammoth).toBeUndefined();
-    expect(manifest.dependencies?.turndown).toBeUndefined();
-    expect(manifest.devDependencies?.["@types/turndown"]).toBeUndefined();
-    expect(manifest.dependencies?.["ffmpeg-ffprobe-static"]).toBeUndefined();
+    expect(pkg.dependencies?.["pdf-parse"]).toBeUndefined();
+    expect(pkg.dependencies?.mammoth).toBeUndefined();
+    expect(pkg.dependencies?.turndown).toBeUndefined();
+    expect(pkg.devDependencies?.["@types/turndown"]).toBeUndefined();
+    expect(pkg.dependencies?.["ffmpeg-ffprobe-static"]).toBeUndefined();
   });
 
   it("loads BaseModule from Kernel infrastructure and the compatibility re-export", () => {
     expect(BaseModule).toBe(BaseModuleCompat);
   });
 
-  it("boots createBackendApp with a Core Module that is not base or utils", () => {
-    const client = createTestPool();
-    const module = new CoreFixtureModule();
-    expect(module.id).not.toBe("base");
-    expect(module.id).not.toBe("utils");
-    const built = createBackendApp({ db: { client } }, [module] as const);
-    expect(Object.keys(built.modules)).toEqual(["core-fixture"]);
-    void client.end();
-  });
-
-  it("boots createBackendApp when PdfModule from the Optional package is registered", () => {
-    const client = createTestPool();
-    const built = createBackendApp({ db: { client } }, [new PdfModule()] as const);
-    expect(Object.keys(built.modules)).toEqual(["pdf"]);
-    void client.end();
-  });
-
-  it("boots createBackendApp when DocxModule from the Optional package is registered", () => {
-    const client = createTestPool();
-    const built = createBackendApp({ db: { client } }, [new DocxModule()] as const);
-    expect(Object.keys(built.modules)).toEqual(["docx"]);
-    void client.end();
-  });
-
-  it("boots createBackendApp when VideoModule from the Optional package is registered", () => {
-    const client = createTestPool();
-    const built = createBackendApp({ db: { client } }, [new VideoModule()] as const);
-    expect(Object.keys(built.modules)).toEqual(["video"]);
-    void client.end();
-  });
-
   it("keeps Connection module id as connect", () => {
     expect(new ConnectModule([]).id).toBe("connect");
   });
 
+  it("keeps Inbound callback module id as webhook", () => {
+    expect(new WebhookModule().id).toBe("webhook");
+  });
+});
+
+describe("Kernel module composition", () => {
+  let client: ReturnType<typeof createTestPool>;
+  beforeAll(() => {
+    client = createTestPool();
+  });
+  afterAll(async () => {
+    await client?.end();
+  });
+
+  it("boots createBackendApp with a Core Module that is not base or utils", () => {
+    const built = createBackendApp({ db: { client } }, [new CoreFixtureModule()] as const);
+    expect(Object.keys(built.modules)).toEqual(["core-fixture"]);
+  });
+
+  it("boots createBackendApp when PdfModule from the Optional package is registered", () => {
+    const built = createBackendApp({ db: { client } }, [new PdfModule()] as const);
+    expect(Object.keys(built.modules)).toEqual(["pdf"]);
+  });
+
+  it("boots createBackendApp when DocxModule from the Optional package is registered", () => {
+    const built = createBackendApp({ db: { client } }, [new DocxModule()] as const);
+    expect(Object.keys(built.modules)).toEqual(["docx"]);
+  });
+
+  it("boots createBackendApp when VideoModule from the Optional package is registered", () => {
+    const built = createBackendApp({ db: { client } }, [new VideoModule()] as const);
+    expect(Object.keys(built.modules)).toEqual(["video"]);
+  });
+
   it("boots createBackendApp when SocialModule from the Optional package is registered with Connection and File", () => {
-    const client = createTestPool();
     const built = createBackendApp(
       { db: { client }, schema: { ...connectTables, ...fileTables } },
       [
@@ -151,11 +150,9 @@ describe("Kernel infrastructure package surface", () => {
       ] as const
     );
     expect(Object.keys(built.modules).sort()).toEqual(["auth", "connect", "file", "social"]);
-    void client.end();
   });
 
   it("throws when SocialModule is missing Connection or File", () => {
-    const client = createTestPool();
     const schema = { ...connectTables, ...fileTables };
     expect(() => createBackendApp({ db: { client } }, [new SocialModule([])] as const)).toThrow(
       'Backend module "social" is missing required dependency "connect"'
@@ -173,25 +170,17 @@ describe("Kernel infrastructure package surface", () => {
         new AuthFixtureModule(),
       ] as const)
     ).toThrow('Backend module "social" is missing required dependency "connect"');
-    void client.end();
   });
 
   it("boots FileModule with Auth and no local-upload router", () => {
-    const client = createTestPool();
     const built = createBackendApp({ db: { client }, schema: { ...fileTables } }, [
       new FileModule(),
       new AuthFixtureModule(),
     ] as const);
     expect(Object.keys(built.modules).sort()).toEqual(["auth", "file"]);
-    void client.end();
-  });
-
-  it("keeps Inbound callback module id as webhook", () => {
-    expect(new WebhookModule().id).toBe("webhook");
   });
 
   it("boots createBackendApp when ClayModule from the Optional package is registered with Inbound callback", () => {
-    const client = createTestPool();
     const built = createBackendApp({ db: { client }, schema: { ...webhookTables } }, [
       new ClayModule({
         tables: { enrichment: { webhookUrl: "https://example.test/clay" } },
@@ -199,11 +188,9 @@ describe("Kernel infrastructure package surface", () => {
       new WebhookModule(),
     ] as const);
     expect(Object.keys(built.modules).sort()).toEqual(["clay", "webhook"]);
-    void client.end();
   });
 
   it("throws when ClayModule is missing Inbound callback", () => {
-    const client = createTestPool();
     expect(() =>
       createBackendApp({ db: { client } }, [
         new ClayModule({
@@ -211,6 +198,5 @@ describe("Kernel infrastructure package surface", () => {
         }),
       ] as const)
     ).toThrow('Backend module "clay" is missing required dependency "webhook"');
-    void client.end();
   });
 });

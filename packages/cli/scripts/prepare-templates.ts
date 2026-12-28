@@ -21,30 +21,13 @@ import {
   readCatalog,
   renderConsumerWorkspace,
 } from "../src/catalog";
-import { TEXT_BASENAMES } from "../src/fs";
+import { isTextFile } from "../src/fs";
 
 const CLI_ROOT = path.resolve(__dirname, "..");
 const REPO_ROOT = path.resolve(CLI_ROOT, "../..");
 const STARTER_DIR = path.join(REPO_ROOT, "apps/starter");
 const ROOT_TEMPLATES_DIR = path.join(CLI_ROOT, "root-templates");
 const OUT_DIR = path.join(CLI_ROOT, "templates/minimal-app");
-
-const TEXT_EXTENSIONS = new Set([
-  ".ts",
-  ".tsx",
-  ".js",
-  ".mjs",
-  ".cjs",
-  ".json",
-  ".md",
-  ".css",
-  ".html",
-  ".svg",
-  ".yaml",
-  ".yml",
-  ".txt",
-  ".toml",
-]);
 
 /** Paths (relative to the starter root) never emitted into templates. */
 const EXCLUDED = [
@@ -237,12 +220,6 @@ function isExcluded(relPath: string): boolean {
   });
 }
 
-function isTextFile(filePath: string): boolean {
-  const base = path.basename(filePath);
-  if (TEXT_BASENAMES.has(base)) return true;
-  return TEXT_EXTENSIONS.has(path.extname(filePath));
-}
-
 function tokenize(source: string, relativePath?: string): string {
   let content = source;
   if (relativePath === "docs/package.json") {
@@ -326,11 +303,9 @@ function main(): void {
     const rel = path.relative(STARTER_DIR, file);
     if (isExcluded(rel)) continue;
 
-    // starter/.gitignore covers app-relative runtime artifacts
-    const destRel =
-      rel === ".gitignore" ? path.join("apps", ".gitignore") : path.join("apps", tokenizePath(rel));
+    const destRel = path.join("apps", tokenizePath(rel));
 
-    if (isTextFile(file)) {
+    if (isTextFile(path.basename(file))) {
       const content = tokenize(fs.readFileSync(file, "utf8"), rel);
       const target = path.join(OUT_DIR, `${destRel}.tpl`);
       fs.mkdirSync(path.dirname(target), { recursive: true });

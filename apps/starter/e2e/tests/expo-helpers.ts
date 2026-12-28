@@ -1,8 +1,5 @@
 import type { Page } from "@playwright/test";
 import { expect } from "@playwright/test";
-import { createTrpcClient } from "./helpers";
-
-export const createExpoTrpcClient = createTrpcClient;
 
 export async function expoSignUp(page: Page, email: string, password: string) {
   await page.goto("/signup");
@@ -17,11 +14,6 @@ export async function expoLogin(page: Page, email: string, password: string) {
   await page.getByTestId("login-password").fill(password);
   await page.getByTestId("login-submit").click();
   await expect(page.getByTestId("session-email")).toContainText(email);
-}
-
-export async function expoLogout(page: Page) {
-  await page.goto("/logout");
-  await expect(page).toHaveURL(/\/login/);
 }
 
 export async function expectExpoLoginRejected(page: Page, email: string, password: string) {

@@ -1,6 +1,10 @@
 import { drizzle } from "drizzle-orm/node-postgres";
+import { err } from "neverthrow";
 import type { Pool } from "pg";
-import { createTestPool, prepareTestSchema } from "../../../test/postgresql";
+import { prepareExperienceTables } from "../../../test/experience.fixtures";
+import { createTestPool } from "../../../test/postgresql";
+import { parseCallbackUrl } from "../../../test/webhook";
+import { ServerError } from "../../../utils/errors";
 import { webhook } from "../webhook.db";
 import { WebhookRepository } from "../webhook.repository";
 import { WebhookService, type WebhookServiceConfig } from "../webhook.service";
@@ -8,23 +12,6 @@ import { WebhookService, type WebhookServiceConfig } from "../webhook.service";
 const schema = { webhook };
 const API_URL = "https://api.example.test";
 const PROCESS_SECRET = "process-secret";
-
-async function createTables(client: Pool): Promise<void> {
-  const namespace = await prepareTestSchema(client);
-  await client.query(`
-    CREATE TABLE "${namespace}".webhook (
-      id TEXT PRIMARY KEY NOT NULL,
-      created_at TIMESTAMPTZ NOT NULL,
-      updated_at TIMESTAMPTZ,
-      timeout_sec INTEGER NOT NULL DEFAULT 60,
-      status TEXT NOT NULL DEFAULT 'WAITING',
-      error TEXT,
-      payload JSONB,
-      name TEXT,
-      secret TEXT
-    );
-  `);
-}
 
 function createService(client: Pool, config?: Partial<WebhookServiceConfig>): WebhookService {
   const orm = drizzle(client, { schema });
@@ -45,26 +32,88 @@ function createService(client: Pool, config?: Partial<WebhookServiceConfig>): We
   });
 }
 
-function parseCallbackUrl(url: string): { id: string; token: string } {
-  const parsed = new URL(url);
-  const id = parsed.pathname.split("/").filter(Boolean).pop();
-  const token = parsed.searchParams.get("token");
-  if (!id || !token) {
-    throw new Error(`callback URL missing id or token: ${url}`);
-  }
-  return { id, token };
-}
-
 describe("WebhookService.waitForRequest mint", () => {
   let client: Pool;
 
   beforeEach(async () => {
     client = createTestPool();
-    await createTables(client);
+    await prepareExperienceTables(client, schema);
   });
 
   afterEach(async () => {
     await client.end();
+  });
+
+  it.each(["deadline", "provider failure"])(
+    "keeps a completed response after %s",
+    async (reason) => {
+      const service = createService(client);
+      const result = await service.waitForRequest(async (url) => {
+        const { id } = parseCallbackUrl(url);
+        (await service.completed(id, { accepted: true }))._unsafeUnwrap();
+        if (reason === "provider failure") throw new Error("late failure");
+        await new Promise((resolve) => setTimeout(resolve, 5));
+      }, 0);
+      expect(result._unsafeUnwrap()).toEqual({ accepted: true });
+    }
+  );
+
+  it("returns a delivery committed between the WAITING read and timeout write", async () => {
+    const service = createService(client);
+    const repository = service.repository.webhook;
+    const timeout = repository.timeout.bind(repository);
+    const attempt = jest.spyOn(repository, "timeout").mockImplementationOnce(async (id) => {
+      (await service.completed(id, { accepted: true }))._unsafeUnwrap();
+      return timeout(id);
+    });
+
+    const result = await service.waitForRequest(() => undefined, 0);
+    expect(attempt).toHaveBeenCalledTimes(1);
+    expect(result._unsafeUnwrap()).toEqual({ accepted: true });
+  });
+
+  it.each(["findById", "timeout", "registerError"] as const)(
+    "reports a storage failure in %s to the waiter",
+    async (operation) => {
+      const service = createService(client);
+      const failure = new ServerError({ code: "INTERNAL_SERVER_ERROR", message: "Storage failed" });
+      jest.spyOn(service.repository.webhook, operation).mockResolvedValueOnce(err(failure));
+      const result = await service.waitForRequest(() => {
+        if (operation === "registerError") throw new Error("Provider failed");
+      }, 0);
+      expect(result._unsafeUnwrapErr()).toBe(failure);
+    }
+  );
+
+  it("accepts just one concurrent terminal write", async () => {
+    const repository = new WebhookRepository({
+      orm: drizzle(client, { schema }),
+      schema,
+      table: webhook,
+    });
+    const { id } = (await repository.create({ timeoutSec: 60 }))._unsafeUnwrap();
+    const results = await Promise.all([
+      repository.completed(id, "first"),
+      repository.completed(id, "second"),
+      repository.timeout(id),
+      repository.registerError(id, "ERROR_CALLBACK", "late failure"),
+    ]);
+    expect(results.filter((result) => result.isOk())).toHaveLength(1);
+    expect(results.flatMap((result) => (result.isErr() ? [result.error.code] : []))).toEqual([
+      "CONFLICT",
+      "CONFLICT",
+      "CONFLICT",
+    ]);
+  });
+
+  it("records an unanswered deadline and rejects later deliveries", async () => {
+    const service = createService(client);
+    let id = "";
+    const result = await service.waitForRequest((url) => {
+      id = parseCallbackUrl(url).id;
+    }, 0);
+    expect(result._unsafeUnwrapErr().code).toBe("GATEWAY_TIMEOUT");
+    expect((await service.completed(id, {}))._unsafeUnwrapErr().code).toBe("CONFLICT");
   });
 
   it("preserves JSON-looking strings as strings rather than reparsing payloads", async () => {
@@ -106,12 +155,13 @@ describe("WebhookService.waitForRequest mint", () => {
   it("mints an untyped callback URL from Kernel api URL with WEBHOOK_SECRET as token", async () => {
     const service = createService(client);
     let callbackUrl = "";
+    let accepted = false;
     const result = await service.waitForRequest<{ ok: boolean }>(async (url) => {
       callbackUrl = url;
       const { id } = parseCallbackUrl(url);
-      const completed = await service.completed(id, { ok: true });
-      expect(completed.isOk()).toBe(true);
+      accepted = (await service.completed(id, { ok: true })).isOk();
     });
+    expect(accepted).toBe(true);
     expect(result.isOk()).toBe(true);
     if (result.isOk()) {
       expect(result.value).toEqual({ ok: true });
@@ -199,6 +249,8 @@ describe("WebhookService.waitForRequest mint", () => {
 
   it("rejects WEBHOOK_SECRET for a named wait", async () => {
     const service = createService(client);
+    let denial: string | undefined;
+    let accepted = false;
     const result = await service.waitForRequest(
       async (url) => {
         const { id } = parseCallbackUrl(url);
@@ -207,21 +259,20 @@ describe("WebhookService.waitForRequest mint", () => {
           token: PROCESS_SECRET,
           payload: { hacked: true },
         });
-        expect(unauthorized.isErr()).toBe(true);
-        if (unauthorized.isErr()) {
-          expect(unauthorized.error.code).toBe("UNAUTHORIZED");
-        }
+        if (unauthorized.isErr()) denial = unauthorized.error.code;
         const authorized = await service.receive({
           id,
           token: "clay-secret",
           payload: { ok: true },
         });
-        expect(authorized.isOk()).toBe(true);
+        accepted = authorized.isOk();
       },
       60,
       { name: "clay" }
     );
-    expect(result.isOk()).toBe(true);
+    expect(denial).toBe("UNAUTHORIZED");
+    expect(accepted).toBe(true);
+    expect(result._unsafeUnwrap()).toEqual({ ok: true });
   });
 
   it("returns GATEWAY_TIMEOUT as a Result when the wait expires", async () => {

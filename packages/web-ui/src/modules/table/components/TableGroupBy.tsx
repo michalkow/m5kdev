@@ -28,10 +28,6 @@ export const TableGroupBy = ({
     onClose();
   };
 
-  const onClear = () => {
-    setSelected("");
-  };
-
   return (
     <div className="flex flex-col gap-2  min-w-[180px]">
       <RadioGroup value={selected} onChange={setSelected} variant="secondary">
@@ -47,7 +43,7 @@ export const TableGroupBy = ({
         ))}
       </RadioGroup>
       <div className="flex gap-2">
-        <Button size="sm" variant="tertiary" onPress={onClear} className="flex-1">
+        <Button size="sm" variant="tertiary" onPress={() => setSelected("")} className="flex-1">
           {t("web-ui:table.clear")}
         </Button>
         <Button size="sm" onPress={onApply} className="flex-1">

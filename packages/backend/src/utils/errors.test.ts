@@ -54,7 +54,6 @@ describe("reportError otel", () => {
     expect(finished.attributes["error.code"]).toBe("INTERNAL_SERVER_ERROR");
     expect(finished.attributes["error.layer"]).toBe("service");
     expect(finished.attributes["error.layerName"]).toBe("ExampleService");
-    expect(finished.events.some((event) => event.name === "exception")).toBe(true);
     expect(
       finished.events.find((event) => event.name === "exception")?.attributes?.["exception.message"]
     ).toBe("boom");

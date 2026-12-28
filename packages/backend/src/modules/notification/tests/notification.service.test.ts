@@ -1,11 +1,12 @@
 import type { NotificationKind } from "@m5kdev/commons/modules/notification/notification.constants";
+import { eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { err, ok } from "neverthrow";
 import type { Pool } from "pg";
 import { prepareExperienceTables } from "../../../test/experience.fixtures";
 import { createTestPool } from "../../../test/postgresql";
-import type { ServerError } from "../../../utils/errors";
-import type { Context } from "../../../utils/trpc";
+import { ServerError } from "../../../utils/errors";
+import type { Context, OrganizationContext } from "../../../utils/trpc";
 import * as authTables from "../../auth/auth.db";
 import type { User } from "../../auth/auth.lib";
 import type { WorkflowService } from "../../workflow/workflow.service";
@@ -83,8 +84,8 @@ const TEST_KINDS = [
 
 function stubWorkflow(trigger: jest.Mock): WorkflowService {
   return {
-    job: () => ({
-      handle: () => ({ trigger }),
+    job: ({ name }: { name: string }) => ({
+      handle: () => ({ trigger: (...args: unknown[]) => trigger(name, ...args) }),
     }),
   } as unknown as WorkflowService;
 }
@@ -105,7 +106,11 @@ function userContext(userId: string): Context {
   };
 }
 
-function orgContext(input: { userId: string; organizationId: string; memberId: string }): Context {
+function orgContext(input: {
+  userId: string;
+  organizationId: string;
+  memberId: string;
+}): OrganizationContext {
   return {
     session: {} as Context["session"],
     user: { id: input.userId } as User,
@@ -121,7 +126,7 @@ function orgContext(input: { userId: string; organizationId: string; memberId: s
   };
 }
 
-function ownerOrgAContext(): Context {
+function ownerOrgAContext(): OrganizationContext {
   return orgContext({
     userId: OWNER_ID,
     organizationId: ORG_A_ID,
@@ -129,7 +134,7 @@ function ownerOrgAContext(): Context {
   });
 }
 
-function ownerOrgBContext(): Context {
+function ownerOrgBContext(): OrganizationContext {
   return orgContext({
     userId: OWNER_ID,
     organizationId: ORG_B_ID,
@@ -137,7 +142,7 @@ function ownerOrgBContext(): Context {
   });
 }
 
-function otherOrgAContext(): Context {
+function otherOrgAContext(): OrganizationContext {
   return orgContext({
     userId: OTHER_ID,
     organizationId: ORG_A_ID,
@@ -146,109 +151,36 @@ function otherOrgAContext(): Context {
 }
 
 async function createTables(client: Pool): Promise<void> {
-  const namespace = await prepareExperienceTables(client, { users: authTables.users });
+  const namespace = await prepareExperienceTables(client, {
+    users: authTables.users,
+    organizations: authTables.organizations,
+    members: authTables.members,
+    ...notificationTables,
+  });
+  // The fixture creates columns and single-column uniqueness only.
   await client.query(`
-    CREATE TABLE "${namespace}".organizations (
-      id TEXT PRIMARY KEY NOT NULL,
-      name TEXT NOT NULL,
-      slug TEXT UNIQUE,
-      logo TEXT,
-      type TEXT,
-      parent_id TEXT,
-      created_at TIMESTAMPTZ NOT NULL,
-      onboarding INTEGER,
-      preferences JSONB DEFAULT '{}',
-      metadata JSONB DEFAULT '{}',
-      flags TEXT[] DEFAULT '{}',
-      locale TEXT,
-      currency TEXT,
-      stripe_customer_id TEXT UNIQUE,
-      stripe_sandbox_customer_id TEXT UNIQUE,
-      billing_exempt BOOLEAN NOT NULL DEFAULT false,
-      allow_cardless_trial BOOLEAN NOT NULL DEFAULT false,
-      cardless_trial_consumed JSONB DEFAULT '{}',
-      closed_at TIMESTAMPTZ
-    );
-  `);
-  await client.query(`
-    CREATE TABLE "${namespace}".members (
-      id TEXT PRIMARY KEY NOT NULL,
-      organization_id TEXT NOT NULL REFERENCES "${namespace}".organizations(id),
-      user_id TEXT REFERENCES "${namespace}".users(id),
-      email TEXT,
-      name TEXT NOT NULL DEFAULT '',
-      image TEXT,
-      role TEXT NOT NULL,
-      created_at TIMESTAMPTZ NOT NULL,
-      deleted_at TIMESTAMPTZ,
-      preferences JSONB DEFAULT '{}',
-      metadata JSONB DEFAULT '{}',
-      onboarding INTEGER,
-      flags TEXT[] DEFAULT '{}'
-    );
-  `);
-  await client.query(`
-    CREATE TABLE "${namespace}".notification_devices (
-      id TEXT PRIMARY KEY NOT NULL,
-      user_id TEXT NOT NULL REFERENCES "${namespace}".users(id) ON DELETE CASCADE,
-      platform TEXT NOT NULL,
-      endpoint TEXT UNIQUE,
-      subscription JSONB,
-      token TEXT UNIQUE,
-      label TEXT,
-      enabled BOOLEAN NOT NULL DEFAULT true,
-      created_at TIMESTAMPTZ NOT NULL,
-      updated_at TIMESTAMPTZ NOT NULL
-    );
-  `);
-  await client.query(`
-    CREATE TABLE "${namespace}".notifications (
-      id TEXT PRIMARY KEY NOT NULL,
-      member_id TEXT NOT NULL REFERENCES "${namespace}".members(id) ON DELETE CASCADE,
-      user_id TEXT NOT NULL REFERENCES "${namespace}".users(id) ON DELETE CASCADE,
-      kind TEXT NOT NULL,
-      title TEXT NOT NULL,
-      body TEXT NOT NULL,
-      data JSONB,
-      visible_in_inbox BOOLEAN NOT NULL,
-      armed_channels TEXT[] NOT NULL DEFAULT '{}',
-      web_pushed_at TIMESTAMPTZ,
-      mobile_pushed_at TIMESTAMPTZ,
-      emailed_at TIMESTAMPTZ,
-      read_at TIMESTAMPTZ,
-      created_at TIMESTAMPTZ NOT NULL,
-      updated_at TIMESTAMPTZ NOT NULL
-    );
-  `);
-  await client.query(`
-    CREATE TABLE "${namespace}".notification_preferences (
-      id TEXT PRIMARY KEY NOT NULL,
-      member_id TEXT NOT NULL REFERENCES "${namespace}".members(id) ON DELETE CASCADE,
-      kind TEXT NOT NULL,
-      channel TEXT NOT NULL,
-      created_at TIMESTAMPTZ NOT NULL,
-      updated_at TIMESTAMPTZ NOT NULL,
-      UNIQUE (member_id, kind, channel)
-    );
-  `);
-  await client.query(`
-    CREATE TABLE "${namespace}".notification_send_logs (
-      id TEXT PRIMARY KEY NOT NULL,
-      batch_id TEXT NOT NULL,
-      notification_id TEXT NOT NULL REFERENCES "${namespace}".notifications(id) ON DELETE CASCADE,
-      user_id TEXT NOT NULL REFERENCES "${namespace}".users(id) ON DELETE CASCADE,
-      device_id TEXT REFERENCES "${namespace}".notification_devices(id) ON DELETE SET NULL,
-      channel TEXT NOT NULL,
-      provider TEXT,
-      title TEXT NOT NULL,
-      body TEXT NOT NULL,
-      data JSONB,
-      status TEXT NOT NULL,
-      error TEXT,
-      job_id TEXT,
-      created_at TIMESTAMPTZ NOT NULL,
-      updated_at TIMESTAMPTZ NOT NULL
-    );
+    ALTER TABLE "${namespace}".organizations
+      ADD FOREIGN KEY (parent_id) REFERENCES "${namespace}".organizations(id) ON DELETE SET NULL;
+    ALTER TABLE "${namespace}".members
+      ADD FOREIGN KEY (organization_id) REFERENCES "${namespace}".organizations(id),
+      ADD FOREIGN KEY (user_id) REFERENCES "${namespace}".users(id);
+    CREATE UNIQUE INDEX members_attached_user_organization_unique
+      ON "${namespace}".members (user_id, organization_id) WHERE user_id IS NOT NULL;
+    CREATE UNIQUE INDEX members_live_pending_email_organization_unique
+      ON "${namespace}".members (email, organization_id) WHERE user_id IS NULL AND deleted_at IS NULL;
+    ALTER TABLE "${namespace}".notification_devices
+      ADD FOREIGN KEY (user_id) REFERENCES "${namespace}".users(id) ON DELETE CASCADE;
+    ALTER TABLE "${namespace}".notifications
+      ADD FOREIGN KEY (member_id) REFERENCES "${namespace}".members(id) ON DELETE CASCADE,
+      ADD FOREIGN KEY (user_id) REFERENCES "${namespace}".users(id) ON DELETE CASCADE;
+    ALTER TABLE "${namespace}".notification_preferences
+      ADD FOREIGN KEY (member_id) REFERENCES "${namespace}".members(id) ON DELETE CASCADE;
+    CREATE UNIQUE INDEX notification_preferences_member_kind_channel_unique
+      ON "${namespace}".notification_preferences (member_id, kind, channel);
+    ALTER TABLE "${namespace}".notification_send_logs
+      ADD FOREIGN KEY (notification_id) REFERENCES "${namespace}".notifications(id) ON DELETE CASCADE,
+      ADD FOREIGN KEY (user_id) REFERENCES "${namespace}".users(id) ON DELETE CASCADE,
+      ADD FOREIGN KEY (device_id) REFERENCES "${namespace}".notification_devices(id) ON DELETE SET NULL;
   `);
 }
 
@@ -276,7 +208,6 @@ async function insertMember(input: {
   id: string;
   organizationId: string;
   userId: string | null;
-  deletedAt?: Date | null;
 }): Promise<void> {
   const orm = drizzle(input.client, { schema: { members: authTables.members } });
   await orm.insert(authTables.members).values({
@@ -285,7 +216,6 @@ async function insertMember(input: {
     userId: input.userId,
     name: input.userId ?? input.id,
     role: "member",
-    deletedAt: input.deletedAt ?? null,
   });
 }
 
@@ -357,9 +287,9 @@ function createService(client: Pool): NotificationService {
   return createHarness(client).service;
 }
 
-describe("NotificationService Device tenancy", () => {
-  let client: Pool;
+let client: Pool;
 
+function setupNotificationDatabase() {
   beforeEach(async () => {
     client = createTestPool();
     await createTables(client);
@@ -369,6 +299,10 @@ describe("NotificationService Device tenancy", () => {
   afterEach(async () => {
     await client.end();
   });
+}
+
+describe("NotificationService Device tenancy", () => {
+  setupNotificationDatabase();
 
   it("rejects registering a web endpoint that belongs to another User", async () => {
     const service = createService(client);
@@ -499,7 +433,6 @@ describe("NotificationService Device tenancy", () => {
 
 describe("defaultNotificationGrants", () => {
   it("has organization own Grants and does not give admin read-all on Devices", () => {
-    expect(defaultNotificationGrants.some((grant) => grant.level === "organization")).toBe(true);
     const orgMemberRead = defaultNotificationGrants.find(
       (grant) =>
         grant.level === "organization" && grant.role === "member" && grant.action === "read"
@@ -513,17 +446,7 @@ describe("defaultNotificationGrants", () => {
 });
 
 describe("NotificationService inbox", () => {
-  let client: Pool;
-
-  beforeEach(async () => {
-    client = createTestPool();
-    await createTables(client);
-    await seedUsersAndMembers(client);
-  });
-
-  afterEach(async () => {
-    await client.end();
-  });
+  setupNotificationDatabase();
 
   it("fails send for an unknown kind without inserting or emitting", async () => {
     const { service, userEmit } = createHarness(client);
@@ -623,7 +546,7 @@ describe("NotificationService inbox", () => {
     const marked = await service.markRead(ownerOrgAContext(), id);
     expect(marked.isOk()).toBe(true);
     if (marked.isOk()) {
-      expect(marked.value.readAt).not.toBeNull();
+      expect(marked.value).toMatchObject({ id, readAt: expect.any(Date) });
     }
   });
 
@@ -677,15 +600,12 @@ describe("NotificationService inbox", () => {
       expect(missing.error.code).toBe("NOT_FOUND");
     }
 
-    await insertMember({
-      client,
-      id: "member-deleted",
-      organizationId: ORG_A_ID,
-      userId: OWNER_ID,
-      deletedAt: new Date(),
-    });
+    await drizzle(client)
+      .update(authTables.members)
+      .set({ deletedAt: new Date() })
+      .where(eq(authTables.members.id, MEMBER_OWNER_A));
     const deleted = await service.send({
-      memberId: "member-deleted",
+      memberId: MEMBER_OWNER_A,
       kind: "demo.ping",
       title: "Nope",
       body: "Deleted",
@@ -769,17 +689,7 @@ describe("NotificationService inbox", () => {
 });
 
 describe("NotificationService preferences", () => {
-  let client: Pool;
-
-  beforeEach(async () => {
-    client = createTestPool();
-    await createTables(client);
-    await seedUsersAndMembers(client);
-  });
-
-  afterEach(async () => {
-    await client.end();
-  });
+  setupNotificationDatabase();
 
   it("returns catalog kinds with default Channels on when prefs are missing", async () => {
     const { service } = createHarness(client);
@@ -1152,19 +1062,12 @@ describe("NotificationService preferences", () => {
 });
 
 describe("NotificationService push cascade", () => {
-  let client: Pool;
+  setupNotificationDatabase();
 
-  beforeEach(async () => {
+  beforeEach(() => {
     sendWebPushMock.mockReset().mockResolvedValue(undefined);
     sendApnMock.mockReset().mockResolvedValue(undefined);
     sendFcmMock.mockReset().mockResolvedValue(undefined);
-    client = createTestPool();
-    await createTables(client);
-    await seedUsersAndMembers(client);
-  });
-
-  afterEach(async () => {
-    await client.end();
   });
 
   it("does not send push immediately and schedules delayed web/mobile jobs", async () => {
@@ -1189,11 +1092,14 @@ describe("NotificationService push cascade", () => {
       expect(logs.value).toHaveLength(0);
     }
     if (sent.isOk()) {
+      expect(trigger).toHaveBeenCalledTimes(2);
       expect(trigger).toHaveBeenCalledWith(
+        "notification.webPush",
         { notificationId: sent.value.id },
         { jobOptions: { delay: 2 * 60 * 1000 } }
       );
       expect(trigger).toHaveBeenCalledWith(
+        "notification.mobilePush",
         { notificationId: sent.value.id },
         { jobOptions: { delay: 5 * 60 * 1000 } }
       );
@@ -1211,6 +1117,7 @@ describe("NotificationService push cascade", () => {
     expect(sent.isOk()).toBe(true);
     if (sent.isOk()) {
       expect(trigger).toHaveBeenCalledWith(
+        "notification.webPush",
         { notificationId: sent.value.id },
         { jobOptions: { delay: 1_000 } }
       );
@@ -1238,13 +1145,11 @@ describe("NotificationService push cascade", () => {
     if (sent.isOk()) {
       expect(sent.value.armedChannels).toEqual(["in-app", "mobile-push"]);
       expect(trigger).toHaveBeenCalledWith(
+        "notification.mobilePush",
         { notificationId: sent.value.id },
         { jobOptions: { delay: 5 * 60 * 1000 } }
       );
-      expect(trigger).not.toHaveBeenCalledWith(
-        { notificationId: sent.value.id },
-        { jobOptions: { delay: 2 * 60 * 1000 } }
-      );
+      expect(trigger).toHaveBeenCalledTimes(1);
       const delivered = await service.deliverWebPush(sent.value.id);
       expect(delivered.isOk()).toBe(true);
     }
@@ -1282,7 +1187,7 @@ describe("NotificationService push cascade", () => {
     const inbox = await service.listMyInbox(ownerOrgAContext());
     expect(inbox.isOk()).toBe(true);
     if (inbox.isOk()) {
-      expect(inbox.value[0]?.webPushedAt).not.toBeNull();
+      expect(inbox.value[0]).toMatchObject({ id, webPushedAt: expect.any(Date) });
       expect(inbox.value[0]?.mobilePushedAt).toBeNull();
     }
 
@@ -1291,6 +1196,8 @@ describe("NotificationService push cascade", () => {
     if (logs.isOk()) {
       expect(logs.value).toHaveLength(2);
       expect(logs.value.every((row) => row.notificationId === id)).toBe(true);
+      expect(new Set(logs.value.map((row) => row.batchId)).size).toBe(1);
+      expect(new Set(logs.value.map((row) => row.deviceId)).size).toBe(2);
       expect(logs.value.every((row) => row.channel === "web-push")).toBe(true);
       expect(logs.value.every((row) => row.status === "sent")).toBe(true);
     }
@@ -1346,7 +1253,7 @@ describe("NotificationService push cascade", () => {
     const afterMobile = await service.listMyInbox(ownerOrgAContext());
     expect(afterMobile.isOk()).toBe(true);
     if (afterMobile.isOk()) {
-      expect(afterMobile.value[0]?.mobilePushedAt).not.toBeNull();
+      expect(afterMobile.value[0]).toMatchObject({ id, mobilePushedAt: expect.any(Date) });
       expect(afterMobile.value[0]?.webPushedAt).toBeNull();
     }
 
@@ -1413,17 +1320,10 @@ describe("NotificationService push cascade", () => {
 });
 
 describe("NotificationService email cascade", () => {
-  let client: Pool;
+  setupNotificationDatabase();
 
-  beforeEach(async () => {
+  beforeEach(() => {
     sendWebPushMock.mockReset().mockResolvedValue(undefined);
-    client = createTestPool();
-    await createTables(client);
-    await seedUsersAndMembers(client);
-  });
-
-  afterEach(async () => {
-    await client.end();
   });
 
   it("does not send email immediately and schedules a 15m job", async () => {
@@ -1440,6 +1340,7 @@ describe("NotificationService email cascade", () => {
     expect(sendTemplate).not.toHaveBeenCalled();
     if (sent.isOk()) {
       expect(trigger).toHaveBeenCalledWith(
+        "notification.email",
         { notificationId: sent.value.id },
         { jobOptions: { delay: 15 * 60 * 1000 } }
       );
@@ -1458,6 +1359,7 @@ describe("NotificationService email cascade", () => {
     expect(sent.isOk()).toBe(true);
     if (sent.isOk()) {
       expect(trigger).toHaveBeenCalledWith(
+        "notification.email",
         { notificationId: sent.value.id },
         { jobOptions: { delay: 2_000 } }
       );
@@ -1489,7 +1391,7 @@ describe("NotificationService email cascade", () => {
     const inbox = await service.listMyInbox(ownerOrgAContext());
     expect(inbox.isOk()).toBe(true);
     if (inbox.isOk()) {
-      expect(inbox.value[0]?.emailedAt).not.toBeNull();
+      expect(inbox.value[0]).toMatchObject({ id, emailedAt: expect.any(Date) });
     }
 
     const logs = await service.listMySendLogs(userContext(OWNER_ID));
@@ -1507,67 +1409,38 @@ describe("NotificationService email cascade", () => {
     expect(sendTemplate).toHaveBeenCalledTimes(1);
   });
 
-  it("logs failure and leaves emailedAt unset when EmailModule send fails", async () => {
-    const sendTemplate = jest
-      .fn()
-      .mockResolvedValue(err({ message: "resend down" } as ServerError));
-    const { service } = createHarness(client, { email: { sendTemplate } });
-    const sent = await service.send({
-      memberId: MEMBER_OWNER_A,
-      kind: "demo.mail",
-      title: "Hello",
-      body: "World",
-    });
-    expect(sent.isOk()).toBe(true);
-    const id = sent.isOk() ? sent.value.id : "";
+  it.each([
+    { mode: "returns an Err", message: "resend down" },
+    { mode: "rejects", message: "resend threw" },
+  ])(
+    "logs one failure and leaves emailedAt unset when EmailModule $mode",
+    async ({ mode, message }) => {
+      const sendTemplate =
+        mode === "rejects"
+          ? jest.fn().mockRejectedValue(new Error(message))
+          : jest
+              .fn()
+              .mockResolvedValue(err(new ServerError({ code: "INTERNAL_SERVER_ERROR", message })));
+      const { service } = createHarness(client, { email: { sendTemplate } });
+      const { id } = (
+        await service.send({
+          memberId: MEMBER_OWNER_A,
+          kind: "demo.mail",
+          title: "Hello",
+          body: "World",
+        })
+      )._unsafeUnwrap();
 
-    const delivered = await service.deliverEmail(id);
-    expect(delivered.isOk()).toBe(true);
-
-    const inbox = await service.listMyInbox(ownerOrgAContext());
-    expect(inbox.isOk()).toBe(true);
-    if (inbox.isOk()) {
-      expect(inbox.value[0]?.emailedAt).toBeNull();
+      expect((await service.deliverEmail(id)).isOk()).toBe(true);
+      expect(sendTemplate).toHaveBeenCalledTimes(1);
+      const inbox = (await service.listMyInbox(ownerOrgAContext()))._unsafeUnwrap();
+      expect(inbox).toMatchObject([{ id, emailedAt: null }]);
+      const logs = (await service.listMySendLogs(userContext(OWNER_ID)))._unsafeUnwrap();
+      expect(logs).toMatchObject([
+        { notificationId: id, channel: "email", status: "failed", error: message },
+      ]);
     }
-
-    const logs = await service.listMySendLogs(userContext(OWNER_ID));
-    expect(logs.isOk()).toBe(true);
-    if (logs.isOk()) {
-      expect(logs.value).toHaveLength(1);
-      expect(logs.value[0]?.status).toBe("failed");
-      expect(logs.value[0]?.error).toBe("resend down");
-    }
-  });
-
-  it("logs failure when EmailModule send throws", async () => {
-    const sendTemplate = jest.fn().mockRejectedValue(new Error("resend threw"));
-    const { service } = createHarness(client, { email: { sendTemplate } });
-    const sent = await service.send({
-      memberId: MEMBER_OWNER_A,
-      kind: "demo.mail",
-      title: "Hello",
-      body: "World",
-    });
-    expect(sent.isOk()).toBe(true);
-    const id = sent.isOk() ? sent.value.id : "";
-
-    const delivered = await service.deliverEmail(id);
-    expect(delivered.isOk()).toBe(true);
-
-    const inbox = await service.listMyInbox(ownerOrgAContext());
-    expect(inbox.isOk()).toBe(true);
-    if (inbox.isOk()) {
-      expect(inbox.value[0]?.emailedAt).toBeNull();
-    }
-
-    const logs = await service.listMySendLogs(userContext(OWNER_ID));
-    expect(logs.isOk()).toBe(true);
-    if (logs.isOk()) {
-      expect(logs.value).toHaveLength(1);
-      expect(logs.value[0]?.status).toBe("failed");
-      expect(logs.value[0]?.error).toBe("resend threw");
-    }
-  });
+  );
 
   it("boots send() without EmailModule and does not succeed email", async () => {
     const { service, trigger } = createHarness(client);
@@ -1580,6 +1453,7 @@ describe("NotificationService email cascade", () => {
     expect(sent.isOk()).toBe(true);
     if (sent.isOk()) {
       expect(trigger).toHaveBeenCalledWith(
+        "notification.email",
         { notificationId: sent.value.id },
         { jobOptions: { delay: 15 * 60 * 1000 } }
       );
@@ -1645,7 +1519,7 @@ describe("NotificationService email cascade", () => {
     if (inbox.isOk()) {
       const row = inbox.value.find((item) => item.id === cascadeId);
       expect(row?.webPushedAt).toBeNull();
-      expect(row?.emailedAt).not.toBeNull();
+      expect(row?.emailedAt).toBeInstanceOf(Date);
     }
 
     const logs = await service.listMySendLogs(userContext(OWNER_ID));

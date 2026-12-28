@@ -6,6 +6,7 @@ import { err, ok } from "neverthrow";
 import type { z } from "zod";
 import type { ServerError } from "../utils/errors";
 import type { logger } from "../utils/logger";
+import { normalizeServerResult } from "../utils/result";
 import { serializeSpanValue, withSpan } from "../utils/telemetry";
 import type { Base } from "./base.abstract";
 import {
@@ -594,24 +595,6 @@ const DEFAULT_CONTEXT_FILTER_INCLUDE = [
   "user",
 ] as const satisfies readonly ServiceProcedureContextFilterScope[];
 
-function isServerResult<T>(value: unknown): value is ServerResult<T> {
-  return (
-    typeof value === "object" &&
-    value !== null &&
-    "isErr" in value &&
-    typeof (value as { isErr: unknown }).isErr === "function" &&
-    "isOk" in value &&
-    typeof (value as { isOk: unknown }).isOk === "function"
-  );
-}
-
-async function normalizeProcedureResult<T>(
-  result: ServiceProcedureResultLike<T>
-): Promise<ServerResult<T>> {
-  const resolved = await result;
-  return isServerResult<T>(resolved) ? resolved : ok(resolved);
-}
-
 function addProcedureContext<T>(result: ServerResult<T>, procedure: string): ServerResult<T> {
   if (result.isErr()) {
     result.error.addContext({ procedure });
@@ -727,7 +710,7 @@ function createRequireAuthStep<Repositories extends RepositoryMap, Services exte
   };
 }
 
-function createUseStep<
+function createNamedStep<
   TInput,
   TCtx extends ServiceProcedureContext,
   Repositories extends RepositoryMap,
@@ -735,14 +718,15 @@ function createUseStep<
   State extends ServiceProcedureState,
   TOutput,
 >(
+  stage: "use" | "input",
   stepName: string,
   step: ServiceProcedureStep<TInput, TCtx, Repositories, Services, State, TOutput>
 ): ProcedureRuntimeStep<Repositories, Services> {
   return {
-    stage: "use",
+    stage,
     stepName,
     run: async (args) =>
-      normalizeProcedureResult(
+      normalizeServerResult(
         step(args as ServiceProcedureArgs<TInput, TCtx, Repositories, Services, State>)
       ),
   };
@@ -767,7 +751,7 @@ function createLoadResourceStep<
     stage: "use",
     stepName,
     run: async (args) => {
-      const normalized = await normalizeProcedureResult(
+      const normalized = await normalizeServerResult(
         step(args as ServiceProcedureArgs<TInput, TCtx, Repositories, Services, State>)
       );
       if (normalized.isErr()) {
@@ -779,27 +763,6 @@ function createLoadResourceStep<
       }
       return ok(value as ServiceProcedureLoadedResource<TOutput>);
     },
-  };
-}
-
-function createInputStep<
-  TInput,
-  TCtx extends ServiceProcedureContext,
-  Repositories extends RepositoryMap,
-  Services extends ServiceMap,
-  State extends ServiceProcedureState,
-  TNextInput,
->(
-  stepName: string,
-  step: ServiceProcedureInputMapper<TInput, TCtx, Repositories, Services, State, TNextInput>
-): ProcedureRuntimeStep<Repositories, Services> {
-  return {
-    stage: "input",
-    stepName,
-    run: async (args) =>
-      normalizeProcedureResult(
-        step(args as ServiceProcedureArgs<TInput, TCtx, Repositories, Services, State>)
-      ),
   };
 }
 
@@ -841,7 +804,7 @@ function createAddMatchStep<
       const typedArgs = args as ServiceProcedureArgs<TInput, TCtx, Repositories, Services, State>;
       const input = typedArgs.input as TInput & { match?: QueryMatch };
       const match = input.match ?? {};
-      const normalized = await normalizeProcedureResult(resolve({ ...typedArgs, match }));
+      const normalized = await normalizeServerResult(resolve({ ...typedArgs, match }));
       if (normalized.isErr()) {
         return normalized;
       }
@@ -868,7 +831,7 @@ function createAddFiltersStep<
     stepName: "addFilters",
     run: async (args) => {
       const typedArgs = args as ServiceProcedureArgs<TInput, TCtx, Repositories, Services, State>;
-      const normalized = await normalizeProcedureResult(resolve(typedArgs));
+      const normalized = await normalizeServerResult(resolve(typedArgs));
       if (normalized.isErr()) {
         return normalized;
       }
@@ -923,147 +886,35 @@ function createAccessStep<
       if (actor.isErr()) return actor;
       const permissionOptions: PermissionCheckOptions = config.ownership ? { ownership: true } : {};
 
-      if ("entityStep" in config && typeof config.entityStep === "string") {
-        const entities = typedArgs.state[config.entityStep] as TEntities;
-
-        if (Array.isArray(entities)) {
-          const filtered = host.filterPermission(
-            actor.value,
-            config.action,
-            entities,
-            config.grants,
-            permissionOptions
-          );
-          (typedArgs.state as Record<string, unknown>)[config.entityStep] = filtered;
-          return ok(filtered);
-        }
-
-        if (isEntityListResult(entities)) {
-          const filtered = host.filterPermission(
-            actor.value,
-            config.action,
-            entities,
-            config.grants,
-            permissionOptions
-          );
-          (typedArgs.state as Record<string, unknown>)[config.entityStep] = filtered;
-          return ok(filtered);
-        }
-
-        const hasPermission = host.checkPermission(
-          actor.value,
-          config.action,
-          entities as Entity | undefined,
-          config.grants,
-          permissionOptions
-        );
-
-        if (!hasPermission) {
-          return host.error("FORBIDDEN");
-        }
-
-        return ok(entities);
-      }
-
-      if (typeof config.entities === "function") {
-        const resolveEntities = config.entities as (
-          args: ServiceProcedureArgs<TInput, TCtx, Repositories, Services, State>
-        ) => ServiceProcedureResultLike<TEntities>;
-
-        // "all" short-circuit: skip entity loading when grants already allow everything
-        if (
-          host.checkPermission(
-            actor.value,
-            config.action,
-            undefined,
-            config.grants,
-            permissionOptions
-          )
-        ) {
+      const { action, grants, entityStep, entities: source } = config;
+      let entities: ServiceProcedureAccessEntities;
+      if (typeof entityStep === "string") {
+        entities = typedArgs.state[entityStep] as ServiceProcedureAccessEntities;
+      } else if (typeof source === "function") {
+        // Only lazy entities can be skipped when a grant already allows all access.
+        if (host.checkPermission(actor.value, action, undefined, grants, permissionOptions)) {
           return ok(undefined);
         }
-
-        const entityResult = await normalizeProcedureResult(resolveEntities(typedArgs));
-        if (entityResult.isErr()) {
-          return entityResult;
-        }
-
-        const loadedEntities = entityResult.value;
-
-        if (Array.isArray(loadedEntities)) {
-          const filtered = host.filterPermission(
-            actor.value,
-            config.action,
-            loadedEntities as Entity[],
-            config.grants,
-            permissionOptions
-          );
-          return ok(filtered as TEntities);
-        }
-
-        if (isEntityListResult(loadedEntities)) {
-          const filtered = host.filterPermission(
-            actor.value,
-            config.action,
-            loadedEntities,
-            config.grants,
-            permissionOptions
-          );
-          return ok(filtered as TEntities);
-        }
-
-        const hasPermission = host.checkPermission(
-          actor.value,
-          config.action,
-          loadedEntities as Entity | undefined,
-          config.grants,
-          permissionOptions
-        );
-
-        if (!hasPermission) {
-          return host.error("FORBIDDEN");
-        }
-
-        return ok(loadedEntities);
+        const resolved = await normalizeServerResult(source(typedArgs));
+        if (resolved.isErr()) return resolved;
+        entities = resolved.value;
+      } else {
+        entities = source;
       }
 
-      const entities = config.entities;
-
+      let filtered: Entity[] | EntityListResult;
       if (Array.isArray(entities)) {
-        const filtered = host.filterPermission(
-          actor.value,
-          config.action,
-          entities,
-          config.grants,
-          permissionOptions
-        );
-        return ok(filtered as TEntities);
+        filtered = host.filterPermission(actor.value, action, entities, grants, permissionOptions);
+      } else if (isEntityListResult(entities)) {
+        filtered = host.filterPermission(actor.value, action, entities, grants, permissionOptions);
+      } else {
+        return host.checkPermission(actor.value, action, entities, grants, permissionOptions)
+          ? ok(entities)
+          : host.error("FORBIDDEN");
       }
 
-      if (isEntityListResult(entities)) {
-        const filtered = host.filterPermission(
-          actor.value,
-          config.action,
-          entities,
-          config.grants,
-          permissionOptions
-        );
-        return ok(filtered as TEntities);
-      }
-
-      const hasPermission = host.checkPermission(
-        actor.value,
-        config.action,
-        entities,
-        config.grants,
-        permissionOptions
-      );
-
-      if (!hasPermission) {
-        return host.error("FORBIDDEN");
-      }
-
-      return ok(entities);
+      if (typeof entityStep === "string") args.state[entityStep] = filtered;
+      return ok(filtered);
     },
   };
 }
@@ -1164,7 +1015,7 @@ function createProcedureHandler<
                 attributes: { input: serializeSpanValue(currentInput) },
               },
               () =>
-                normalizeProcedureResult(
+                normalizeServerResult(
                   handler({
                     input: currentInput as TInput,
                     ctx: typedCtx as TCtx,
@@ -1221,6 +1072,124 @@ function createProcedureHandler<
     );
 }
 
+function createProcedureMethods<
+  TInput,
+  TCtx extends ServiceProcedureContext,
+  Repositories extends RepositoryMap,
+  Services extends ServiceMap,
+  State extends ServiceProcedureState,
+  TExpectedOutput,
+  Permission extends boolean,
+>(
+  host: BaseServiceProcedureHost<Repositories, Services>,
+  config: ProcedureBuilderConfig<Repositories, Services>,
+  next: <
+    Input,
+    Context extends ServiceProcedureContext,
+    NewState extends ServiceProcedureState,
+    Output = TExpectedOutput,
+  >(
+    config: ProcedureBuilderConfig<Repositories, Services>
+  ) => Permission extends true
+    ? PermissionServiceProcedureBuilder<Input, Context, Repositories, Services, NewState, Output>
+    : ServiceProcedureBuilder<Input, Context, Repositories, Services, NewState, Output>
+) {
+  function append(step: ProcedureRuntimeStep<Repositories, Services>, steps = config.steps) {
+    assertUniqueStepName(steps, step.stepName);
+    return { ...config, steps: [...steps, step] };
+  }
+
+  type Handle = ServiceProcedureBuilder<
+    TInput,
+    TCtx,
+    Repositories,
+    Services,
+    State,
+    TExpectedOutput
+  >["handle"];
+
+  function handle<TOutput>(
+    handler: ServiceProcedureHandler<TInput, TCtx, Repositories, Services, State, TOutput>
+  ) {
+    return createProcedureHandler(host, config, handler);
+  }
+
+  return {
+    input<TSchema extends z.ZodType>(schema: TSchema, validate?: boolean) {
+      return next<z.infer<TSchema>, TCtx, State>(
+        validate
+          ? { ...config, steps: [...config.steps, createInputValidationStep(host, schema)] }
+          : config
+      );
+    },
+    output<TSchema extends z.ZodType>(schema: TSchema, validate?: boolean) {
+      return next<TInput, TCtx, State, z.infer<TSchema>>(
+        validate ? { ...config, outputSchema: schema } : config
+      );
+    },
+    use<StepName extends string, TOutput = void>(
+      stepName: StepName,
+      step: ServiceProcedureStep<TInput, TCtx, Repositories, Services, State, TOutput>
+    ) {
+      return next<TInput, TCtx, State & Record<StepName, ServiceProcedureStoredValue<TOutput>>>(
+        append(createNamedStep("use", stepName, step))
+      );
+    },
+    loadResource<StepName extends string, TOutput>(
+      stepName: StepName,
+      step: ServiceProcedureStep<TInput, TCtx, Repositories, Services, State, TOutput>,
+      options?: { notFoundMessage?: string }
+    ) {
+      const notFoundMessage = options?.notFoundMessage ?? DEFAULT_LOAD_RESOURCE_NOT_FOUND_MESSAGE;
+      return next<TInput, TCtx, State & Record<StepName, ServiceProcedureLoadedResource<TOutput>>>(
+        append(createLoadResourceStep(host, stepName, step, notFoundMessage))
+      );
+    },
+    mapInput<StepName extends string, TNextInput>(
+      stepName: StepName,
+      step: ServiceProcedureInputMapper<TInput, TCtx, Repositories, Services, State, TNextInput>
+    ) {
+      return next<
+        ServiceProcedureStoredValue<TNextInput>,
+        TCtx,
+        State & Record<StepName, ServiceProcedureStoredValue<TNextInput>>
+      >(append(createNamedStep("input", stepName, step)));
+    },
+    addContextFilter<
+      TInclude extends readonly ServiceProcedureContextFilterScope[] | undefined = undefined,
+    >(include?: TInclude) {
+      const steps = hasStepName(config.steps, "auth")
+        ? config.steps
+        : [...config.steps, createRequireAuthStep(host, "user")];
+      return next<
+        ServiceProcedureContextFilteredInput<TInput>,
+        ServiceProcedureAuthContext<ServiceProcedureRequiredScopeFromFilter<TInclude>, TCtx>,
+        State & { contextFilter: ServiceProcedureContextFilteredInput<TInput> }
+      >(append(createContextFilterStep(host, include), steps));
+    },
+    addFilters(
+      resolve: ServiceProcedureAddFiltersResolver<TInput, TCtx, Repositories, Services, State>
+    ) {
+      return next<
+        ServiceProcedureContextFilteredInput<TInput>,
+        TCtx,
+        State & { addFilters: ServiceProcedureContextFilteredInput<TInput> }
+      >(append(createAddFiltersStep(resolve)));
+    },
+    addMatch(
+      resolve: ServiceProcedureAddMatchResolver<TInput, TCtx, Repositories, Services, State>
+    ) {
+      return next<TInput, TCtx, State & { addMatch: TInput }>(append(createAddMatchStep(resolve)));
+    },
+    requireAuth<Scope extends ActorScope = "user">(scope?: Scope) {
+      return next<TInput, ServiceProcedureAuthContext<Scope, TCtx>, State & { auth: Actor[Scope] }>(
+        append(createRequireAuthStep(host, scope))
+      );
+    },
+    handle: handle as Handle,
+  };
+}
+
 export function createServiceProcedureBuilder<
   TInput,
   TCtx extends ServiceProcedureContext,
@@ -1232,159 +1201,15 @@ export function createServiceProcedureBuilder<
   host: BaseServiceProcedureHost<Repositories, Services>,
   config: ProcedureBuilderConfig<Repositories, Services>
 ): ServiceProcedureBuilder<TInput, TCtx, Repositories, Services, State, TExpectedOutput> {
-  function addContextFilter<
-    TInclude extends readonly ServiceProcedureContextFilterScope[] | undefined = undefined,
-  >(include?: TInclude) {
-    const steps = hasStepName(config.steps, "auth")
-      ? config.steps
-      : [...config.steps, createRequireAuthStep(host, "user")];
-
-    assertUniqueStepName(steps, "contextFilter");
-
-    return createServiceProcedureBuilder<
-      ServiceProcedureContextFilteredInput<TInput>,
-      ServiceProcedureAuthContext<ServiceProcedureRequiredScopeFromFilter<TInclude>, TCtx>,
-      Repositories,
-      Services,
-      State & { contextFilter: ServiceProcedureContextFilteredInput<TInput> },
-      TExpectedOutput
-    >(host, {
-      ...config,
-      steps: [...steps, createContextFilterStep(host, include)],
-    });
-  }
-
-  function addFilters(
-    resolve: ServiceProcedureAddFiltersResolver<TInput, TCtx, Repositories, Services, State>
-  ) {
-    assertUniqueStepName(config.steps, "addFilters");
-
-    return createServiceProcedureBuilder<
-      ServiceProcedureContextFilteredInput<TInput>,
-      TCtx,
-      Repositories,
-      Services,
-      State & { addFilters: ServiceProcedureContextFilteredInput<TInput> },
-      TExpectedOutput
-    >(host, {
-      ...config,
-      steps: [...config.steps, createAddFiltersStep(resolve)],
-    });
-  }
-
-  function addMatch(
-    resolve: ServiceProcedureAddMatchResolver<TInput, TCtx, Repositories, Services, State>
-  ) {
-    assertUniqueStepName(config.steps, "addMatch");
-
-    return createServiceProcedureBuilder<
-      TInput,
-      TCtx,
-      Repositories,
-      Services,
-      State & { addMatch: TInput },
-      TExpectedOutput
-    >(host, {
-      ...config,
-      steps: [...config.steps, createAddMatchStep(resolve)],
-    });
-  }
-
-  const builder: ServiceProcedureBuilder<
+  return createProcedureMethods<
     TInput,
     TCtx,
     Repositories,
     Services,
     State,
-    TExpectedOutput
-  > = {
-    input(schema, validate) {
-      const nextConfig = validate
-        ? { ...config, steps: [...config.steps, createInputValidationStep(host, schema)] }
-        : config;
-      return createServiceProcedureBuilder(host, nextConfig);
-    },
-    output(schema, validate) {
-      const nextConfig = validate ? { ...config, outputSchema: schema } : config;
-      return createServiceProcedureBuilder(host, nextConfig);
-    },
-    use<StepName extends string, TOutput = void>(
-      stepName: StepName,
-      step: ServiceProcedureStep<TInput, TCtx, Repositories, Services, State, TOutput>
-    ) {
-      assertUniqueStepName(config.steps, stepName);
-      return createServiceProcedureBuilder<
-        TInput,
-        TCtx,
-        Repositories,
-        Services,
-        State & Record<StepName, ServiceProcedureStoredValue<TOutput>>,
-        TExpectedOutput
-      >(host, {
-        ...config,
-        steps: [...config.steps, createUseStep(stepName, step)],
-      });
-    },
-    loadResource<StepName extends string, TOutput>(
-      stepName: StepName,
-      step: ServiceProcedureStep<TInput, TCtx, Repositories, Services, State, TOutput>,
-      options?: { notFoundMessage?: string }
-    ) {
-      assertUniqueStepName(config.steps, stepName);
-      const notFoundMessage = options?.notFoundMessage ?? DEFAULT_LOAD_RESOURCE_NOT_FOUND_MESSAGE;
-      return createServiceProcedureBuilder<
-        TInput,
-        TCtx,
-        Repositories,
-        Services,
-        State & Record<StepName, ServiceProcedureLoadedResource<TOutput>>,
-        TExpectedOutput
-      >(host, {
-        ...config,
-        steps: [...config.steps, createLoadResourceStep(host, stepName, step, notFoundMessage)],
-      });
-    },
-    mapInput<StepName extends string, TNextInput>(
-      stepName: StepName,
-      step: ServiceProcedureInputMapper<TInput, TCtx, Repositories, Services, State, TNextInput>
-    ) {
-      assertUniqueStepName(config.steps, stepName);
-      return createServiceProcedureBuilder<
-        ServiceProcedureStoredValue<TNextInput>,
-        TCtx,
-        Repositories,
-        Services,
-        State & Record<StepName, ServiceProcedureStoredValue<TNextInput>>,
-        TExpectedOutput
-      >(host, {
-        ...config,
-        steps: [...config.steps, createInputStep(stepName, step)],
-      });
-    },
-    addContextFilter,
-    addFilters,
-    addMatch,
-    requireAuth<Scope extends ActorScope = "user">(scope?: Scope) {
-      assertUniqueStepName(config.steps, "auth");
-      return createServiceProcedureBuilder<
-        TInput,
-        ServiceProcedureAuthContext<Scope, TCtx>,
-        Repositories,
-        Services,
-        State & { auth: Actor[Scope] },
-        TExpectedOutput
-      >(host, {
-        ...config,
-        steps: [...config.steps, createRequireAuthStep(host, scope ?? "user")],
-      });
-    },
-    // biome-ignore lint/suspicious/noExplicitAny: conditional handle type requires untyped implementation
-    handle(handler: any) {
-      return createProcedureHandler(host, config, handler);
-    },
-  } as ServiceProcedureBuilder<TInput, TCtx, Repositories, Services, State, TExpectedOutput>;
-
-  return builder;
+    TExpectedOutput,
+    false
+  >(host, config, (next) => createServiceProcedureBuilder(host, next));
 }
 
 export function createPermissionServiceProcedureBuilder<
@@ -1398,64 +1223,6 @@ export function createPermissionServiceProcedureBuilder<
   host: PermissionServiceProcedureHost<Repositories, Services>,
   config: ProcedureBuilderConfig<Repositories, Services>
 ): PermissionServiceProcedureBuilder<TInput, TCtx, Repositories, Services, State, TExpectedOutput> {
-  function addContextFilter<
-    TInclude extends readonly ServiceProcedureContextFilterScope[] | undefined = undefined,
-  >(include?: TInclude) {
-    const steps = hasStepName(config.steps, "auth")
-      ? config.steps
-      : [...config.steps, createRequireAuthStep(host, "user")];
-
-    assertUniqueStepName(steps, "contextFilter");
-
-    return createPermissionServiceProcedureBuilder<
-      ServiceProcedureContextFilteredInput<TInput>,
-      ServiceProcedureAuthContext<ServiceProcedureRequiredScopeFromFilter<TInclude>, TCtx>,
-      Repositories,
-      Services,
-      State & { contextFilter: ServiceProcedureContextFilteredInput<TInput> },
-      TExpectedOutput
-    >(host, {
-      ...config,
-      steps: [...steps, createContextFilterStep(host, include)],
-    });
-  }
-
-  function addFilters(
-    resolve: ServiceProcedureAddFiltersResolver<TInput, TCtx, Repositories, Services, State>
-  ) {
-    assertUniqueStepName(config.steps, "addFilters");
-
-    return createPermissionServiceProcedureBuilder<
-      ServiceProcedureContextFilteredInput<TInput>,
-      TCtx,
-      Repositories,
-      Services,
-      State & { addFilters: ServiceProcedureContextFilteredInput<TInput> },
-      TExpectedOutput
-    >(host, {
-      ...config,
-      steps: [...config.steps, createAddFiltersStep(resolve)],
-    });
-  }
-
-  function addMatch(
-    resolve: ServiceProcedureAddMatchResolver<TInput, TCtx, Repositories, Services, State>
-  ) {
-    assertUniqueStepName(config.steps, "addMatch");
-
-    return createPermissionServiceProcedureBuilder<
-      TInput,
-      TCtx,
-      Repositories,
-      Services,
-      State & { addMatch: TInput },
-      TExpectedOutput
-    >(host, {
-      ...config,
-      steps: [...config.steps, createAddMatchStep(resolve)],
-    });
-  }
-
   function access(
     accessConfig: ServiceProcedureAccessEntitiesConfig<TInput, TCtx, Repositories, Services, State>
   ): PermissionServiceProcedureBuilder<
@@ -1519,107 +1286,12 @@ export function createPermissionServiceProcedureBuilder<
     });
   }
 
-  const builder: PermissionServiceProcedureBuilder<
-    TInput,
-    TCtx,
-    Repositories,
-    Services,
-    State,
-    TExpectedOutput
-  > = {
-    input(schema, validate) {
-      const nextConfig = validate
-        ? { ...config, steps: [...config.steps, createInputValidationStep(host, schema)] }
-        : config;
-      return createPermissionServiceProcedureBuilder(host, nextConfig);
-    },
-    output(schema, validate) {
-      const nextConfig = validate ? { ...config, outputSchema: schema } : config;
-      return createPermissionServiceProcedureBuilder(host, nextConfig);
-    },
-    use<StepName extends string, TOutput = void>(
-      stepName: StepName,
-      step: ServiceProcedureStep<TInput, TCtx, Repositories, Services, State, TOutput>
-    ) {
-      assertUniqueStepName(config.steps, stepName);
-      return createPermissionServiceProcedureBuilder<
-        TInput,
-        TCtx,
-        Repositories,
-        Services,
-        State & Record<StepName, ServiceProcedureStoredValue<TOutput>>,
-        TExpectedOutput
-      >(host, {
-        ...config,
-        steps: [...config.steps, createUseStep(stepName, step)],
-      });
-    },
-    loadResource<StepName extends string, TOutput>(
-      stepName: StepName,
-      step: ServiceProcedureStep<TInput, TCtx, Repositories, Services, State, TOutput>,
-      options?: { notFoundMessage?: string }
-    ) {
-      assertUniqueStepName(config.steps, stepName);
-      const notFoundMessage = options?.notFoundMessage ?? DEFAULT_LOAD_RESOURCE_NOT_FOUND_MESSAGE;
-      return createPermissionServiceProcedureBuilder<
-        TInput,
-        TCtx,
-        Repositories,
-        Services,
-        State & Record<StepName, ServiceProcedureLoadedResource<TOutput>>,
-        TExpectedOutput
-      >(host, {
-        ...config,
-        steps: [...config.steps, createLoadResourceStep(host, stepName, step, notFoundMessage)],
-      });
-    },
-    mapInput<StepName extends string, TNextInput>(
-      stepName: StepName,
-      step: ServiceProcedureInputMapper<TInput, TCtx, Repositories, Services, State, TNextInput>
-    ) {
-      assertUniqueStepName(config.steps, stepName);
-      return createPermissionServiceProcedureBuilder<
-        ServiceProcedureStoredValue<TNextInput>,
-        TCtx,
-        Repositories,
-        Services,
-        State & Record<StepName, ServiceProcedureStoredValue<TNextInput>>,
-        TExpectedOutput
-      >(host, {
-        ...config,
-        steps: [...config.steps, createInputStep(stepName, step)],
-      });
-    },
-    addContextFilter,
-    addFilters,
-    addMatch,
-    requireAuth<Scope extends ActorScope = "user">(scope?: Scope) {
-      assertUniqueStepName(config.steps, "auth");
-      return createPermissionServiceProcedureBuilder<
-        TInput,
-        ServiceProcedureAuthContext<Scope, TCtx>,
-        Repositories,
-        Services,
-        State & { auth: Actor[Scope] },
-        TExpectedOutput
-      >(host, {
-        ...config,
-        steps: [...config.steps, createRequireAuthStep(host, scope ?? "user")],
-      });
-    },
+  return {
+    ...createProcedureMethods<TInput, TCtx, Repositories, Services, State, TExpectedOutput, true>(
+      host,
+      config,
+      (next) => createPermissionServiceProcedureBuilder(host, next)
+    ),
     access,
-    // biome-ignore lint/suspicious/noExplicitAny: conditional handle type requires untyped implementation
-    handle(handler: any) {
-      return createProcedureHandler(host, config, handler);
-    },
-  } as PermissionServiceProcedureBuilder<
-    TInput,
-    TCtx,
-    Repositories,
-    Services,
-    State,
-    TExpectedOutput
-  >;
-
-  return builder;
+  };
 }

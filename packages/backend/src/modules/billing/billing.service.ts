@@ -59,6 +59,7 @@ import {
   createCheckoutReturnUrls,
   verifyCheckoutReturn,
 } from "./billing.checkout";
+import { OPEN_SUBSCRIPTION_STATUSES } from "./billing.constants";
 import {
   type BrowserPortalPresentation,
   createPortalReturnUrl,
@@ -207,32 +208,40 @@ export class BillingService extends BasePermissionService<
     return authorized;
   }
 
+  private async authorizeBillingStart(ctx: BillingBrowserContext, returnPath?: string) {
+    const registry = this.presentation.registry;
+    if (!registry)
+      return this.error(
+        "INTERNAL_SERVER_ERROR",
+        "Browser Billing requires app.urls.web / VITE_APP_URL and app.urls.api / VITE_SERVER_URL"
+      );
+    const experience = registry.require(ctx.experience);
+    if (ctx.req) registry.validateCanonicalApiRequest(experience, ctx.req);
+    const destination = registry.destination(experience, returnPath ?? "/billing");
+    if (registry.strict && !this.presentation.flows)
+      return this.error("INTERNAL_SERVER_ERROR", "Billing flow signing is not configured");
+    if (!this.presentation.flows && returnPath !== undefined)
+      return this.error(
+        "BAD_REQUEST",
+        "Custom billing return paths require flow signing to be configured"
+      );
+    const authorized = await this.authorizeBillingBrowser(ctx);
+    if (authorized.isErr()) return err(authorized.error);
+    return ok({ experience, destination, owner: authorized.value });
+  }
+
   readonly startCheckout = this.procedure<unknown, BillingBrowserContext>("startCheckout")
     .input(checkoutStartInputSchema)
     .handle(async ({ input, ctx }) => {
-      const registry = this.presentation.registry;
-      if (!registry)
-        return this.error(
-          "INTERNAL_SERVER_ERROR",
-          "Browser Billing requires app.urls.web / VITE_APP_URL and app.urls.api / VITE_SERVER_URL"
-        );
-      const experience = registry.require(ctx.experience);
-      if (ctx.req) registry.validateCanonicalApiRequest(experience, ctx.req);
-      const destination = registry.destination(experience, input.returnPath ?? "/billing");
-      if (registry.strict && !this.presentation.flows)
-        return this.error("INTERNAL_SERVER_ERROR", "Billing flow signing is not configured");
-      if (!this.presentation.flows && input.returnPath !== undefined)
-        return this.error(
-          "BAD_REQUEST",
-          "Custom billing return paths require flow signing to be configured"
-        );
-      const authorized = await this.authorizeBillingBrowser(ctx);
-      if (authorized.isErr()) return err(authorized.error);
-      const session = await this.createCheckoutSession(
-        { priceId: input.priceId },
-        authorized.value,
-        { experience, destination, userId: ctx.user.id, sessionId: authorized.value.sessionId }
-      );
+      const start = await this.authorizeBillingStart(ctx, input.returnPath);
+      if (start.isErr()) return err(start.error);
+      const { experience, destination, owner } = start.value;
+      const session = await this.createCheckoutSession({ priceId: input.priceId }, owner, {
+        experience,
+        destination,
+        userId: owner.userId,
+        sessionId: owner.sessionId,
+      });
       if (session.isErr()) return err(session.error);
       if (!session.value.url)
         return this.error("INTERNAL_SERVER_ERROR", "Checkout did not provide a navigation URL");
@@ -304,32 +313,17 @@ export class BillingService extends BasePermissionService<
   readonly startPortal = this.procedure<unknown, BillingBrowserContext>("startPortal")
     .input(portalStartInputSchema)
     .handle(async ({ input, ctx }) => {
-      const registry = this.presentation.registry;
-      if (!registry)
-        return this.error(
-          "INTERNAL_SERVER_ERROR",
-          "Browser Billing requires app.urls.web / VITE_APP_URL and app.urls.api / VITE_SERVER_URL"
-        );
-      const experience = registry.require(ctx.experience);
-      if (ctx.req) registry.validateCanonicalApiRequest(experience, ctx.req);
-      const destination = registry.destination(experience, input.returnPath ?? "/billing");
-      if (registry.strict && !this.presentation.flows)
-        return this.error("INTERNAL_SERVER_ERROR", "Billing flow signing is not configured");
-      if (!this.presentation.flows && input.returnPath !== undefined)
-        return this.error(
-          "BAD_REQUEST",
-          "Custom billing return paths require flow signing to be configured"
-        );
-      const authorized = await this.authorizeBillingBrowser(ctx);
-      if (authorized.isErr()) return err(authorized.error);
-      const portal = await this.createBillingPortalSession(authorized.value, {
+      const start = await this.authorizeBillingStart(ctx, input.returnPath);
+      if (start.isErr()) return err(start.error);
+      const { experience, destination, owner } = start.value;
+      const portal = await this.createBillingPortalSession(owner, {
         experience,
         destination,
         source: {
           kind: "browser",
-          userId: ctx.user.id,
-          sessionId: authorized.value.sessionId,
-          memberId: authorized.value.memberId,
+          userId: owner.userId,
+          sessionId: owner.sessionId,
+          memberId: owner.memberId,
         },
       });
       if (portal.isErr()) return err(portal.error);
@@ -881,9 +875,7 @@ export class BillingService extends BasePermissionService<
       );
       if (stripeSubscriptions.isErr()) return err(stripeSubscriptions.error);
       const openOnStripe = stripeSubscriptions.value.some((subscription) =>
-        ["active", "trialing", "past_due", "unpaid", "paused", "incomplete"].includes(
-          subscription.status
-        )
+        OPEN_SUBSCRIPTION_STATUSES.includes(subscription.status)
       );
       if (openOnStripe) {
         return this.error("CONFLICT", "Organization already has a Subscription");
@@ -1147,20 +1139,7 @@ export class BillingService extends BasePermissionService<
   }: {
     organizationId: string;
   }): ServerResultAsync<boolean> {
-    const latest = await this.repository.billing.getLatestSubscription(organizationId);
-    if (latest.isErr()) return err(latest.error);
-    if (!latest.value?.stripeSubscriptionId) return ok(false);
-    if (latest.value.status === "canceled") return ok(false);
-
-    const canceled = await this.repository.billing.cancelStripeSubscription(
-      latest.value.stripeSubscriptionId
-    );
-    if (canceled.isErr()) return err(canceled.error);
-    if (latest.value.stripeCustomerId) {
-      const synced = await this.syncStripeData({ customerId: latest.value.stripeCustomerId });
-      if (synced.isErr()) return err(synced.error);
-    }
-    return ok(true);
+    return this.cancelSubscription({ organizationId, when: "immediate", ifMissing: "ignore" });
   }
 
   private evaluateAdminAccess(
@@ -1401,7 +1380,7 @@ export class BillingService extends BasePermissionService<
     .requireAuth("admin")
     .access({ action: "delete" })
     .handle(async ({ input }) => {
-      return this.cancelAdminSubscriptionForOrganization(input);
+      return this.cancelSubscription({ ...input, ifMissing: "error" });
     });
 
   async syncOrganizationSubscription(organizationId: string): ServerResultAsync<boolean> {
@@ -1567,15 +1546,12 @@ export class BillingService extends BasePermissionService<
     const started = await this.startCardlessTrial({
       organizationId,
       memberId: owner.value.id,
-      customerId: stripeCustomer.value.id,
       currency,
       customer: stripeCustomer.value,
     });
     if (started.isErr()) return err(started.error);
     if (!started.value) return this.error("BAD_REQUEST", CARDLESS_TRIAL_NO_DAYS_MESSAGE);
 
-    const consumed = await this.repository.billing.markCardlessTrialConsumed(organizationId);
-    if (consumed.isErr()) return err(consumed.error);
     return this.repository.billing.setAllowCardlessTrial({
       organizationId,
       allowCardlessTrial: true,
@@ -1585,13 +1561,11 @@ export class BillingService extends BasePermissionService<
   private async startCardlessTrial({
     organizationId,
     memberId,
-    customerId,
     currency,
     customer,
   }: {
     organizationId: string;
     memberId: string;
-    customerId: string;
     currency: string;
     customer: Stripe.Customer;
   }): ServerResultAsync<boolean> {
@@ -1609,7 +1583,7 @@ export class BillingService extends BasePermissionService<
     if (trialDays == null) return ok(false);
 
     const subscription = await this.repository.billing.createTrialSubscription({
-      customerId,
+      customerId: customer.id,
       organizationId,
       memberId,
       priceId: trialPriceId,
@@ -1622,7 +1596,7 @@ export class BillingService extends BasePermissionService<
     if (consumed.isErr()) return err(consumed.error);
 
     const syncResult = await this.syncStripeData({
-      customerId,
+      customerId: customer.id,
       memberId,
     });
     if (syncResult.isErr()) return err(syncResult.error);
@@ -1830,17 +1804,19 @@ export class BillingService extends BasePermissionService<
     return ok(true);
   }
 
-  private async cancelAdminSubscriptionForOrganization({
+  private async cancelSubscription({
     organizationId,
     when,
+    ifMissing,
   }: {
     organizationId: string;
     when: "immediate" | "period_end";
+    ifMissing: "ignore" | "error";
   }): ServerResultAsync<boolean> {
     const latest = await this.repository.billing.getLatestSubscription(organizationId);
     if (latest.isErr()) return err(latest.error);
     if (!latest.value?.stripeSubscriptionId) {
-      return this.error("NOT_FOUND", "Subscription not found");
+      return ifMissing === "ignore" ? ok(false) : this.error("NOT_FOUND", "Subscription not found");
     }
     if (latest.value.status === "canceled") return ok(false);
 

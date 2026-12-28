@@ -3,6 +3,7 @@ import { BaseModule, type ModuleExpressContext, type TableMap } from "../base/ba
 import type { EmailModule } from "./email.module";
 import type { EmailService, StoredEmail, StoredEmailSummary } from "./email.service";
 
+type StoredEmailRequest = Request<{ id: string }>;
 type EmailPreviewModuleDeps = { email: EmailModule };
 
 export type EmailPreviewModuleOptions = {
@@ -161,9 +162,8 @@ export class EmailPreviewModule extends BaseModule<
       sendJson(res, 200, email);
     });
 
-    router.get(`${this.mountPath}/:id/raw.html`, async (req: Request, res: Response) => {
-      const emailId = typeof req.params.id === "string" ? req.params.id : undefined;
-      const email = emailId ? await emailService.readStoredEmail(emailId) : undefined;
+    router.get(`${this.mountPath}/:id/raw.html`, async (req: StoredEmailRequest, res: Response) => {
+      const email = await emailService.readStoredEmail(req.params.id);
       if (!email) {
         res.status(404).type("text/plain").send("Email not found");
         return;
@@ -171,9 +171,8 @@ export class EmailPreviewModule extends BaseModule<
       res.type("html").send(email.html ?? "");
     });
 
-    router.get(`${this.mountPath}/:id.json`, async (req: Request, res: Response) => {
-      const emailId = typeof req.params.id === "string" ? req.params.id : undefined;
-      const email = emailId ? await emailService.readStoredEmail(emailId) : undefined;
+    router.get(`${this.mountPath}/:id.json`, async (req: StoredEmailRequest, res: Response) => {
+      const email = await emailService.readStoredEmail(req.params.id);
       if (!email) {
         sendJson(res, 404, { error: "Email not found" });
         return;
@@ -181,9 +180,8 @@ export class EmailPreviewModule extends BaseModule<
       sendJson(res, 200, email);
     });
 
-    router.get(`${this.mountPath}/:id`, async (req: Request, res: Response) => {
-      const emailId = typeof req.params.id === "string" ? req.params.id : undefined;
-      const email = emailId ? await emailService.readStoredEmail(emailId) : undefined;
+    router.get(`${this.mountPath}/:id`, async (req: StoredEmailRequest, res: Response) => {
+      const email = await emailService.readStoredEmail(req.params.id);
       if (!email) {
         res.status(404).type("text/plain").send("Email not found");
         return;

@@ -36,15 +36,11 @@ export function useWorkflowsRoute(): WorkflowsRouteState {
     )
   );
 
-  const invalidateList = async (): Promise<void> => {
-    await queryClient.invalidateQueries(trpc.workflow.list.queryFilter());
-  };
-
   const runMutation = useMutation(
     trpc.demoWorkflow.run.mutationOptions({
       onSuccess: async () => {
         toast.success(t("workflows.toast.triggered"));
-        await invalidateList();
+        await queryClient.invalidateQueries(trpc.workflow.list.queryFilter());
       },
       onError: (error) => {
         toast.error(error instanceof Error ? error.message : String(error));
@@ -57,8 +53,6 @@ export function useWorkflowsRoute(): WorkflowsRouteState {
     isLoading: listQuery.isLoading,
     isFetching: listQuery.isFetching,
     isTriggering: runMutation.isPending,
-    trigger: () => {
-      void runMutation.mutateAsync().catch(() => undefined);
-    },
+    trigger: () => runMutation.mutate(),
   };
 }

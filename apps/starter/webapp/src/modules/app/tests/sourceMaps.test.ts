@@ -69,7 +69,6 @@ process.exit(Number(process.env.UPLOAD_EXIT || 0));
     const result = build(true);
     expect(result.stderr + result.stdout).not.toContain("phx_private_fixture");
     if (result.status !== 0) throw new Error(result.stdout + result.stderr);
-    expect(result.status).toBe(0);
     expect(fs.existsSync(path.join(fixture, "upload.json"))).toBe(true);
     const upload = JSON.parse(fs.readFileSync(path.join(fixture, "upload.json"), "utf8"));
     expect(upload).toMatchObject({

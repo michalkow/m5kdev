@@ -37,18 +37,7 @@ const message = {
 it.each([false, true])(
   "renders safe message content and staff source visibility (%s)",
   async (showSource) => {
-    const i18n = createInstance();
-    await i18n.init({
-      lng: "en",
-      resources: {
-        en: { "web-ui": translations },
-      },
-    });
-    const html = renderToStaticMarkup(
-      <I18nextProvider i18n={i18n}>
-        <SupportMessageList showSource={showSource} messages={[message]} />
-      </I18nextProvider>
-    );
+    const html = await renderMessages([message], showSource);
     if (showSource) expect(html).toContain("Source: react-native");
     else expect(html).not.toContain("Source: react-native");
     expect(html).toContain("User");
@@ -60,12 +49,15 @@ it.each([false, true])(
   }
 );
 
-async function renderMessages(messages: ComponentProps<typeof SupportMessageList>["messages"]) {
+async function renderMessages(
+  messages: ComponentProps<typeof SupportMessageList>["messages"],
+  showSource?: boolean
+) {
   const i18n = createInstance();
   await i18n.init({ lng: "en", resources: { en: { "web-ui": translations } } });
   return renderToStaticMarkup(
     <I18nextProvider i18n={i18n}>
-      <SupportMessageList messages={messages} />
+      <SupportMessageList messages={messages} showSource={showSource} />
     </I18nextProvider>
   );
 }
@@ -75,7 +67,7 @@ it("renders Markdown replies, original text and viewing translations with docume
     {
       ...message,
       authorKind: "ai",
-      body: "Original **instructions**",
+      body: "**Original instructions**",
       publishedBody:
         "Open **Settings**.\n\n1. Choose *Employees*.\n2. Select `Add employee`.\n\n[Read the guide](https://help.example.com/team)\n\n```js\nconst team = [];\n```",
       renditions: [
@@ -84,7 +76,7 @@ it("renders Markdown replies, original text and viewing translations with docume
           provider: "fixture",
           sourceHash: "fixture",
           createdAt: new Date(0).toISOString(),
-          text: "Translated **instructions**",
+          text: "**Translated instructions**",
         },
       ],
     },
@@ -96,8 +88,9 @@ it("renders Markdown replies, original text and viewing translations with docume
   expect(html).toContain('href="https://help.example.com/team"');
   expect(html).toContain('target="_blank" rel="noopener noreferrer"');
   expect(html).toContain('class="language-js"');
-  expect(html).toContain("<strong>instructions</strong>");
-  expect(html).not.toContain("**instructions**");
+  expect(html).toContain("<strong>Original instructions</strong>");
+  expect(html).toContain("<strong>Translated instructions</strong>");
+  expect(html).not.toContain("**");
 });
 
 it.each(["user", "admin", "system"] as const)(

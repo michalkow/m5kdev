@@ -7,8 +7,6 @@ import { and, desc, eq, isNotNull, isNull } from "drizzle-orm";
 import type { Request, Response } from "express";
 import { v4 as uuidv4 } from "uuid";
 
-type TestHarnessTables = TableMap;
-
 function normalizedEmail(value: unknown) {
   return typeof value === "string" ? value.trim().toLowerCase() : "";
 }
@@ -35,7 +33,7 @@ function sendJson(res: Response, status: number, body: unknown) {
 
 export class TestHarnessModule extends BaseModule<
   Record<string, never>,
-  TestHarnessTables,
+  TableMap,
   Record<string, never>,
   Record<string, never>,
   never
@@ -43,7 +41,12 @@ export class TestHarnessModule extends BaseModule<
   readonly id = "auth-e2e-test-harness";
   override readonly dbDependsOn = ["auth"] as const;
 
-  override express({ db, infra }: ModuleExpressContext<Record<string, never>>) {
+  override express({ appConfig, db, env, infra }: ModuleExpressContext) {
+    const profile = env.AUTH_E2E_PROFILE;
+    if (appConfig.environment !== "local" || (profile !== "standard" && profile !== "waitlist")) {
+      return;
+    }
+
     infra.express.get("/__auth-e2e/user.json", async (req: Request, res: Response) => {
       const email = normalizedEmail(req.query.email);
       if (!email) {

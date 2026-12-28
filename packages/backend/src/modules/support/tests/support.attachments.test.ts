@@ -186,9 +186,19 @@ it("shares sealed staff Files only with the Case participant and removes issued 
           expect(shared.value.url).toBe(targetUrl);
           expect(await fetch(shared.value.url).then((response) => response.text())).toBe("Hello");
         }
-        await file.purgeSharedFile(interrupted.value.fileId);
+        const fileId = interrupted.value.fileId;
+        const blocked = await file.purgeSharedFile(fileId);
+        expect(blocked.isErr() && blocked.error.code).toBe("CONFLICT");
         expect((await fetch(interrupted.value.url)).status).toBe(404);
         expect((await fetch(targetUrl)).status).toBe(404);
+        const expired = await orm
+          .update(files)
+          .set({ uploadExpiresAt: new Date(0) })
+          .where(eq(files.id, fileId))
+          .returning({ id: files.id });
+        expect(expired).toEqual([{ id: fileId }]);
+        (await file.purgeSharedFile(fileId))._unsafeUnwrap();
+        expect(await orm.select().from(files).where(eq(files.id, fileId))).toEqual([]);
       }
     }
     const invalid = await support.initiateAttachment(
@@ -346,8 +356,13 @@ it("shares sealed staff Files only with the Case participant and removes issued 
     // No pending upload authorizations remain: verify erasing staff identity keeps
     // the published customer File while removing an unpublished upload.
     await orm.update(files).set({ uploadExpiresAt: new Date(0) });
+    const unusedFile = () => orm.select().from(files).where(eq(files.id, invalid.value.fileId));
+    expect(await unusedFile()).toHaveLength(1);
+    expect(await fetch(invalid.value.url).then((response) => response.text())).toBe("Hello");
     const purgedStaff = await support.purgeUserData("staff");
     if (purgedStaff.isErr()) throw purgedStaff.error;
+    expect(await unusedFile()).toEqual([]);
+    expect((await fetch(invalid.value.url)).status).toBe(404);
     await orm.delete(users).where(eq(users.id, "staff"));
     const retained = await support.downloadAttachment(attachment, ctx("user"));
     if (retained.isErr()) throw retained.error;

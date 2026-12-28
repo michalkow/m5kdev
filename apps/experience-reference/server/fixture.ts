@@ -30,7 +30,6 @@ import * as workflowTables from "@m5kdev/backend/modules/workflow/workflow.db";
 import { WorkflowModule } from "@m5kdev/backend/modules/workflow/workflow.module";
 import { experienceIdSchema } from "@m5kdev/commons/modules/app/experience.schema";
 import { hashPassword } from "better-auth/crypto";
-import { eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/node-postgres";
 import IORedis from "ioredis";
 import { Pool } from "pg";
@@ -639,7 +638,6 @@ export async function bootReference(topology: "local" | "shared") {
     return {
       built,
       billing,
-      pool,
       orm,
       port,
       origins,

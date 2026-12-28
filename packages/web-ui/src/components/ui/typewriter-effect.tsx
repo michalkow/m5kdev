@@ -4,18 +4,27 @@ import { motion, stagger, useAnimate, useInView } from "motion/react";
 import { useEffect } from "react";
 import { cn } from "../../lib/utils";
 
-export const TypewriterEffect = ({
-  words,
-  className,
-  cursorClassName,
-}: {
+interface TypewriterEffectProps {
   words: {
     text: string;
     className?: string;
   }[];
   className?: string;
   cursorClassName?: string;
-}) => {
+}
+
+function Cursor({ className }: { className: string }) {
+  return (
+    <motion.span
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      transition={{ duration: 0.8, repeat: Number.POSITIVE_INFINITY, repeatType: "reverse" }}
+      className={className}
+    />
+  );
+}
+
+export const TypewriterEffect = ({ words, className, cursorClassName }: TypewriterEffectProps) => {
   // split text inside of words into array of characters
   const wordsArray = words.map((word) => {
     return {
@@ -74,18 +83,7 @@ export const TypewriterEffect = ({
       )}
     >
       {renderWords()}
-      <motion.span
-        initial={{
-          opacity: 0,
-        }}
-        animate={{
-          opacity: 1,
-        }}
-        transition={{
-          duration: 0.8,
-          repeat: Number.POSITIVE_INFINITY,
-          repeatType: "reverse",
-        }}
+      <Cursor
         className={cn(
           "inline-block rounded-sm w-[4px] h-4 md:h-6 lg:h-10 bg-green-500",
           cursorClassName
@@ -99,14 +97,7 @@ export const TypewriterEffectSmooth = ({
   words,
   className,
   cursorClassName,
-}: {
-  words: {
-    text: string;
-    className?: string;
-  }[];
-  className?: string;
-  cursorClassName?: string;
-}) => {
+}: TypewriterEffectProps) => {
   // split text inside of words into array of characters
   const wordsArray = words.map((word) => {
     return {
@@ -161,19 +152,7 @@ export const TypewriterEffectSmooth = ({
           {renderWords()}{" "}
         </div>{" "}
       </motion.div>
-      <motion.span
-        initial={{
-          opacity: 0,
-        }}
-        animate={{
-          opacity: 1,
-        }}
-        transition={{
-          duration: 0.8,
-
-          repeat: Number.POSITIVE_INFINITY,
-          repeatType: "reverse",
-        }}
+      <Cursor
         className={cn("block rounded-sm w-[4px]  h-4 sm:h-6 xl:h-12 bg-green-500", cursorClassName)}
       />
     </div>

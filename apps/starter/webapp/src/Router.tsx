@@ -88,24 +88,18 @@ export function Router() {
         }
       >
         <Route index element={<PostsRoute />} />
-        {[
-          // m5k:ai:start
-          <Route key="conversation" path="conversation" element={<ConversationRoute />} />,
-          // m5k:ai:end
-          // m5k:files:start
-          <Route key="files" path="files" element={<FilesRoute />} />,
-          // m5k:files:end
-          // m5k:workflows:start
-          <Route key="workflows" path="workflows" element={<WorkflowsRoute />} />,
-          // m5k:workflows:end
-          // m5k:notifications:start
-          <Route
-            key="notifications"
-            path="notifications"
-            element={<NotificationPreferencesRoute />}
-          />,
-          // m5k:notifications:end
-        ]}
+        {/* m5k:ai:start */}
+        <Route path="conversation" element={<ConversationRoute />} />
+        {/* m5k:ai:end */}
+        {/* m5k:files:start */}
+        <Route path="files" element={<FilesRoute />} />
+        {/* m5k:files:end */}
+        {/* m5k:workflows:start */}
+        <Route path="workflows" element={<WorkflowsRoute />} />
+        {/* m5k:workflows:end */}
+        {/* m5k:notifications:start */}
+        <Route path="notifications" element={<NotificationPreferencesRoute />} />
+        {/* m5k:notifications:end */}
 
         {AuthUserRouter({
           schema: preferenceSchema,

@@ -43,6 +43,7 @@ async function mount(
   const host = document.createElement("div");
   document.body.append(host);
   const root = createRoot(host);
+  const setWorkingLocale = jest.fn();
   const saveSettings = jest.fn(async (input: unknown) => {
     const parsed = supportSaveSettingsSchema.parse(input);
     return {
@@ -87,14 +88,13 @@ async function mount(
               aiHandoffMessages: {},
             },
             saveSettings,
+            setWorkingLocale,
             refreshSettings,
           })}
         />
       );
     });
   await render(0);
-  const form = host.querySelector("form");
-  if (!form) throw new Error("Settings form missing");
   const input = (name: string) => {
     const element = host.querySelector<HTMLInputElement>(`input[name="${name}"]`);
     if (!element) throw new Error(`Missing ${name}`);
@@ -109,6 +109,20 @@ async function mount(
     host,
     input,
     saveSettings,
+    setWorkingLocale,
+    pauseNextSave() {
+      let release!: () => void;
+      const pending = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const normalSave = saveSettings.getMockImplementation();
+      if (!normalSave) throw new Error("Save implementation missing");
+      saveSettings.mockImplementationOnce(async (input) => {
+        await pending;
+        return normalSave(input);
+      });
+      return release;
+    },
     refreshSettings,
     refresh: render,
     dispose: async () => {
@@ -281,12 +295,10 @@ it("saves newly entered limits after enabling AI", async () => {
   const view = await mount();
   try {
     await act(async () => view.input("ai.enabled").click());
-    const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
-    if (!setValue) throw new Error("Input value setter missing");
     for (const [key, value] of Object.entries(budget)) {
       const input = view.input(`ai.${key}`);
       await act(async () => {
-        setValue.call(input, String(value));
+        setInput(input, String(value));
         input.dispatchEvent(new Event("input", { bubbles: true }));
       });
     }
@@ -329,9 +341,7 @@ it("keeps one settings section after saving successive revisions", async () => {
   const view = await mount(true, budget);
   try {
     for (let version = 1; version <= 3; version++) {
-      const form = view.host.querySelector("form");
-      if (!form) throw new Error("Settings form missing");
-      await act(async () => form.requestSubmit());
+      await act(async () => view.form.requestSubmit());
       expect(view.saveSettings).toHaveBeenCalledTimes(version);
       expect(view.saveSettings.mock.calls[version - 1][0]).toMatchObject({
         expectedVersion: version - 1,
@@ -478,11 +488,16 @@ it("retains drafts through a failed refresh then lets the admin discard them exp
     view.saveSettings.mockRejectedValueOnce(
       Object.assign(new Error("Stale"), { data: { code: "CONFLICT" } })
     );
+    await act(async () => {
+      const field = view.input("replyExpectation");
+      setInput(field, "Unsaved promise");
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
     await act(async () => view.form.requestSubmit());
     view.refreshSettings.mockRejectedValueOnce(new Error("Cannot refresh"));
     await act(async () => press(view.host, "support.settings.loadCurrent"));
     expect(view.host.querySelector('[role="alert"]')?.textContent).toBe("Cannot refresh");
-    expect(view.input("replyExpectation").value).toBe("We reply within one working day.");
+    expect(view.input("replyExpectation").value).toBe("Unsaved promise");
     await act(async () => press(view.host, "support.settings.loadCurrent"));
     await act(async () => press(view.host, "support.settings.discardEdits"));
     expect(view.input("replyExpectation").value).toBe("A newer saved promise");
@@ -501,15 +516,11 @@ it("retains drafts through a failed refresh then lets the admin discard them exp
 it("blocks duplicate and other-section saves while a save is pending", async () => {
   const view = await mount();
   try {
-    let release: (() => void) | undefined;
-    const pending = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    const normalSave = view.saveSettings.getMockImplementation();
-    if (!normalSave) throw new Error("Save implementation missing");
-    view.saveSettings.mockImplementationOnce(async (input) => {
-      await pending;
-      return normalSave(input);
+    const release = view.pauseNextSave();
+    const saves = ["replyExpectation", "timeZone"].map((field) => {
+      const submit = view.input(field).form?.querySelector('button[type="submit"]');
+      if (!submit) throw new Error(`Save button missing for ${field}`);
+      return submit;
     });
     await act(async () => view.form.requestSubmit());
     await act(async () => {
@@ -517,12 +528,11 @@ it("blocks duplicate and other-section saves while a save is pending", async () 
       view.host.querySelectorAll("form")[2].requestSubmit();
     });
     expect(view.saveSettings).toHaveBeenCalledTimes(1);
-    expect(
-      [...view.host.querySelectorAll<HTMLButtonElement>("button")].filter(
-        (button) => button.getAttribute("aria-disabled") === "true"
-      )
-    ).toHaveLength(2);
-    await act(async () => release?.());
+    for (const submit of saves) {
+      expect(submit.isConnected).toBe(true);
+      expect(submit.getAttribute("aria-disabled")).toBe("true");
+    }
+    await act(async () => release());
     await act(async () => view.host.querySelectorAll("form")[2].requestSubmit());
     expect(view.saveSettings.mock.calls[1][0]).toMatchObject({ expectedVersion: 1 });
   } finally {
@@ -669,16 +679,7 @@ it("lets standalone SupportCalendarSettings recover from a conflict", async () =
 it("retains an edit made during a pending save through another section's later conflict", async () => {
   const view = await mount();
   try {
-    let release: (() => void) | undefined;
-    const pending = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    const normalSave = view.saveSettings.getMockImplementation();
-    if (!normalSave) throw new Error("Save implementation missing");
-    view.saveSettings.mockImplementationOnce(async (input) => {
-      await pending;
-      return normalSave(input);
-    });
+    const release = view.pauseNextSave();
     await act(async () => {
       setInput(view.input("replyExpectation"), "Submitted promise");
       view.input("replyExpectation").dispatchEvent(new Event("input", { bubbles: true }));
@@ -688,7 +689,7 @@ it("retains an edit made during a pending save through another section's later c
       setInput(view.input("replyExpectation"), "Still unsaved promise");
       view.input("replyExpectation").dispatchEvent(new Event("input", { bubbles: true }));
     });
-    await act(async () => release?.());
+    await act(async () => release());
     view.saveSettings.mockRejectedValueOnce(
       Object.assign(new Error("Stale"), { data: { code: "CONFLICT" } })
     );
@@ -805,12 +806,17 @@ it("updates the personal working locale while keeping the reviewed configuration
     await act(async () => view.form.requestSubmit());
     await act(async () => press(view.host, "support.settings.loadCurrent"));
     await act(async () => press(view.host, "support.settings.keepEdits"));
+    const preference = () => view.host.querySelector<HTMLSelectElement>('select[name="locale"]');
+    expect(preference()?.value).toBe("pl");
     await view.refresh(6, "en");
+    const locale = preference();
+    if (!locale?.form) throw new Error("Working locale form missing");
+    expect(locale.value).toBe("en");
+    await act(async () => locale.form?.requestSubmit());
+    expect(view.setWorkingLocale).toHaveBeenCalledWith({ locale: "en" });
+    expect(view.saveSettings).toHaveBeenCalledTimes(1);
     await act(async () => view.form.requestSubmit());
-    expect(view.saveSettings.mock.calls[1][0]).toMatchObject({
-      expectedVersion: 5,
-      workingLocale: "en",
-    });
+    expect(view.saveSettings.mock.calls[1][0]).toMatchObject({ expectedVersion: 5 });
   } finally {
     await view.dispose();
   }

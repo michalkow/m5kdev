@@ -17,6 +17,7 @@
     "lint": "biome check .",
     "lint:fix": "biome check . --write",
     "build": "tsdown",
+    "test": "tsx --test src/video.service.test.ts",
     "check-types": "tsc --noEmit"
   },
   "dependencies": {
@@ -32,6 +33,7 @@
     "neverthrow": "catalog:",
     "tsdown": "catalog:",
     "tslib": "catalog:",
+    "tsx": "catalog:",
     "typescript": "catalog:"
   },
   "exports": {

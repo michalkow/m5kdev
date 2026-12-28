@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { scheduleManyOutputSchema, scheduleOutputSchema } from "../base/base.schema";
 import { WORKFLOW_STATUSES } from "./workflow.constants";
 
 export const workflowSelectSchema = z.object({
@@ -28,13 +29,8 @@ export const workflowListInputSchema = z.object({
   jobName: z.string().optional(),
 });
 
-export const workflowTriggerOutputSchema = z.object({
-  jobId: z.string(),
-});
-
-export const workflowTriggerManyOutputSchema = z.object({
-  jobIds: z.array(z.string()),
-});
+export const workflowTriggerOutputSchema = scheduleOutputSchema.clone();
+export const workflowTriggerManyOutputSchema = scheduleManyOutputSchema.clone();
 
 export const workflowReadOutputSchema = workflowSelectSchema;
 export const workflowListOutputSchema = workflowSelectSchema.array();

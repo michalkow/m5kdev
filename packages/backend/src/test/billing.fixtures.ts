@@ -1,6 +1,4 @@
 import fs from "node:fs/promises";
-import { request as httpRequest, type Server } from "node:http";
-import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import type { ExperienceRegistryConfig } from "@m5kdev/commons/modules/app/experience.schema";
@@ -21,6 +19,7 @@ import type { BillingService } from "../modules/billing/billing.service";
 import { EmailModule } from "../modules/email/email.module";
 import type { EmailService, EmailTemplates } from "../modules/email/email.service";
 import { experienceConfig, prepareExperienceTables } from "./experience.fixtures";
+import { createExperienceHttpFixture } from "./kernel-experience-http.fixtures";
 import { createTestPool } from "./postgresql";
 
 export const BILLING_WEBHOOK_SECRET = "whsec_local_recording_billing_test";
@@ -74,7 +73,9 @@ export async function billingFixture(
   const outputDirectory =
     options.outputDirectory ?? (await fs.mkdtemp(path.join(os.tmpdir(), "m5kdev-billing-http-")));
   const pool = createTestPool();
-  await prepareExperienceTables(pool, billingSchema);
+  const namespace = await prepareExperienceTables(pool, billingSchema);
+  await pool.query(`CREATE UNIQUE INDEX billing_test_plan_organization_environment_unique
+    ON "${namespace}".billing_test_plan_assignments (organization_id, environment)`);
   const orm = drizzle(pool, { schema: billingSchema });
   const password = await hashPassword("Original-Password-123");
   await orm.insert(authTables.users).values({
@@ -264,78 +265,7 @@ export async function billingFixture(
       throw error;
     }
   })();
-  const server = await new Promise<Server>((resolve) => {
-    const listening = built.express.app.listen(0, "127.0.0.1", () => resolve(listening));
-  });
-  const { port } = server.address() as AddressInfo;
-  const visit = (
-    host: string,
-    path: string,
-    options: {
-      cookie?: string;
-      origin?: string;
-      method?: string;
-      body?: unknown;
-      headers?: Record<string, string>;
-    } = {}
-  ) =>
-    new Promise<Response>((resolve, reject) => {
-      const req = httpRequest(
-        {
-          hostname: "127.0.0.1",
-          port,
-          path:
-            path.startsWith("/trpc/") && options.body
-              ? `${path}${path.includes("?") ? "&" : "?"}batch=1`
-              : path,
-          method: options.method ?? "GET",
-          headers: {
-            host,
-            ...options.headers,
-            ...(options.cookie ? { cookie: options.cookie } : {}),
-            ...(options.origin ? { origin: options.origin } : {}),
-            ...(options.body ? { "content-type": "application/json" } : {}),
-          },
-        },
-        (res) => {
-          const chunks: Buffer[] = [];
-          res.on("data", (chunk) => chunks.push(chunk));
-          res.on("end", () =>
-            resolve(
-              new Response(Buffer.concat(chunks), {
-                status: res.statusCode,
-                headers: Object.fromEntries(
-                  Object.entries(res.headers).map(([key, value]) => [
-                    key,
-                    Array.isArray(value) ? value.join(", ") : (value ?? ""),
-                  ])
-                ),
-              })
-            )
-          );
-        }
-      );
-      req.on("error", reject);
-      req.end(
-        options.body
-          ? JSON.stringify(
-              path.startsWith("/trpc/")
-                ? { "0": transformer.serialize(options.body) }
-                : options.body
-            )
-          : undefined
-      );
-    });
-  const login = async (id: string, userId = "person") => {
-    const response = await visit(apiHost(id), "/api/auth/sign-in/email", {
-      method: "POST",
-      origin: `https://${id}.example.test`,
-      body: { email: `${userId}@example.test`, password: "Original-Password-123" },
-    });
-    expect(response.status).toBe(200);
-    const cookies = response.headers.getSetCookie();
-    return cookies.map((cookie) => cookie.split(";")[0]).join("; ");
-  };
+  const { server, visit, login } = await createExperienceHttpFixture(built.express.app, apiHost);
   const activate = async (cookie: string, org = "one") => {
     const response = await visit(apiHost("radar"), "/api/auth/get-session", { cookie });
     const body = z.object({ session: z.object({ id: z.string() }) }).parse(await response.json());

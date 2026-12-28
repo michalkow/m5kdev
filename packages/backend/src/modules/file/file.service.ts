@@ -202,11 +202,6 @@ export class FileService extends BasePermissionService<
       const denied = this.denyFileAccess(ctx.actor, state.file, "delete");
       if (denied) return denied;
       const row = state.file;
-      if (row.sealedAt || row.sourceKey)
-        return this.error(
-          "FORBIDDEN",
-          "Shared Support Files are managed through Support redaction"
-        );
       if (this.fileConfig.purgeObjectOnDelete !== false) {
         const s3Result = await this.repository.fileS3.deleteS3Object(row.key, row.bucket);
         if (s3Result.isErr()) return err(s3Result.error);
@@ -218,7 +213,6 @@ export class FileService extends BasePermissionService<
 
   /**
    * Daily sweep: stale PENDING → FAILED + object gone; aged DELETED objects gone.
-   * No Server event — the User did not wait on this work.
    */
   async purgeExpired(now = new Date()): ServerResultAsync<void> {
     const pendingCutoff = new Date(now.getTime() - FILE_PENDING_TTL_MS);

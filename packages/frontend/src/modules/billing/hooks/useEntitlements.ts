@@ -25,7 +25,7 @@ export function useEntitlement(capability: string): {
   const { snapshot, isPending, isError } = useEntitlements();
   const decision = snapshot?.capabilities[capability];
   return {
-    allowed: !isPending && !isError && decision?.allowed === true,
+    allowed: decision?.allowed === true,
     isPending,
     isError: isError || (snapshot !== undefined && decision === undefined),
     reason: decision?.reason,

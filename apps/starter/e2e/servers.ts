@@ -5,6 +5,20 @@
  * Redis DB would let one profile's workers consume the other's jobs).
  */
 
+import type { PlaywrightTestConfig } from "@playwright/test";
+
+export const playwrightDefaults = {
+  testDir: "./tests",
+  fullyParallel: false,
+  workers: 1,
+  forbidOnly: Boolean(process.env.CI),
+  retries: process.env.CI ? 2 : 0,
+  reporter: [["list"], ["html", { open: "never" }]],
+  use: {
+    trace: "on-first-retry",
+  },
+} satisfies PlaywrightTestConfig;
+
 export type E2EProfile = "standard" | "waitlist";
 
 const SERVER_FILTER = "pnpm --filter @starter-app/server exec";
@@ -43,10 +57,18 @@ const PORTS: Record<
   },
 };
 
+export function profileUrls(profile: E2EProfile, expo = false) {
+  const ports = PORTS[profile];
+  return {
+    webUrl: `http://127.0.0.1:${expo ? ports.expoWeb : ports.web}`,
+    serverUrl: `http://127.0.0.1:${expo ? ports.expoServer : ports.server}`,
+  };
+}
+
 function serverEnv(profile: E2EProfile, expo: boolean): Record<string, string> {
   const ports = PORTS[profile];
   const serverPort = expo ? ports.expoServer : ports.server;
-  const webPort = expo ? ports.expoWeb : ports.web;
+  const { webUrl, serverUrl } = profileUrls(profile, expo);
   const suffix = expo ? `${profile}-expo` : profile;
   const databaseConnection = (key: string): string => {
     const value = process.env[key];
@@ -57,8 +79,8 @@ function serverEnv(profile: E2EProfile, expo: boolean): Record<string, string> {
   };
   return {
     PORT: String(serverPort),
-    VITE_SERVER_URL: `http://127.0.0.1:${serverPort}`,
-    VITE_APP_URL: `http://127.0.0.1:${webPort}`,
+    VITE_SERVER_URL: serverUrl,
+    VITE_APP_URL: webUrl,
     DATABASE_URL: databaseConnection("E2E_DATABASE_URL"),
     DATABASE_DIRECT_URL: databaseConnection("E2E_DATABASE_DIRECT_URL"),
     DATABASE_SCHEMA: "app",
@@ -118,7 +140,7 @@ export function webappWebServer(profile: E2EProfile) {
   const env = serverEnv(profile, false);
   return {
     command: `${WEBAPP_FILTER} vite --host 127.0.0.1 --port ${ports.web}`,
-    url: `http://127.0.0.1:${ports.web}`,
+    url: env.VITE_APP_URL,
     reuseExistingServer: !process.env.CI,
     timeout: 120_000,
     env: {
@@ -134,12 +156,12 @@ export function expoWebServer(profile: E2EProfile) {
   const env = serverEnv(profile, true);
   return {
     command: `pnpm --filter @starter-app/expo exec expo start --web --port ${ports.expoWeb} --host localhost`,
-    url: `http://127.0.0.1:${ports.expoWeb}`,
+    url: env.VITE_APP_URL,
     reuseExistingServer: !process.env.CI,
     timeout: 180_000,
     env: {
       EXPO_PUBLIC_SERVER_URL: env.VITE_SERVER_URL,
-      EXPO_PUBLIC_APP_URL: `http://127.0.0.1:${ports.expoWeb}`,
+      EXPO_PUBLIC_APP_URL: env.VITE_APP_URL,
       EXPO_PUBLIC_ENABLE_WAITLIST: env.VITE_ENABLE_WAITLIST,
       EXPO_NO_TELEMETRY: "1",
       BROWSER: "none",
@@ -148,11 +170,11 @@ export function expoWebServer(profile: E2EProfile) {
 }
 
 export const BASE_URLS: Record<E2EProfile, string> = {
-  standard: `http://127.0.0.1:${PORTS.standard.web}`,
-  waitlist: `http://127.0.0.1:${PORTS.waitlist.web}`,
+  standard: profileUrls("standard").webUrl,
+  waitlist: profileUrls("waitlist").webUrl,
 };
 
 export const EXPO_BASE_URLS: Record<E2EProfile, string> = {
-  standard: `http://127.0.0.1:${PORTS.standard.expoWeb}`,
-  waitlist: `http://127.0.0.1:${PORTS.waitlist.expoWeb}`,
+  standard: profileUrls("standard", true).webUrl,
+  waitlist: profileUrls("waitlist", true).webUrl,
 };

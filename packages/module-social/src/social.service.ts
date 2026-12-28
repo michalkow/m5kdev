@@ -7,7 +7,7 @@ import type {
 } from "@m5kdev/backend/modules/connect/connect.repository";
 import type { ConnectService } from "@m5kdev/backend/modules/connect/connect.service";
 import type { FileService } from "@m5kdev/backend/modules/file/file.service";
-import { err, ok } from "neverthrow";
+import { ok } from "neverthrow";
 import type { SocialPostInput } from "./social.dto";
 import type { SocialPostPayload, SocialPostResult, SocialProvider } from "./social.types";
 
@@ -20,7 +20,7 @@ export class SocialService extends BaseService<
     file: FileService;
   }
 > {
-  private providers = new Map<string, SocialProvider>();
+  private readonly providers: Map<string, SocialProvider>;
 
   constructor(
     repositories: { connect: ConnectRepository },
@@ -83,7 +83,7 @@ export class SocialService extends BaseService<
       return this.error("INTERNAL_SERVER_ERROR", "Missing access token for connection");
     }
 
-    const result = await this.throwablePromise(() =>
+    return this.throwablePromise(() =>
       provider.post({
         deps: { fileService: this.service.file },
         context: {
@@ -94,9 +94,6 @@ export class SocialService extends BaseService<
         payload,
       })
     );
-    if (result.isErr()) return err(result.error);
-
-    return ok(result.value);
   }
 
   private async ensureFreshConnection(connection: ConnectRow): ServerResultAsync<ConnectRow> {
@@ -104,19 +101,11 @@ export class SocialService extends BaseService<
       return ok(connection);
     }
 
-    const expiresAt = new Date(connection.expiresAt);
     const bufferMs = 60 * 1000; // Refresh 1 minute before expiry
-    if (Date.now() < expiresAt.getTime() - bufferMs) {
+    if (Date.now() < connection.expiresAt.getTime() - bufferMs) {
       return ok(connection);
     }
 
-    const refreshed = await this.service.connect.refreshToken(connection.id);
-    if (refreshed.isErr()) {
-      return this.error("INTERNAL_SERVER_ERROR", "Failed to refresh access token", {
-        cause: refreshed.error,
-      });
-    }
-
-    return ok(refreshed.value);
+    return this.service.connect.refreshToken(connection.id);
   }
 }

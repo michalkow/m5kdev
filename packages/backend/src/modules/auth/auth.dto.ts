@@ -25,6 +25,11 @@ const closeByIdInput = z.object({
   id: z.string(),
 });
 
+const closedOutput = z.object({
+  id: z.string(),
+  closedAt: z.date(),
+});
+
 export const closeOrganizationSchemas = {
   input: {
     close: z.object({
@@ -32,12 +37,7 @@ export const closeOrganizationSchemas = {
     }),
     id: closeByIdInput,
   },
-  output: {
-    closed: z.object({
-      id: z.string(),
-      closedAt: z.date(),
-    }),
-  },
+  output: { closed: closedOutput },
 };
 
 export const closeUserSchemas = {
@@ -47,12 +47,7 @@ export const closeUserSchemas = {
     }),
     id: closeByIdInput,
   },
-  output: {
-    closed: z.object({
-      id: z.string(),
-      closedAt: z.date(),
-    }),
-  },
+  output: { closed: closedOutput },
 };
 
 export const settingsSchemas = {
@@ -89,6 +84,11 @@ export const organizationSchema = createSelectSchema(organizations).omit({
   allowCardlessTrial: true,
   cardlessTrialConsumed: true,
 });
+const organizationSummarySchema = organizationSchema.omit({
+  metadata: true,
+  preferences: true,
+  flags: true,
+});
 const organizationMemberSchema = createSelectSchema(members).extend({
   user: adminUserSummarySchema.nullable(),
   invitationId: z.string().nullable(),
@@ -102,27 +102,15 @@ export function createOrganizationSchemas(roles: AuthRolesConfig | NormalizedAut
     output: {
       single: organizationSchema,
       list: queryListOutput(organizationSchema),
-      simple: organizationSchema.omit({
-        metadata: true,
-        preferences: true,
-        flags: true,
-      }),
+      simple: organizationSummarySchema,
       child: organizationSchema.omit({
         preferences: true,
         flags: true,
       }),
-      admin: organizationSchema.omit({
-        metadata: true,
-        preferences: true,
-        flags: true,
-      }),
+      admin: organizationSummarySchema,
       member: organizationMemberSchema,
       members: z.object({
-        organization: organizationSchema.omit({
-          metadata: true,
-          preferences: true,
-          flags: true,
-        }),
+        organization: organizationSummarySchema,
         members: organizationMemberSchema.array(),
       }),
       adminUsers: queryListOutput(adminUserSummarySchema),
@@ -271,6 +259,11 @@ export const organizationMemberListItemSchema = z.object({
   user: adminUserSummarySchema.nullable(),
 });
 
+const invitationContinuationInput = z.object({
+  id: z.string(),
+  experienceFlow: z.string().min(1).optional(),
+});
+
 export const invitationSchemas = {
   output: {
     link: continuationLinkSchema,
@@ -323,10 +316,7 @@ export const invitationSchemas = {
   },
   input: {
     link: z.object({ id: z.string(), path: z.string().optional() }),
-    read: z.object({
-      id: z.string(),
-      experienceFlow: z.string().min(1).optional(),
-    }),
+    read: invitationContinuationInput,
     invite: z.object({
       email: z.string(),
       role: z.string(),
@@ -339,10 +329,7 @@ export const invitationSchemas = {
       memberId: z.string(),
       name: z.string().trim().min(1),
     }),
-    accept: z.object({
-      id: z.string(),
-      experienceFlow: z.string().min(1).optional(),
-    }),
+    accept: invitationContinuationInput,
     cancel: z.object({
       invitationId: z.string(),
     }),

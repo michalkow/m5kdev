@@ -208,7 +208,7 @@ export async function reconcileTemplates(options: {
     }
     const localHash = sha256(local);
     const targetHash = sha256(targetFile.content);
-    if (localHash === baseline.sha256) {
+    if (localHash === baseline.sha256 || localHash === targetHash) {
       changes.addChange({
         kind: "delete",
         path: rename.from,
@@ -218,18 +218,6 @@ export async function reconcileTemplates(options: {
         kind: "add",
         path: rename.to,
         content: targetFile.content,
-        reason: `Rename template path from ${rename.from}`,
-      });
-    } else if (localHash === targetHash) {
-      changes.addChange({
-        kind: "delete",
-        path: rename.from,
-        reason: `Rename template path to ${rename.to}`,
-      });
-      changes.addChange({
-        kind: "add",
-        path: rename.to,
-        content: local,
         reason: `Rename template path from ${rename.from}`,
       });
     } else if (baseline.kind === "binary" || targetFile.kind === "binary") {
@@ -318,7 +306,7 @@ export async function reconcileTemplates(options: {
       }
       continue;
     }
-    if (localHash === targetHash || (localHash !== baseHash && targetHash === baseHash)) continue;
+    if (localHash === targetHash || targetHash === baseHash) continue;
     if (localHash === baseHash) {
       changes.addChange({
         kind: "modify",
@@ -366,35 +354,30 @@ export async function reconcileTemplates(options: {
             path: candidate.path,
             reason: "Three-way merge produced conflicts.",
           });
-        } else if (merged !== candidate.local.toString("utf8")) {
-          if (candidate.deletePath) {
-            changes.addChange({
-              kind: "delete",
-              path: candidate.deletePath,
-              reason: `Rename template path to ${candidate.path}`,
-            });
-          }
-          changes.addChange({
-            kind: candidate.deletePath ? "add" : "modify",
-            path: candidate.path,
-            content: Buffer.from(merged),
-            reason: "Three-way merge local and template changes",
-          });
-          if (candidate.path === "package.json" || candidate.path.endsWith("/package.json")) {
-            dependenciesChanged = true;
-          }
-        } else if (candidate.deletePath) {
+          continue;
+        }
+        const changed = merged !== candidate.local.toString("utf8");
+        if (!changed && !candidate.deletePath) continue;
+        if (candidate.deletePath) {
           changes.addChange({
             kind: "delete",
             path: candidate.deletePath,
             reason: `Rename template path to ${candidate.path}`,
           });
-          changes.addChange({
-            kind: "add",
-            path: candidate.path,
-            content: candidate.local,
-            reason: `Rename template path from ${candidate.deletePath}`,
-          });
+        }
+        changes.addChange({
+          kind: candidate.deletePath ? "add" : "modify",
+          path: candidate.path,
+          content: changed ? Buffer.from(merged) : candidate.local,
+          reason: changed
+            ? "Three-way merge local and template changes"
+            : `Rename template path from ${candidate.deletePath}`,
+        });
+        if (
+          changed &&
+          (candidate.path === "package.json" || candidate.path.endsWith("/package.json"))
+        ) {
+          dependenciesChanged = true;
         }
       }
     } catch (error) {

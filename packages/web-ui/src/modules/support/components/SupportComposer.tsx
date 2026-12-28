@@ -43,17 +43,17 @@ export function SupportComposer({
     void state.uploadFiles(selected, mode);
   };
   const canAttach = !!state.selectedId && !state.isPending;
+  const caption = body.trim();
+  const disabled =
+    state.isPending ||
+    failures.length > 0 ||
+    (!caption && !files.length) ||
+    (admin && !id && !draft.recipient);
   const submit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    const filesText = files.map((file) => file.name).join(", ");
-    const text = body.trim() || filesText;
-    if (
-      failures.length ||
-      !text ||
-      state.isPending ||
-      (admin && !state.selectedId && !draft.recipient)
-    )
-      return;
+    if (disabled) return;
+    const text = caption || files.map((file) => file.name).join(", ");
+    if (!text) return;
     const submitted = draft;
     const confirmed = () => {
       drafts.update(id, (current) => {
@@ -268,12 +268,7 @@ export function SupportComposer({
             variant="primary"
             className="ms-auto rounded-xl px-3"
             aria-label={t(internal ? "support.addNote" : "support.send")}
-            isDisabled={
-              state.isPending ||
-              failures.length > 0 ||
-              (!body.trim() && !files.length) ||
-              (admin && !state.selectedId && !draft.recipient)
-            }
+            isDisabled={disabled}
           >
             {internal ? <LockKeyhole size={14} /> : <Send size={14} />}{" "}
             {t(

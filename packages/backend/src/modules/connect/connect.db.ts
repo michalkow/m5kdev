@@ -4,7 +4,7 @@ import { appDatabaseSchema } from "../../base/database.schema";
 
 export const connect = appDatabaseSchema.table("connect", {
   id: text("id").primaryKey().$default(uuidv4),
-  userId: text("user_id").notNull(), // FK -> users.id
+  userId: text("user_id").notNull(),
 
   provider: text("provider").notNull(), // e.g. "linkedin"
   accountType: text("account_type").notNull(), // "user" | "page" | "org" | "channel"
@@ -13,7 +13,6 @@ export const connect = appDatabaseSchema.table("connect", {
   displayName: text("display_name"),
   avatarUrl: text("avatar_url"),
 
-  // OAuth credentials (ENCRYPTED)
   accessToken: text("access_token").notNull(),
   refreshToken: text("refresh_token"), // may be null if provider doesn’t issue refresh tokens
   tokenType: text("token_type"), // e.g. "bearer"

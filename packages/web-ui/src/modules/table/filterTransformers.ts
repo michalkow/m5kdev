@@ -11,6 +11,7 @@ import { CalendarDate, getLocalTimeZone, today } from "@internationalized/date";
 import type { QueryFilter, QueryFilters } from "@m5kdev/commons/modules/schemas/query.schema";
 import type { ColumnDataType, FilterMethod } from "@m5kdev/commons/modules/table/filter.types";
 import { DateTime } from "luxon";
+import type { CalendarDay, FilterColumn } from "./filter.types";
 
 export type FilterValue =
   | string
@@ -36,14 +37,14 @@ export interface HeroUIFilter {
 /**
  * Convert CalendarDate to UTC ISO string at midnight UTC
  */
-export const calendarDateToUTC = (date: CalendarDate): string => {
+export const calendarDateToUTC = (date: CalendarDay): string => {
   return DateTime.utc(date.year, date.month, date.day).toISO() ?? "";
 };
 
 /**
  * Convert CalendarDate to end of day UTC ISO string
  */
-export const calendarDateToEndOfDayUTC = (date: CalendarDate): string => {
+export const calendarDateToEndOfDayUTC = (date: CalendarDay): string => {
   return DateTime.utc(date.year, date.month, date.day).endOf("day").toISO() ?? "";
 };
 
@@ -74,58 +75,24 @@ export const dateFilterToRangeValue = (
   const filter = filters.find((f) => f.columnId === columnId);
   if (!filter || filter.type !== "date") return null;
 
-  const todayDate = today(getLocalTimeZone());
-  const epochStart = new CalendarDate(1970, 1, 1);
+  if (typeof filter.value !== "string" || !filter.value) return null;
+  const day = parseUTCToCalendarDate(filter.value);
+  if (!day) return null;
 
-  try {
-    switch (filter.method) {
-      case "on": {
-        // Same day range
-        if (typeof filter.value !== "string" || !filter.value) return null;
-        const day = parseUTCToCalendarDate(filter.value);
-        if (!day) return null;
-        return {
-          start: day as unknown as DateValue,
-          end: day as unknown as DateValue,
-        } as RangeValue<DateValue>;
-      }
-      case "before": {
-        // [epochStart, selectedDay]
-        if (typeof filter.value !== "string" || !filter.value) return null;
-        const day = parseUTCToCalendarDate(filter.value);
-        if (!day) return null;
-        return {
-          start: epochStart as unknown as DateValue,
-          end: day as unknown as DateValue,
-        } as RangeValue<DateValue>;
-      }
-      case "after": {
-        // [selectedDay, today]
-        if (typeof filter.value !== "string" || !filter.value) return null;
-        const day = parseUTCToCalendarDate(filter.value);
-        if (!day) return null;
-        return {
-          start: day as unknown as DateValue,
-          end: todayDate as unknown as DateValue,
-        } as RangeValue<DateValue>;
-      }
-      case "between":
-      case "intersect": {
-        // [value, valueTo]
-        if (typeof filter.value !== "string" || !filter.value || !filter.valueTo) return null;
-        const startDate = parseUTCToCalendarDate(filter.value);
-        const endDate = parseUTCToCalendarDate(filter.valueTo);
-        if (!startDate || !endDate) return null;
-        return {
-          start: startDate as unknown as DateValue,
-          end: endDate as unknown as DateValue,
-        } as RangeValue<DateValue>;
-      }
-      default:
-        return null;
+  switch (filter.method) {
+    case "on":
+      return { start: day, end: day };
+    case "before":
+      return { start: new CalendarDate(1970, 1, 1), end: day };
+    case "after":
+      return { start: day, end: today(getLocalTimeZone()) };
+    case "between":
+    case "intersect": {
+      const end = filter.valueTo && parseUTCToCalendarDate(filter.valueTo);
+      return end ? { start: day, end } : null;
     }
-  } catch {
-    return null;
+    default:
+      return null;
   }
 };
 
@@ -135,86 +102,42 @@ export const dateFilterToRangeValue = (
  */
 export const transformFiltersToHeroUI = (
   filtersToTransform: QueryFilters,
-  columnsMap: Map<
-    string,
-    {
-      id: string;
-      label: string;
-      type?: ColumnDataType | null;
-      options?: { label: string; value: string }[] | null;
-      endColumnId?: string | null;
-      periodStartColumnId?: string | null;
-      periodEndColumnId?: string | null;
-    }
-  >,
+  columnsMap: Map<string, FilterColumn>,
   filterMethods: Record<ColumnDataType, FilterMethod[]>
 ): HeroUIFilter[] => {
   return filtersToTransform.map((filter) => {
     let value: FilterValue = null;
-    let method: FilterMethod | null = null;
     let columnId = filter.columnId;
 
-    // Check if this intersect filter should map to Period pseudo-column
+    // An intersect filter on two real columns can be edited as one Period column.
     if (filter.type === "date" && filter.method === "intersect" && filter.endColumnId) {
       const periodColumnId = `${filter.columnId}__period`;
-      const periodColumn = columnsMap.get(periodColumnId);
-      if (periodColumn) {
-        // Map to Period pseudo-column
-        columnId = periodColumnId;
-      }
+      if (columnsMap.has(periodColumnId)) columnId = periodColumnId;
     }
 
-    // Find the method object from the methods configuration
-    if (filter.type) {
-      const availableMethods = filterMethods[filter.type as ColumnDataType];
-      const methodObj = availableMethods?.find((m: FilterMethod) => m.value === filter.method);
-      if (methodObj) {
-        method = methodObj;
-      } else if (filter.method === "isEmpty" || filter.method === "isNotEmpty") {
-        // Handle isEmpty/isNotEmpty even if not in the provided method list
-        method = {
-          value: filter.method,
-          label: filter.method === "isEmpty" ? "Is Empty" : "Is Not Empty",
-          component: null,
-        };
-      }
+    let method = filterMethods[filter.type]?.find((item) => item.value === filter.method) ?? null;
+    if (!method && (filter.method === "isEmpty" || filter.method === "isNotEmpty")) {
+      method = {
+        value: filter.method,
+        label: filter.method === "isEmpty" ? "Is Empty" : "Is Not Empty",
+        component: null,
+      };
     }
 
-    // Transform value based on type
     switch (filter.type) {
-      case "string":
-        value = filter.value as string;
-        break;
-      case "number":
-        value = filter.value as number;
-        break;
       case "date":
-        // Use the shared helper for range conversion, or parse single dates as UTC
         if (filter.method === "between" || filter.method === "intersect") {
-          // For range methods, use the helper function
-          const range = dateFilterToRangeValue([filter], filter.columnId);
-          value = range;
-        } else {
-          // Single date value: parse UTC ISO string and extract UTC calendar date
-          if (typeof filter.value === "string" && filter.value) {
-            const day = parseUTCToCalendarDate(filter.value);
-            value = day ? (day as unknown as DateValue) : null;
-          } else {
-            value = null;
-          }
+          value = dateFilterToRangeValue([filter], filter.columnId);
+        } else if (typeof filter.value === "string" && filter.value) {
+          value = parseUTCToCalendarDate(filter.value);
         }
-        break;
-      case "boolean":
-        value = filter.value as boolean;
         break;
       case "enum":
         if (filter.method === "oneOf" && Array.isArray(filter.value)) {
-          // Multi-select: array of strings to Selection (Set)
           value = new Set(filter.value) as Selection;
         } else {
           // Single select: string to Selection with currentKey
           const selection = new Set([filter.value as string]) as Selection;
-          // Set currentKey property
           Object.defineProperty(selection, "currentKey", {
             value: filter.value as string,
             writable: true,
@@ -292,24 +215,23 @@ export const transformFiltersFromHeroUI = (filters: HeroUIFilter[]): QueryFilter
       isPeriodColumn && filter.periodEndColumnId ? filter.periodEndColumnId : filter.endColumnId;
 
     switch (filter.type) {
-      case "date":
+      case "date": {
+        const date = filter.value;
+        if (!date || typeof date !== "object") break;
         if (
           filter.method?.value === "between" ||
           filter.method?.value === "intersect" ||
           isPeriodColumn
         ) {
-          const range = filter.value as RangeValue<DateValue>;
-          if (range?.start && range?.end) {
-            value = calendarDateToUTC(range.start as unknown as CalendarDate);
-            valueTo = calendarDateToEndOfDayUTC(range.end as unknown as CalendarDate);
+          if ("start" in date && date.start && date.end) {
+            value = calendarDateToUTC(date.start);
+            valueTo = calendarDateToEndOfDayUTC(date.end);
           }
-        } else {
-          const dateValue = filter.value as unknown as CalendarDate;
-          if (dateValue?.year) {
-            value = calendarDateToUTC(dateValue);
-          }
+        } else if ("year" in date && date.year) {
+          value = calendarDateToUTC(date);
         }
         break;
+      }
       case "enum": {
         const selection = filter.value as Selection;
         if (selection) {
@@ -334,7 +256,6 @@ export const transformFiltersFromHeroUI = (filters: HeroUIFilter[]): QueryFilter
         value = filter.value;
     }
 
-    // Skip filters without valid values
     if (!value || value === "" || filter.columnId === "") continue;
     if (
       (filter.type === "enum" || filter.type === "jsonArray") &&

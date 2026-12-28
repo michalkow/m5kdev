@@ -1,9 +1,9 @@
 import { Button, Checkbox, Form, Input, Label, TextArea, TextField } from "@heroui/react";
 import type { useSupport } from "@m5kdev/frontend/modules/support/hooks/useSupport";
-import { useSupportSettingsEditor } from "@m5kdev/frontend/modules/support/hooks/useSupportSettingsEditor";
 import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { SimpleSelect } from "../../../components/ui/SimpleSelect";
+import { SettingsConflict, type SettingsFormProps, SettingsRevision } from "../SettingsRevision";
 
 type State = ReturnType<typeof useSupport>;
 export function SupportCalendarSettings({
@@ -11,107 +11,36 @@ export function SupportCalendarSettings({
   editor: sharedEditor,
 }: {
   state: State;
-  editor?: ReturnType<typeof useSupportSettingsEditor>;
+  editor?: SettingsFormProps["editor"];
 }) {
   if (sharedEditor) return <SupportCalendarForm editor={sharedEditor} />;
-  return <StandaloneSupportCalendar state={state} />;
+  return <SettingsRevision state={state} form={StandaloneSupportCalendar} />;
 }
-function StandaloneSupportCalendar({ state }: { state: State }) {
-  const [reset, setReset] = useState<{
-    generation: number;
-    snapshot?: NonNullable<State["settings"]>;
-    draft?: NonNullable<State["settings"]>;
-  }>({ generation: 0 });
-  return (
-    <StandaloneCalendarEditor
-      key={reset.generation}
-      state={state}
-      snapshot={reset.snapshot}
-      draft={reset.draft}
-      onReset={(snapshot, draft) =>
-        setReset((previous) => ({ generation: previous.generation + 1, snapshot, draft }))
-      }
-    />
-  );
-}
-function StandaloneCalendarEditor({
-  state,
-  snapshot,
-  draft,
-  onReset,
-}: {
-  state: State;
-  snapshot?: NonNullable<State["settings"]>;
-  draft?: NonNullable<State["settings"]>;
-  onReset: (
-    snapshot: NonNullable<State["settings"]>,
-    draft?: NonNullable<State["settings"]>
-  ) => void;
-}) {
+
+function StandaloneSupportCalendar({ editor, onReset }: SettingsFormProps) {
   const { t } = useTranslation("web-ui");
-  const editor = useSupportSettingsEditor(
-    snapshot
-      ? { ...snapshot, workingLocale: state.settings?.workingLocale ?? snapshot.workingLocale }
-      : state.settings,
-    state.saveSettings,
-    state.refreshSettings,
-    draft
-  );
   return (
     <section>
       <SupportCalendarForm editor={editor} />
-      {editor.error && <p role="alert">{editor.error}</p>}
-      {editor.reconciliation === "conflict" && (
-        <>
-          <p>{t("support.settings.conflict")}</p>
-          <Button
-            isDisabled={editor.isSaving}
-            isPending={editor.isSaving}
-            onPress={() => {
-              void editor.refresh();
-            }}
-          >
-            {t("support.settings.loadCurrent")}
-          </Button>
-        </>
-      )}
-      {editor.reconciliation === "review" && (
-        <>
-          <p>{t("support.settings.review")}</p>
-          <dl>
-            <dt>{t("support.hours.timeZone")}</dt>
-            <dd>{editor.accepted?.calendar?.timeZone}</dd>
-            <dt>{t("support.hours.settings")}</dt>
-            <dd>
-              {editor.accepted?.calendar?.weekly
-                .map(
-                  (window) => `${t(`support.day.${window.day}`)} ${window.opens}–${window.closes}`
-                )
-                .join(", ")}
-            </dd>
-            <dt>{t("support.hours.holidays")}</dt>
-            <dd>{editor.accepted?.calendar?.holidays.join(", ")}</dd>
-          </dl>
-          <Button
-            onPress={() => {
-              if (editor.accepted) onReset(editor.accepted, editor.getDraftSettings());
-            }}
-          >
-            {t("support.settings.keepEdits")}
-          </Button>
-          <Button
-            onPress={() => {
-              if (editor.accepted) onReset(editor.accepted);
-            }}
-          >
-            {t("support.settings.discardEdits")}
-          </Button>
-        </>
-      )}
+      <SettingsConflict editor={editor} onReset={onReset} standalone>
+        <dl>
+          <dt>{t("support.hours.timeZone")}</dt>
+          <dd>{editor.accepted?.calendar?.timeZone}</dd>
+          <dt>{t("support.hours.settings")}</dt>
+          <dd>
+            {editor.accepted?.calendar?.weekly
+              .map((window) => `${t(`support.day.${window.day}`)} ${window.opens}–${window.closes}`)
+              .join(", ")}
+          </dd>
+          <dt>{t("support.hours.holidays")}</dt>
+          <dd>{editor.accepted?.calendar?.holidays.join(", ")}</dd>
+        </dl>
+      </SettingsConflict>
     </section>
   );
 }
-function SupportCalendarForm({ editor }: { editor: ReturnType<typeof useSupportSettingsEditor> }) {
+
+function SupportCalendarForm({ editor }: Pick<SettingsFormProps, "editor">) {
   const { t } = useTranslation("web-ui");
   const settings = editor.draftSettings;
   const [windows, setWindows] = useState(
@@ -138,17 +67,12 @@ function SupportCalendarForm({ editor }: { editor: ReturnType<typeof useSupportS
     event.preventDefault();
     await editor.saveCalendar(readCalendar(new FormData(event.currentTarget)));
   };
+  const edit = (event: React.SyntheticEvent<HTMLDivElement>) => {
+    const form = event.currentTarget.querySelector("form");
+    if (form) editor.editCalendar(readCalendar(new FormData(form)));
+  };
   return (
-    <div
-      onInput={(event) => {
-        const form = event.currentTarget.querySelector("form");
-        if (form) editor.editCalendar(readCalendar(new FormData(form)));
-      }}
-      onChange={(event) => {
-        const form = event.currentTarget.querySelector("form");
-        if (form) editor.editCalendar(readCalendar(new FormData(form)));
-      }}
-    >
+    <div onInput={edit} onChange={edit}>
       <Form onSubmit={submit} className="mt-3 grid gap-2 rounded-lg border border-border p-3">
         <fieldset disabled={editor.reconciliation !== "editing"} className="contents">
           <h4>{t("support.hours.settings")}</h4>

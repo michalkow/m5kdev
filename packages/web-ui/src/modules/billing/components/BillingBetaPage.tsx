@@ -31,7 +31,6 @@ export function BillingBetaPage({
   if (!appName) throw new Error("BillingBetaPage requires app configuration or an explicit name");
   return (
     <div className={cn("mx-auto max-w-5xl px-4 py-12 md:py-16", className)}>
-      {/* Heading */}
       <div className="flex flex-col items-center text-center gap-4">
         <Badge variant="secondary" className="uppercase tracking-wide">
           {t("billing.beta.badge")}
@@ -46,7 +45,6 @@ export function BillingBetaPage({
 
       <Separator className="my-8" />
 
-      {/* Info Cards */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4 md:gap-6">
         <Card>
           <CardHeader className="space-y-2">

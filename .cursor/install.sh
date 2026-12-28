@@ -27,8 +27,7 @@ pnpm --filter @starter-app/e2e exec playwright install chromium
 # 3. Build packages and apps (webapp consumes built @m5kdev/* packages).
 pnpm build
 
-# 4. Initialize the local libSQL database: apply migrations, then seed.
-#    Both steps are idempotent (seed no-ops when data already exists).
+# 4. Apply PostgreSQL migrations, then seed the Starter database.
 pnpm --filter @starter-app/server drizzle:migrate
 pnpm --filter @starter-app/server drizzle:seed
 

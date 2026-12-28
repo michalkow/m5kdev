@@ -17,6 +17,15 @@ async function ensureI18n(): Promise<void> {
   await i18n.changeLanguage("en");
 }
 
+it("refreshes the session in apps that have not initialized i18next", async () => {
+  await jest.isolateModulesAsync(async () => {
+    const { syncAuthenticatedLocale } = await import("./locale");
+    const refresh = jest.fn(async () => undefined);
+    await syncAuthenticatedLocale("en_GB", refresh);
+    expect(refresh).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("syncI18nLocale", () => {
   beforeEach(async () => {
     await ensureI18n();
@@ -47,15 +56,13 @@ describe("syncAuthenticatedLocale", () => {
   });
 
   it("syncs i18n then refreshes the session so cookie cache cannot keep the previous locale", async () => {
-    const order: string[] = [];
     const refreshSession = jest.fn(async () => {
-      order.push("refresh");
+      expect(i18n.language).toBe("pl");
     });
 
     await syncAuthenticatedLocale("pl", refreshSession);
 
     expect(i18n.language).toBe("pl");
     expect(refreshSession).toHaveBeenCalledTimes(1);
-    expect(order).toEqual(["refresh"]);
   });
 });

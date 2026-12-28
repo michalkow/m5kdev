@@ -12,13 +12,11 @@ import { useTRPC } from "@/utils/trpc";
 
 export type PostStatusFilter = (typeof POST_FILTER_VALUES)[number];
 
-// row/list types are inferred from the server router — no hand-written mirrors
 type PostsListOutput = inferRouterOutputs<AppRouter>["posts"]["list"];
 export type PostRow = PostsListOutput["rows"][number];
 
 const STATUS_PARSER = parseAsStringLiteral(POST_FILTER_VALUES).withDefault("all");
 
-/** List query plus its URL state (search, status filter, page) and derived stats. */
 export function usePostsList() {
   const trpc = useTRPC();
 

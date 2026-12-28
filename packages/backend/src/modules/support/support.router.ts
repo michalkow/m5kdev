@@ -6,6 +6,7 @@ import type { ServiceProcedureAuthContext } from "../../base/base.service";
 import type { AuthMiddleware, AuthRequest } from "../auth/auth.middleware";
 import { supportSchemas } from "./support.dto";
 import { createSupportGuestRouter } from "./support.guest-router";
+import { invalidSupportRequest, registerSupportOperation, sendSupportResult } from "./support.http";
 import type { SupportService } from "./support.service";
 import type { SupportGuestConfig } from "./support.types";
 
@@ -31,14 +32,7 @@ export function createSupportRouter(
         return;
       }
       const parsed = schema.safeParse(input(request));
-      if (!parsed.success) {
-        res.status(400).json({
-          code: "BAD_REQUEST",
-          message: "Invalid support request",
-          issues: parsed.error.issues,
-        });
-        return;
-      }
+      if (!parsed.success) return invalidSupportRequest(res, parsed.error);
       const result = await handle(parsed.data, {
         user,
         session,
@@ -46,25 +40,10 @@ export function createSupportRouter(
         actor: createActorFromContext({ user, session }, "user"),
       });
       res.set("Cache-Control", "private, no-store");
-      if (result.isErr()) {
-        res.status(result.error.getHTTPStatusCode()).json({
-          code: result.error.code,
-          message: result.error.is5xxError()
-            ? "Support is temporarily unavailable"
-            : result.error.message,
-        });
-      } else res.json(result.value);
+      sendSupportResult(res, result);
     };
 
   const paths: Record<string, Record<string, unknown>> = {};
-  const jsonSchema = (schema: z.ZodType) =>
-    z.toJSONSchema(schema, {
-      unrepresentable: "any",
-      override: ({ zodSchema, jsonSchema }) => {
-        if (zodSchema._zod.def.type === "date")
-          Object.assign(jsonSchema, { type: "string", format: "date-time" });
-      },
-    });
   const register = <I, O>(
     method: "get" | "post",
     path: string,
@@ -75,43 +54,15 @@ export function createSupportRouter(
     handle: (value: I, ctx: ServiceProcedureAuthContext<"user">) => ServerResultAsync<O>
   ) => {
     router[method](path, endpoint(inputSchema, input, handle));
-    const inputJson = jsonSchema(inputSchema);
-    const properties = { ...inputJson.properties };
-    const required = (inputJson.required ?? []).filter(
-      (key) => !path.includes(":id") || key !== "id"
-    );
-    if (path.includes(":id")) delete properties.id;
-    const parameters: Record<string, unknown>[] = path.includes(":id")
-      ? [{ name: "id", in: "path", required: true, schema: { type: "string" } }]
-      : [];
-    if (method === "get")
-      for (const [name, schema] of Object.entries(properties))
-        parameters.push({ name, in: "query", required: required.includes(name), schema });
-    const wirePath = path.replace(":id", "{id}");
-    paths[wirePath] ??= {};
-    paths[wirePath][method] = {
+    registerSupportOperation({
+      paths,
+      method,
+      path,
       operationId,
-      parameters,
-      ...(method === "post"
-        ? {
-            requestBody: {
-              required: true,
-              content: { "application/json": { schema: { ...inputJson, properties, required } } },
-            },
-          }
-        : {}),
-      responses: {
-        "200": {
-          description: "Successful operation",
-          content: { "application/json": { schema: jsonSchema(outputSchema) } },
-        },
-        "400": { description: "Invalid request or cursor" },
-        "401": { description: "Session missing, expired or revoked" },
-        "403": { description: "Operation forbidden" },
-        "409": { description: "Conflicting revision or idempotency key" },
-        "429": { description: "Rate limit exceeded" },
-      },
-    };
+      inputSchema,
+      outputSchema,
+      access: "session",
+    });
   };
   register(
     "post",

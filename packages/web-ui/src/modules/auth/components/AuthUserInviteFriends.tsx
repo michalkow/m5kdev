@@ -95,8 +95,6 @@ export function AuthUserInviteFriends() {
         return "success";
       case "invited":
         return "warning";
-      case "waitlist":
-        return "default";
       default:
         return "default";
     }
@@ -104,7 +102,6 @@ export function AuthUserInviteFriends() {
 
   return (
     <div className="max-w-3xl mx-auto p-6 space-y-8">
-      {/* Hero Section */}
       <div className="text-center space-y-4">
         <div className="inline-flex items-center justify-center p-4 bg-primary/10 rounded-full mb-2 ring-1 ring-primary/20">
           <Ticket className="w-8 h-8 text-primary" />
@@ -134,7 +131,6 @@ export function AuthUserInviteFriends() {
         <AuthGeneratedShareLink url={generatedLink.url} />
       ) : null}
       <div className="grid gap-6">
-        {/* Invite Form */}
         <Card className="shadow-sm border border-default-200">
           <Card.Header className="flex flex-col items-start gap-1 px-6 pt-6 pb-2">
             <h3 className="text-xl font-semibold">Send an Invitation via Email</h3>
@@ -205,7 +201,6 @@ export function AuthUserInviteFriends() {
           </Card.Content>
         </Card>
 
-        {/* Created Invitations Section */}
         <div className="space-y-4">
           <div className="flex items-center justify-between">
             <h3 className="text-xl font-semibold">Created Invitations</h3>
@@ -262,7 +257,6 @@ export function AuthUserInviteFriends() {
         </div>
       </div>
 
-      {/* Benefits Grid */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4 py-4">
         <div className="flex flex-col items-center text-center p-6 rounded-2xl bg-content1 border border-default-100 shadow-sm">
           <div className="p-3 bg-warning/10 text-warning rounded-full mb-4">

@@ -7,6 +7,7 @@ import { createElement } from "react";
 import { ExperienceRegistry } from "../../../experience";
 import { ExperienceFlowSigner } from "../../../experience-flows";
 import { createAppI18n } from "../../../i18n/app-i18n";
+import { issueBeforeCutover } from "../../../test/auth.clock";
 import { experienceConfig, prepareExperienceTables } from "../../../test/experience.fixtures";
 import { createTestPool } from "../../../test/postgresql";
 import { EmailService, type EmailTemplates } from "../../email/email.service";
@@ -133,6 +134,41 @@ async function fixture(
       await fs.rm(directory, { recursive: true, force: true });
     },
   };
+}
+
+type RecoveryFixture = Awaited<ReturnType<typeof fixture>>;
+
+function adoptLegacyLinks(f: RecoveryFixture) {
+  const legacyPolicy = {
+    experience: "radar",
+    issuedBefore: new Date(Date.now() - 5000),
+    acceptUntil: new Date(Date.now() + 60000),
+  };
+  const adopted = createBetterAuth({
+    orm: f.orm,
+    schema,
+    services: { email: f.email },
+    app: {
+      experienceRegistry: f.registry,
+      urls: { web: "https://radar.example.test", api: "https://radar.example.test" },
+    },
+    experienceFlows: new ExperienceFlowSigner(f.registry, SECRET, { legacyPolicy }),
+    options: { secret: SECRET, rateLimit: { enabled: false } },
+  });
+  return { adopted, legacyPolicy };
+}
+
+async function requestReset(f: RecoveryFixture) {
+  const response = await f.auth.handler(
+    f.request("horeka", "/request-password-reset", {
+      email: "horeka@example.test",
+      redirectTo: "/reset-password",
+    })
+  );
+  expect(response.status).toBe(200);
+  const stored = await f.email.findLatestStoredEmail({ to: "horeka@example.test" });
+  if (!stored?.props.url) throw new Error("Missing password reset link");
+  return stored;
 }
 
 describe("Experience-bound recovery", () => {
@@ -294,48 +330,16 @@ describe("Experience-bound recovery", () => {
   it("accepts a pre-cutover raw reset link only under an explicit bounded legacy policy", async () => {
     const f = await fixture({ legacy: true });
     try {
-      jest.useFakeTimers({
-        now: Date.now() - 10000,
-        doNotFake: [
-          "setTimeout",
-          "clearTimeout",
-          "setInterval",
-          "clearInterval",
-          "setImmediate",
-          "clearImmediate",
-          "nextTick",
-          "queueMicrotask",
-          "performance",
-          "hrtime",
-        ],
-      });
-      try {
-        await f.auth.handler(
+      await issueBeforeCutover(() =>
+        f.auth.handler(
           f.request("radar", "/request-password-reset", {
             email: "radar@example.test",
             redirectTo: "/reset-password",
           })
-        );
-      } finally {
-        jest.useRealTimers();
-      }
+        )
+      );
       const stored = await f.email.findLatestStoredEmail({ to: "radar@example.test" });
-      const legacyPolicy = {
-        experience: "radar",
-        issuedBefore: new Date(Date.now() - 5000),
-        acceptUntil: new Date(Date.now() + 60000),
-      };
-      const adopted = createBetterAuth({
-        orm: f.orm,
-        schema,
-        services: { email: f.email },
-        app: {
-          experienceRegistry: f.registry,
-          urls: { web: "https://radar.example.test", api: "https://radar.example.test" },
-        },
-        experienceFlows: new ExperienceFlowSigner(f.registry, SECRET, { legacyPolicy }),
-        options: { secret: SECRET, rateLimit: { enabled: false } },
-      });
+      const { adopted, legacyPolicy } = adoptLegacyLinks(f);
       const callback = await adopted.handler(new Request(String(stored?.props.url)));
       expect(callback.status).toBe(302);
       const destination = new URL(String(callback.headers.get("location")));
@@ -394,50 +398,17 @@ describe("Experience-bound recovery", () => {
   it("admits old verification JWTs under the fixed legacy policy while upstream still rejects forged signatures", async () => {
     const f = await fixture({ legacy: true, verified: false });
     try {
-      jest.useFakeTimers({
-        now: Date.now() - 10000,
-        doNotFake: [
-          "setTimeout",
-          "clearTimeout",
-          "setInterval",
-          "clearInterval",
-          "setImmediate",
-          "clearImmediate",
-          "nextTick",
-          "queueMicrotask",
-          "performance",
-          "hrtime",
-        ],
-      });
-      try {
-        await f.auth.handler(
+      await issueBeforeCutover(() =>
+        f.auth.handler(
           f.request("radar", "/send-verification-email", {
             email: "radar@example.test",
             callbackURL: "/verified",
           })
-        );
-      } finally {
-        jest.useRealTimers();
-      }
+        )
+      );
       const stored = await f.email.findLatestStoredEmail({ to: "radar@example.test" });
       const link = new URL(String(stored?.props.url));
-      const adopted = createBetterAuth({
-        orm: f.orm,
-        schema,
-        services: { email: f.email },
-        app: {
-          experienceRegistry: f.registry,
-          urls: { web: "https://radar.example.test", api: "https://radar.example.test" },
-        },
-        experienceFlows: new ExperienceFlowSigner(f.registry, SECRET, {
-          legacyPolicy: {
-            experience: "radar",
-            issuedBefore: new Date(Date.now() - 5000),
-            acceptUntil: new Date(Date.now() + 60000),
-          },
-        }),
-        options: { secret: SECRET, rateLimit: { enabled: false } },
-      });
+      const { adopted } = adoptLegacyLinks(f);
       const parts = String(link.searchParams.get("token")).split(".");
       const payload = JSON.parse(Buffer.from(parts[1], "base64url").toString());
       parts[1] = Buffer.from(JSON.stringify({ ...payload, email: "horeka@example.test" })).toString(
@@ -484,23 +455,7 @@ describe("Experience-bound recovery", () => {
   it("rejects unsigned post-cutover reset and verification tokens even when legacy admission is configured", async () => {
     const f = await fixture({ legacy: true, verified: false });
     try {
-      const adopted = createBetterAuth({
-        orm: f.orm,
-        schema,
-        services: { email: f.email },
-        app: {
-          experienceRegistry: f.registry,
-          urls: { web: "https://radar.example.test", api: "https://radar.example.test" },
-        },
-        experienceFlows: new ExperienceFlowSigner(f.registry, SECRET, {
-          legacyPolicy: {
-            experience: "radar",
-            issuedBefore: new Date(Date.now() - 5000),
-            acceptUntil: new Date(Date.now() + 60000),
-          },
-        }),
-        options: { secret: SECRET, rateLimit: { enabled: false } },
-      });
+      const { adopted } = adoptLegacyLinks(f);
       await f.auth.handler(
         f.request("radar", "/request-password-reset", {
           email: "radar@example.test",
@@ -534,13 +489,7 @@ describe("Experience-bound recovery", () => {
   it("does not accept a previously issued link after its Experience is disabled", async () => {
     const f = await fixture();
     try {
-      await f.auth.handler(
-        f.request("horeka", "/request-password-reset", {
-          email: "horeka@example.test",
-          redirectTo: "/reset-password",
-        })
-      );
-      const stored = await f.email.findLatestStoredEmail({ to: "horeka@example.test" });
+      const stored = await requestReset(f);
       const disabled = new ExperienceRegistry({
         ...f.registry.config,
         definitions: {
@@ -621,13 +570,7 @@ describe("Experience-bound recovery", () => {
   it("rejects expired continuations before accepting a live underlying reset token", async () => {
     const f = await fixture();
     try {
-      await f.auth.handler(
-        f.request("horeka", "/request-password-reset", {
-          email: "horeka@example.test",
-          redirectTo: "/reset-password",
-        })
-      );
-      const stored = await f.email.findLatestStoredEmail({ to: "horeka@example.test" });
+      const stored = await requestReset(f);
       const clock = jest.spyOn(Date, "now").mockReturnValue(Date.now() + 3600001);
       try {
         expect((await f.auth.handler(new Request(String(stored?.props.url)))).status).toBe(400);
@@ -642,13 +585,7 @@ describe("Experience-bound recovery", () => {
   it("uses a bound proof on a shared API without Origin only for a registered API/Experience pair", async () => {
     const f = await fixture({ sharedApi: true });
     try {
-      await f.auth.handler(
-        f.request("horeka", "/request-password-reset", {
-          email: "horeka@example.test",
-          redirectTo: "/reset-password",
-        })
-      );
-      const stored = await f.email.findLatestStoredEmail({ to: "horeka@example.test" });
+      const stored = await requestReset(f);
       const followed = await f.auth.handler(new Request(String(stored?.props.url)));
       expect(followed.status).toBe(302);
       const destination = new URL(String(followed.headers.get("location")));
@@ -681,13 +618,7 @@ describe("Experience-bound recovery", () => {
   it("rejects noncanonical signed-proof encodings before consuming the reset token", async () => {
     const f = await fixture();
     try {
-      await f.auth.handler(
-        f.request("horeka", "/request-password-reset", {
-          email: "horeka@example.test",
-          redirectTo: "/reset-password",
-        })
-      );
-      const stored = await f.email.findLatestStoredEmail({ to: "horeka@example.test" });
+      const stored = await requestReset(f);
       const followed = await f.auth.handler(new Request(String(stored?.props.url)));
       const destination = new URL(String(followed.headers.get("location")));
       const token = String(destination.searchParams.get("token"));
@@ -739,13 +670,7 @@ describe("Experience-bound recovery", () => {
   it("requires the bound proof on direct and HTTP reset calls, changes the password once and retains the product", async () => {
     const f = await fixture();
     try {
-      await f.auth.handler(
-        f.request("horeka", "/request-password-reset", {
-          email: "horeka@example.test",
-          redirectTo: "/reset-password",
-        })
-      );
-      const stored = await f.email.findLatestStoredEmail({ to: "horeka@example.test" });
+      const stored = await requestReset(f);
       const followed = await f.auth.handler(new Request(String(stored?.props.url)));
       expect(followed.status).toBe(302);
       const destination = new URL(String(followed.headers.get("location")));
@@ -785,13 +710,7 @@ describe("Experience-bound recovery", () => {
   it("rejects a reset callback whose bound destination was changed to another Experience", async () => {
     const f = await fixture();
     try {
-      await f.auth.handler(
-        f.request("horeka", "/request-password-reset", {
-          email: "horeka@example.test",
-          redirectTo: "/reset-password",
-        })
-      );
-      const stored = await f.email.findLatestStoredEmail({ to: "horeka@example.test" });
+      const stored = await requestReset(f);
       const edited = new URL(String(stored?.props.url));
       const callback = new URL(String(edited.searchParams.get("callbackURL")));
       callback.hostname = "radar.example.test";

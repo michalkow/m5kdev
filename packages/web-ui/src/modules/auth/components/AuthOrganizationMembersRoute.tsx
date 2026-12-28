@@ -1,6 +1,5 @@
 import {
   Button,
-  Card,
   Chip,
   Input,
   Label,
@@ -26,6 +25,7 @@ import { Link2, Pencil, Trash2, UserPlus } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
+import { OrganizationStateCard } from "../internal/OrganizationStateCard";
 import { AuthGeneratedShareLink } from "./AuthGeneratedShareLink";
 import {
   type CombinedMemberRow,
@@ -85,17 +85,6 @@ export interface AuthOrganizationMembersRouteProps {
   onInvalidateScopedQueries?: () => void | Promise<void>;
 }
 
-function OrganizationStateCard({ title, message }: { title: string; message: string }) {
-  return (
-    <div className="p-6">
-      <Card>
-        <Card.Header className="text-lg font-semibold">{title}</Card.Header>
-        <Card.Content>{message}</Card.Content>
-      </Card>
-    </div>
-  );
-}
-
 function OrganizationRoleSelect({
   ariaLabel,
   selectedKey,
@@ -103,10 +92,12 @@ function OrganizationRoleSelect({
   roles,
   getRoleLabel,
   onRoleChange,
+  triggerClassName = "min-h-9",
 }: {
   ariaLabel: string;
   selectedKey: string;
-  isDisabled: boolean;
+  isDisabled?: boolean;
+  triggerClassName?: string;
   roles: readonly string[];
   getRoleLabel: (role: string) => string;
   onRoleChange: (role: AuthOrganizationRole) => void;
@@ -123,7 +114,7 @@ function OrganizationRoleSelect({
         }
       }}
     >
-      <Select.Trigger aria-label={ariaLabel} className="min-h-9">
+      <Select.Trigger aria-label={ariaLabel} className={triggerClassName}>
         <Select.Value />
         <Select.Indicator />
       </Select.Trigger>
@@ -141,10 +132,10 @@ function OrganizationRoleSelect({
   );
 }
 
-function useOrganizationConfig() {
+function useOrganizationMemberLabels() {
   const { t } = useTranslation();
 
-  const translatedLabels = useMemo<AuthOrganizationMembersRouteLabels>(
+  return useMemo<AuthOrganizationMembersRouteLabels>(
     () => ({
       loadError: t("web-ui:organization.members.loadError"),
       membersTitle: t("web-ui:organization.members.title"),
@@ -194,10 +185,6 @@ function useOrganizationConfig() {
     }),
     [t]
   );
-
-  return {
-    resolvedLabels: translatedLabels,
-  };
 }
 
 export function AuthOrganizationMembersRoute({
@@ -206,7 +193,7 @@ export function AuthOrganizationMembersRoute({
   invitationAcceptPath,
   onInvalidateScopedQueries,
 }: AuthOrganizationMembersRouteProps) {
-  const { resolvedLabels } = useOrganizationConfig();
+  const resolvedLabels = useOrganizationMemberLabels();
   const getRoleLabel = useRoleLabel("organization");
   const trpc = useAppTRPC<BackendTRPCRouter>();
   const queryClient = useQueryClient();
@@ -239,40 +226,29 @@ export function AuthOrganizationMembersRoute({
     };
   }, []);
 
-  const refreshOrganizationQueriesStable = useCallback(
-    () => refreshOrganizationQueries(),
-    [refreshOrganizationQueries]
-  );
+  async function refreshMembers() {
+    await refreshOrganizationQueries();
+    await queryClient.invalidateQueries({
+      queryKey: trpc.auth.listOrganizationMembers.queryKey(),
+    });
+  }
 
   const updateNameMutation = useMutation(
     trpc.auth.updateMemberName.mutationOptions({
-      onSuccess: async () => {
-        await refreshOrganizationQueriesStable();
-        await queryClient.invalidateQueries({
-          queryKey: trpc.auth.listOrganizationMembers.queryKey(),
-        });
-      },
+      onSuccess: refreshMembers,
     })
   );
 
   const updateRoleMutation = useMutation(
     trpc.auth.updateMemberRole.mutationOptions({
-      onSuccess: async () => {
-        await refreshOrganizationQueriesStable();
-        await queryClient.invalidateQueries({
-          queryKey: trpc.auth.listOrganizationMembers.queryKey(),
-        });
-      },
+      onSuccess: refreshMembers,
     })
   );
 
   const removeMemberMutation = useMutation(
     trpc.auth.removeOrganizationMember.mutationOptions({
       onSuccess: async () => {
-        await refreshOrganizationQueriesStable();
-        await queryClient.invalidateQueries({
-          queryKey: trpc.auth.listOrganizationMembers.queryKey(),
-        });
+        await refreshMembers();
         toast.success(resolvedLabels.removeMemberSuccess);
       },
       onError: (error) => {
@@ -297,10 +273,7 @@ export function AuthOrganizationMembersRoute({
   const cancelInvitationMutation = useMutation(
     trpc.auth.cancelOrganizationInvitation.mutationOptions({
       onSuccess: async () => {
-        await refreshOrganizationQueriesStable();
-        await queryClient.invalidateQueries({
-          queryKey: trpc.auth.listOrganizationMembers.queryKey(),
-        });
+        await refreshMembers();
         toast.success(resolvedLabels.cancelInvitationSuccess);
       },
       onError: (error) => {
@@ -513,31 +486,14 @@ export function AuthOrganizationMembersRoute({
           </div>
           <div className="grid gap-2">
             <Label className="text-sm font-medium">{resolvedLabels.roleLabel}</Label>
-            <Select
-              aria-label={resolvedLabels.roleLabel}
+            <OrganizationRoleSelect
+              ariaLabel={resolvedLabels.roleLabel}
               selectedKey={inviteRole}
-              onSelectionChange={(key) => {
-                const role = key == null ? undefined : String(key);
-                if (role && resolvedAssignableRoles.includes(role)) {
-                  setInviteRole(role);
-                }
-              }}
-            >
-              <Select.Trigger aria-label={resolvedLabels.roleLabel} className="min-h-10">
-                <Select.Value />
-                <Select.Indicator />
-              </Select.Trigger>
-              <Select.Popover>
-                <ListBox>
-                  {resolvedAssignableRoles.map((role) => (
-                    <ListBox.Item key={role} id={role} textValue={getRoleLabel(role)}>
-                      {getRoleLabel(role)}
-                      <ListBox.ItemIndicator />
-                    </ListBox.Item>
-                  ))}
-                </ListBox>
-              </Select.Popover>
-            </Select>
+              roles={resolvedAssignableRoles}
+              getRoleLabel={getRoleLabel}
+              onRoleChange={setInviteRole}
+              triggerClassName="min-h-10"
+            />
           </div>
           <div className="flex items-end">
             <Button

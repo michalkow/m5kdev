@@ -3,11 +3,8 @@ import { useSession } from "@m5kdev/frontend/modules/auth/hooks/useSession";
 import { type Href, Redirect, useLocalSearchParams, useRouter } from "expo-router";
 import { useEffect, useMemo, useState } from "react";
 import { LoadingScreen } from "../../components/LoadingScreen";
+import { singleParam } from "../../lib/singleParam";
 import { useTRPCClient } from "../../lib/trpc";
-
-function singleParam(value: string | string[] | undefined) {
-  return typeof value === "string" ? value : undefined;
-}
 
 export default function AcceptInvitationScreen() {
   const authClient = useAuthClient();

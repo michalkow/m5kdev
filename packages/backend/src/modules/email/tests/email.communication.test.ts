@@ -304,26 +304,26 @@ describe("App-registered communication presentation", () => {
       ] as const
     );
     const email = app.modules.email.services.email;
+    expect(email.hasTemplate({ scope: "any", templateKey: "trialEnding" })._unsafeUnwrap()).toBe(
+      true
+    );
     expect(
-      (await email.hasTemplate({ scope: "any", templateKey: "trialEnding" }))._unsafeUnwrap()
-    ).toBe(true);
-    expect(
-      (
-        await email.hasTemplate({
+      email
+        .hasTemplate({
           scope: "experience",
           templateKey: "trialEnding",
           experienceId: experienceIdSchema.parse("horeka"),
         })
-      )._unsafeUnwrap()
+        ._unsafeUnwrap()
     ).toBe(true);
     expect(
-      (
-        await email.hasTemplate({
+      email
+        .hasTemplate({
           scope: "experience",
           templateKey: "trialEnding",
           experienceId: experienceIdSchema.parse("radar"),
         })
-      )._unsafeUnwrap()
+        ._unsafeUnwrap()
     ).toBe(false);
     expect(
       (

@@ -40,14 +40,27 @@ describe("Connection HTTP query boundary", () => {
     const f = await connectionFixture();
     try {
       const cookie = await f.login("radar");
+      const start = await f.visit("radar.example.test", "/connections/recording/start", { cookie });
+      expect(start.status).toBe(302);
+      const state = new URL(String(start.headers.get("location"))).searchParams.get("state");
+      expect(state).toBeTruthy();
       const response = await f.visit(
         "radar.example.test",
-        "/connections/recording/callback?code=one&code=two&state=invalid",
+        `/connections/recording/callback?code=one&code=two&state=${state}`,
         { cookie }
       );
       expect(response.status).toBe(400);
       expect(response.headers.get("location")).toBeNull();
       expect(f.exchanges).toHaveLength(0);
+      const valid = await f.visit(
+        "radar.example.test",
+        `/connections/recording/callback?code=one&state=${state}`,
+        { cookie }
+      );
+      expect(valid.headers.get("location")).toBe(
+        "https://radar.example.test/?connect_success=true&provider=recording"
+      );
+      expect(f.exchanges).toHaveLength(1);
     } finally {
       await f.close();
     }

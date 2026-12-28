@@ -105,14 +105,12 @@ catalog:
   better-auth: 1.7.3
   bullmq: 5.81.2
   bullmq-otel: 2.0.1
-  chart.js: 4.4.0
   class-variance-authority: 0.7.1
   clsx: 2.1.1
   cobe: 0.6.3
   cors: 2.8.5
   dayjs: 1.11.19
   devalue: 5.4.2
-  dicons: 1.1.7
   dotenv: 16.6.1
   drizzle-kit: 0.31.10
   drizzle-orm: 0.45.2
@@ -152,7 +150,6 @@ catalog:
   react-aria-components: 1.22.1
   react: 19.2.3
   react-big-calendar: 1.19.4
-  react-chartjs-2: 5.3.1
   react-dom: 19.2.3
   react-dropzone: 14.3.8
   react-easy-crop: 5.5.0
@@ -171,7 +168,6 @@ catalog:
   stripe: 20.1.0
   tailwind-merge: 3.4.0
   tailwindcss: 4.1.17
-  tailwindcss-animate: 1.0.7
   trpc-to-openapi: 2.3.0
   ts-jest: 29.4.9
   tsdown: 0.21.7

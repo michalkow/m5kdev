@@ -33,24 +33,12 @@ describe("Backend Module create prompt", () => {
     ]);
   });
 
-  it("rejects unknown module ids", () => {
-    expect(() => parseBackendModulesAnswer({ answer: "nosuch", choices: CHOICES })).toThrow(
-      'Unknown Backend Module "nosuch"'
-    );
-    expect(() => parseBackendModulesAnswer({ answer: "access", choices: CHOICES })).toThrow(
-      'Unknown Backend Module "access"'
-    );
-    expect(() => parseBackendModulesAnswer({ answer: "crypto", choices: CHOICES })).toThrow(
-      'Unknown Backend Module "crypto"'
-    );
-    expect(() => parseBackendModulesAnswer({ answer: "documents", choices: CHOICES })).toThrow(
-      'Unknown Backend Module "documents"'
-    );
-    expect(() => parseBackendModulesAnswer({ answer: "social", choices: CHOICES })).toThrow(
-      'Unknown Backend Module "social"'
-    );
-    expect(() => parseBackendModulesAnswer({ answer: "clay", choices: CHOICES })).toThrow(
-      'Unknown Backend Module "clay"'
-    );
-  });
+  it.each(["nosuch", "access", "crypto", "documents", "social", "clay"])(
+    "rejects unknown module id %s",
+    (answer) => {
+      expect(() => parseBackendModulesAnswer({ answer, choices: CHOICES })).toThrow(
+        `Unknown Backend Module "${answer}"`
+      );
+    }
+  );
 });

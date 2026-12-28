@@ -1,4 +1,17 @@
-import { and, count, desc, eq, gte, isNotNull, isNull, lte, ne, or, sql } from "drizzle-orm";
+import {
+  and,
+  count,
+  desc,
+  eq,
+  gte,
+  isNotNull,
+  isNull,
+  lte,
+  ne,
+  or,
+  type SQL,
+  sql,
+} from "drizzle-orm";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import { err, ok } from "neverthrow";
 import { v4 as uuidv4 } from "uuid";
@@ -14,11 +27,14 @@ import {
   waitlistSchemas,
 } from "./auth.dto";
 import { oauthAccessTokens, oauthRefreshTokens } from "./auth.oauth.db";
+import { listOwnedOrganizationCurrencies, waitlistCodeQuery } from "./auth.signup.repository";
 import {
   attachUserToInvitedMember as attachUserToInvitedMemberRow,
   listPendingOrganizationInvitations,
   type PendingOrganizationInvitation,
   softDeleteOrganizationMember,
+  waitlistCodeStatus,
+  waitlistInvite,
 } from "./auth.utils";
 
 const schema = { ...auth };
@@ -151,10 +167,12 @@ export class AuthOrganizationRepository extends BaseTableRepository<
 > {
   private selectMemberRows(
     organizationId: string,
-    filters?: { memberId?: string; userId?: string; includeDeleted?: boolean; limit?: number }
+    filters?: { memberId?: string; userId?: string; limit?: number }
   ) {
-    const conditions = [eq(this.schema.members.organizationId, organizationId)];
-    if (!filters?.includeDeleted) conditions.push(isNull(this.schema.members.deletedAt));
+    const conditions = [
+      eq(this.schema.members.organizationId, organizationId),
+      isNull(this.schema.members.deletedAt),
+    ];
     if (filters?.memberId) conditions.push(eq(this.schema.members.id, filters.memberId));
     if (filters?.userId) conditions.push(eq(this.schema.members.userId, filters.userId));
 
@@ -211,32 +229,35 @@ export class AuthOrganizationRepository extends BaseTableRepository<
     });
   }
 
-  async findLiveMemberByEmail({
-    organizationId,
-    email,
-  }: {
+  private async findMemberByEmail(
+    organizationId: string,
+    email: string,
+    state: "live" | "left"
+  ): ServerResultAsync<MemberRow | null> {
+    const { members, users } = this.schema;
+    const result = await this.throwableQuery(() => {
+      const query = this.orm
+        .select({ member: members })
+        .from(members)
+        .leftJoin(users, eq(members.userId, users.id))
+        .where(
+          and(
+            eq(members.organizationId, organizationId),
+            state === "live" ? isNull(members.deletedAt) : isNotNull(members.deletedAt),
+            or(sql`lower(${members.email}) = ${email}`, sql`lower(${users.email}) = ${email}`)
+          )
+        );
+      return (state === "left" ? query.orderBy(desc(members.deletedAt)) : query).limit(1);
+    });
+    if (result.isErr()) return err(result.error);
+    return ok(result.value[0]?.member ?? null);
+  }
+
+  findLiveMemberByEmail(input: {
     organizationId: string;
     email: string;
   }): ServerResultAsync<MemberRow | null> {
-    const result = await this.throwableQuery(() =>
-      this.orm
-        .select({ member: this.schema.members })
-        .from(this.schema.members)
-        .leftJoin(this.schema.users, eq(this.schema.members.userId, this.schema.users.id))
-        .where(
-          and(
-            eq(this.schema.members.organizationId, organizationId),
-            isNull(this.schema.members.deletedAt),
-            or(
-              sql`lower(${this.schema.members.email}) = ${email}`,
-              sql`lower(${this.schema.users.email}) = ${email}`
-            )
-          )
-        )
-        .limit(1)
-    );
-    if (result.isErr()) return err(result.error);
-    return ok(result.value[0]?.member ?? null);
+    return this.findMemberByEmail(input.organizationId, input.email, "live");
   }
 
   async findAttachedMemberByUserId({
@@ -262,33 +283,11 @@ export class AuthOrganizationRepository extends BaseTableRepository<
     return ok(result.value[0] ?? null);
   }
 
-  async findLeftMemberByEmail({
-    organizationId,
-    email,
-  }: {
+  findLeftMemberByEmail(input: {
     organizationId: string;
     email: string;
   }): ServerResultAsync<MemberRow | null> {
-    const result = await this.throwableQuery(() =>
-      this.orm
-        .select({ member: this.schema.members })
-        .from(this.schema.members)
-        .leftJoin(this.schema.users, eq(this.schema.members.userId, this.schema.users.id))
-        .where(
-          and(
-            eq(this.schema.members.organizationId, organizationId),
-            isNotNull(this.schema.members.deletedAt),
-            or(
-              sql`lower(${this.schema.members.email}) = ${email}`,
-              sql`lower(${this.schema.users.email}) = ${email}`
-            )
-          )
-        )
-        .orderBy(desc(this.schema.members.deletedAt))
-        .limit(1)
-    );
-    if (result.isErr()) return err(result.error);
-    return ok(result.value[0]?.member ?? null);
+    return this.findMemberByEmail(input.organizationId, input.email, "left");
   }
 
   async reviveInvitedMember({
@@ -529,106 +528,59 @@ export class AuthOrganizationRepository extends BaseTableRepository<
   }
 
   listOwnedOwnerCurrencies(userId: string): ServerResultAsync<(string | null)[]> {
-    return this.throwableQuery(async () => {
-      const rows = await this.orm
-        .select({ currency: this.schema.organizations.currency })
-        .from(this.schema.members)
-        .innerJoin(
-          this.schema.organizations,
-          eq(this.schema.members.organizationId, this.schema.organizations.id)
-        )
+    return this.throwableQuery(() =>
+      listOwnedOrganizationCurrencies({ db: this.orm, schema: this.schema, userId })
+    );
+  }
+
+  private ownedOrganizations(userId: string, liveOnly: boolean) {
+    const { organizations, members } = this.schema;
+    return this.throwableQuery(() =>
+      this.orm
+        .select({ id: organizations.id, name: organizations.name })
+        .from(organizations)
+        .innerJoin(members, eq(organizations.id, members.organizationId))
         .where(
           and(
-            eq(this.schema.members.userId, userId),
-            eq(this.schema.members.role, "owner"),
-            isNull(this.schema.members.deletedAt)
+            eq(members.userId, userId),
+            eq(members.role, "owner"),
+            isNull(members.deletedAt),
+            liveOnly ? isNull(organizations.closedAt) : undefined
           )
-        );
-      return rows.map((row) => row.currency);
-    });
+        )
+    );
   }
 
   listOwnedOrganizations = this.query<string>("listOwnedOrganizations")
     .output(z.array(organizationSchemas.output.simple.pick({ id: true, name: true })))
-    .handle(async (userId) => {
-      return this.throwableQuery(() =>
-        this.orm
-          .select({
-            id: this.schema.organizations.id,
-            name: this.schema.organizations.name,
-          })
-          .from(this.schema.organizations)
-          .innerJoin(
-            this.schema.members,
-            eq(this.schema.organizations.id, this.schema.members.organizationId)
-          )
-          .where(
-            and(
-              eq(this.schema.members.userId, userId),
-              eq(this.schema.members.role, "owner"),
-              isNull(this.schema.members.deletedAt)
-            )
-          )
-      );
-    });
+    .handle((userId) => this.ownedOrganizations(userId, false));
 
   listLiveOwnedOrganizations = this.query<string>("listLiveOwnedOrganizations")
     .output(z.array(organizationSchemas.output.simple.pick({ id: true, name: true })))
-    .handle(async (userId) => {
-      return this.throwableQuery(() =>
-        this.orm
-          .select({
-            id: this.schema.organizations.id,
-            name: this.schema.organizations.name,
-          })
-          .from(this.schema.organizations)
-          .innerJoin(
-            this.schema.members,
-            eq(this.schema.organizations.id, this.schema.members.organizationId)
+    .handle((userId) => this.ownedOrganizations(userId, true));
+
+  private childOrganizations(parentId: string, liveOnly: boolean) {
+    const { organizations } = this.schema;
+    return this.throwableQuery(() =>
+      this.orm
+        .select({ id: organizations.id, name: organizations.name })
+        .from(organizations)
+        .where(
+          and(
+            eq(organizations.parentId, parentId),
+            liveOnly ? isNull(organizations.closedAt) : undefined
           )
-          .where(
-            and(
-              eq(this.schema.members.userId, userId),
-              eq(this.schema.members.role, "owner"),
-              isNull(this.schema.members.deletedAt),
-              isNull(this.schema.organizations.closedAt)
-            )
-          )
-      );
-    });
+        )
+    );
+  }
 
   listLiveChildOrganizations = this.query<string>("listLiveChildOrganizations")
     .output(z.array(organizationSchemas.output.simple.pick({ id: true, name: true })))
-    .handle(async (parentId) => {
-      return this.throwableQuery(() =>
-        this.orm
-          .select({
-            id: this.schema.organizations.id,
-            name: this.schema.organizations.name,
-          })
-          .from(this.schema.organizations)
-          .where(
-            and(
-              eq(this.schema.organizations.parentId, parentId),
-              isNull(this.schema.organizations.closedAt)
-            )
-          )
-      );
-    });
+    .handle((parentId) => this.childOrganizations(parentId, true));
 
   listChildOrganizations = this.query<string>("listChildOrganizations")
     .output(z.array(organizationSchemas.output.simple.pick({ id: true, name: true })))
-    .handle(async (parentId) => {
-      return this.throwableQuery(() =>
-        this.orm
-          .select({
-            id: this.schema.organizations.id,
-            name: this.schema.organizations.name,
-          })
-          .from(this.schema.organizations)
-          .where(eq(this.schema.organizations.parentId, parentId))
-      );
-    });
+    .handle((parentId) => this.childOrganizations(parentId, false));
 
   async countLiveMembers(organizationId: string): ServerResultAsync<number> {
     const result = await this.throwableQuery(() =>
@@ -690,15 +642,7 @@ export class AuthOrganizationRepository extends BaseTableRepository<
       await this.orm
         .delete(this.schema.members)
         .where(eq(this.schema.members.organizationId, organizationId));
-      await this.orm
-        .update(this.schema.sessions)
-        .set({
-          activeOrganizationId: null,
-          activeOrganizationRole: null,
-          activeOrganizationMemberId: null,
-          activeOrganizationType: null,
-        })
-        .where(eq(this.schema.sessions.activeOrganizationId, organizationId));
+      await this.clearOrganizationSessions(this.orm, organizationId);
       await this.orm
         .delete(this.schema.organizations)
         .where(eq(this.schema.organizations.id, organizationId));
@@ -706,17 +650,21 @@ export class AuthOrganizationRepository extends BaseTableRepository<
     });
   }
 
+  private clearOrganizationSessions(db: Orm, organizationId: string) {
+    return db
+      .update(this.schema.sessions)
+      .set({
+        activeOrganizationId: null,
+        activeOrganizationRole: null,
+        activeOrganizationMemberId: null,
+        activeOrganizationType: null,
+      })
+      .where(eq(this.schema.sessions.activeOrganizationId, organizationId));
+  }
+
   async clearActiveOrganizationSessions(organizationId: string): ServerResultAsync<void> {
     return this.throwableQuery(async () => {
-      await this.orm
-        .update(this.schema.sessions)
-        .set({
-          activeOrganizationId: null,
-          activeOrganizationRole: null,
-          activeOrganizationMemberId: null,
-          activeOrganizationType: null,
-        })
-        .where(eq(this.schema.sessions.activeOrganizationId, organizationId));
+      await this.clearOrganizationSessions(this.orm, organizationId);
     });
   }
 
@@ -767,14 +715,6 @@ export class AuthOrganizationRepository extends BaseTableRepository<
               isNull(this.schema.organizations.closedAt)
             )
           )
-          .then((rows) => {
-            const seen = new Set<string>();
-            return rows.filter((row) => {
-              if (seen.has(row.id)) return false;
-              seen.add(row.id);
-              return true;
-            });
-          })
       );
     });
 
@@ -813,20 +753,9 @@ export class AuthOrganizationRepository extends BaseTableRepository<
     const [user] = userResult.value;
     if (!user) return this.error("NOT_FOUND", "User not found");
 
-    const existingResult = await this.throwableQuery(() =>
-      this.orm
-        .select()
-        .from(this.schema.members)
-        .where(
-          and(
-            eq(this.schema.members.organizationId, organizationId),
-            eq(this.schema.members.userId, userId)
-          )
-        )
-        .limit(1)
-    );
+    const existingResult = await this.findAttachedMemberByUserId({ organizationId, userId });
     if (existingResult.isErr()) return err(existingResult.error);
-    const [existing] = existingResult.value;
+    const existing = existingResult.value;
 
     if (existing && !existing.deletedAt) {
       return this.error("CONFLICT", "User is already a member");
@@ -850,13 +779,7 @@ export class AuthOrganizationRepository extends BaseTableRepository<
       const [revived] = reviveResult.value;
       if (!revived) return this.error("INTERNAL_SERVER_ERROR");
 
-      const memberResult = await this.throwableQuery(() =>
-        this.selectMemberRows(organizationId, { memberId: revived.id, limit: 1 })
-      );
-      if (memberResult.isErr()) return err(memberResult.error);
-      const [member] = memberResult.value;
-      if (!member) return this.error("NOT_FOUND", "Member not found");
-      return ok(member);
+      return this.findLiveOrganizationMember({ organizationId, memberId: revived.id });
     }
 
     const insertResult = await this.throwableQuery(() =>
@@ -876,13 +799,7 @@ export class AuthOrganizationRepository extends BaseTableRepository<
     const [inserted] = insertResult.value;
     if (!inserted) return this.error("INTERNAL_SERVER_ERROR");
 
-    const memberResult = await this.throwableQuery(() =>
-      this.selectMemberRows(organizationId, { memberId: inserted.id, limit: 1 })
-    );
-    if (memberResult.isErr()) return err(memberResult.error);
-    const [member] = memberResult.value;
-    if (!member) return this.error("NOT_FOUND", "Member not found");
-    return ok(member);
+    return this.findLiveOrganizationMember({ organizationId, memberId: inserted.id });
   }
 
   async updateOrganizationMemberName({
@@ -894,12 +811,9 @@ export class AuthOrganizationRepository extends BaseTableRepository<
     memberId: string;
     name: string;
   }): ServerResultAsync<OrganizationMemberRow> {
-    const existingResult = await this.throwableQuery(() =>
-      this.selectMemberRows(organizationId, { memberId, limit: 1 })
-    );
+    const existingResult = await this.findLiveOrganizationMember({ organizationId, memberId });
     if (existingResult.isErr()) return err(existingResult.error);
-    const [existing] = existingResult.value;
-    if (!existing) return this.error("NOT_FOUND", "Member not found");
+    const existing = existingResult.value;
 
     const updateResult = await this.throwableQuery(() =>
       this.orm.transaction(async (tx) => {
@@ -923,13 +837,7 @@ export class AuthOrganizationRepository extends BaseTableRepository<
     );
     if (updateResult.isErr()) return err(updateResult.error);
 
-    const memberResult = await this.throwableQuery(() =>
-      this.selectMemberRows(organizationId, { memberId, limit: 1 })
-    );
-    if (memberResult.isErr()) return err(memberResult.error);
-    const [member] = memberResult.value;
-    if (!member) return this.error("NOT_FOUND", "Member not found");
-    return ok(member);
+    return this.findLiveOrganizationMember({ organizationId, memberId });
   }
 
   async updateOrganizationMemberRole({
@@ -941,12 +849,9 @@ export class AuthOrganizationRepository extends BaseTableRepository<
     memberId: string;
     role: string;
   }): ServerResultAsync<OrganizationMemberRow> {
-    const existingResult = await this.throwableQuery(() =>
-      this.selectMemberRows(organizationId, { memberId, limit: 1 })
-    );
+    const existingResult = await this.findLiveOrganizationMember({ organizationId, memberId });
     if (existingResult.isErr()) return err(existingResult.error);
-    const [existing] = existingResult.value;
-    if (!existing) return this.error("NOT_FOUND", "Member not found");
+    const existing = existingResult.value;
 
     const updateResult = await this.throwableQuery(() =>
       this.orm.transaction(async (tx) => {
@@ -975,13 +880,7 @@ export class AuthOrganizationRepository extends BaseTableRepository<
     );
     if (updateResult.isErr()) return err(updateResult.error);
 
-    const memberResult = await this.throwableQuery(() =>
-      this.selectMemberRows(organizationId, { memberId, limit: 1 })
-    );
-    if (memberResult.isErr()) return err(memberResult.error);
-    const [member] = memberResult.value;
-    if (!member) return this.error("NOT_FOUND", "Member not found");
-    return ok(member);
+    return this.findLiveOrganizationMember({ organizationId, memberId });
   }
 
   async findLiveOrganizationMember({
@@ -1069,21 +968,17 @@ export class AuthOrganizationRepository extends BaseTableRepository<
     );
     if (updateResult.isErr()) return err(updateResult.error);
 
-    const previousOwnerResult = await this.throwableQuery(() =>
-      this.selectMemberRows(organizationId, { memberId: previousOwnerMemberId, limit: 1 })
-    );
-    if (previousOwnerResult.isErr()) return err(previousOwnerResult.error);
-    const [previousOwner] = previousOwnerResult.value;
-    if (!previousOwner) return this.error("NOT_FOUND", "Member not found");
-
-    const ownerResult = await this.throwableQuery(() =>
-      this.selectMemberRows(organizationId, { memberId: nextOwnerMemberId, limit: 1 })
-    );
-    if (ownerResult.isErr()) return err(ownerResult.error);
-    const [owner] = ownerResult.value;
-    if (!owner) return this.error("NOT_FOUND", "Member not found");
-
-    return ok({ previousOwner, owner });
+    const previousOwner = await this.findLiveOrganizationMember({
+      organizationId,
+      memberId: previousOwnerMemberId,
+    });
+    if (previousOwner.isErr()) return err(previousOwner.error);
+    const owner = await this.findLiveOrganizationMember({
+      organizationId,
+      memberId: nextOwnerMemberId,
+    });
+    if (owner.isErr()) return err(owner.error);
+    return ok({ previousOwner: previousOwner.value, owner: owner.value });
   }
 
   async removeOrganizationMember({
@@ -1093,12 +988,9 @@ export class AuthOrganizationRepository extends BaseTableRepository<
     organizationId: string;
     memberId: string;
   }): ServerResultAsync<{ id: string }> {
-    const existingResult = await this.throwableQuery(() =>
-      this.selectMemberRows(organizationId, { memberId, limit: 1 })
-    );
+    const existingResult = await this.findLiveOrganizationMember({ organizationId, memberId });
     if (existingResult.isErr()) return err(existingResult.error);
-    const [existing] = existingResult.value;
-    if (!existing) return this.error("NOT_FOUND", "Member not found");
+    const existing = existingResult.value;
 
     const removeResult = await this.throwableQuery(() =>
       softDeleteOrganizationMember(this.orm, {
@@ -1127,13 +1019,6 @@ export class AuthOrganizationRepository extends BaseTableRepository<
     email: string;
     image: string | null;
   }): ServerResultAsync<OrganizationMemberRow> {
-    const existingResult = await this.throwableQuery(() =>
-      this.selectMemberRows(organizationId, { memberId, limit: 1 })
-    );
-    if (existingResult.isErr()) return err(existingResult.error);
-    const [existing] = existingResult.value;
-    if (!existing) return this.error("NOT_FOUND", "Member not found");
-
     const attached = await this.throwableQuery(() =>
       attachUserToInvitedMemberRow(this.orm, {
         memberId,
@@ -1152,13 +1037,7 @@ export class AuthOrganizationRepository extends BaseTableRepository<
       return this.error("NOT_FOUND", "Member not found");
     }
 
-    const memberResult = await this.throwableQuery(() =>
-      this.selectMemberRows(organizationId, { memberId, limit: 1 })
-    );
-    if (memberResult.isErr()) return err(memberResult.error);
-    const [member] = memberResult.value;
-    if (!member) return this.error("NOT_FOUND", "Member not found");
-    return ok(member);
+    return this.findLiveOrganizationMember({ organizationId, memberId });
   }
 
   async activateOrganizationSession({
@@ -1225,6 +1104,22 @@ export class AuthInvitationRepository extends BaseTableRepository<
     return ok(result.value[0] ?? null);
   }
 
+  private pendingInvitations(organizationId: string, ...conditions: SQL[]) {
+    const { invitations } = this.schema;
+    return this.throwableQuery(() =>
+      this.orm
+        .select()
+        .from(invitations)
+        .where(
+          and(
+            eq(invitations.organizationId, organizationId),
+            eq(invitations.status, "pending"),
+            ...conditions
+          )
+        )
+    );
+  }
+
   async findPendingLeftoverByEmail({
     organizationId,
     email,
@@ -1232,58 +1127,26 @@ export class AuthInvitationRepository extends BaseTableRepository<
     organizationId: string;
     email: string;
   }): ServerResultAsync<(typeof auth.invitations.$inferSelect)[]> {
-    const result = await this.throwableQuery(() =>
-      this.orm
-        .select()
-        .from(this.schema.invitations)
-        .where(
-          and(
-            eq(this.schema.invitations.organizationId, organizationId),
-            eq(this.schema.invitations.status, "pending"),
-            isNull(this.schema.invitations.memberId),
-            sql`lower(${this.schema.invitations.email}) = ${email}`
-          )
-        )
+    return this.pendingInvitations(
+      organizationId,
+      isNull(this.schema.invitations.memberId),
+      sql`lower(${this.schema.invitations.email}) = ${email}`
     );
-    if (result.isErr()) return err(result.error);
-    return ok(result.value);
   }
 
   async listPendingByOrganization(
     organizationId: string
   ): ServerResultAsync<(typeof auth.invitations.$inferSelect)[]> {
-    const result = await this.throwableQuery(() =>
-      this.orm
-        .select()
-        .from(this.schema.invitations)
-        .where(
-          and(
-            eq(this.schema.invitations.organizationId, organizationId),
-            eq(this.schema.invitations.status, "pending")
-          )
-        )
-    );
-    if (result.isErr()) return err(result.error);
-    return ok(result.value);
+    return this.pendingInvitations(organizationId);
   }
 
   async listExpiredPendingByOrganization(
     organizationId: string
   ): ServerResultAsync<(typeof auth.invitations.$inferSelect)[]> {
-    const result = await this.throwableQuery(() =>
-      this.orm
-        .select()
-        .from(this.schema.invitations)
-        .where(
-          and(
-            eq(this.schema.invitations.organizationId, organizationId),
-            eq(this.schema.invitations.status, "pending"),
-            lte(this.schema.invitations.expiresAt, new Date())
-          )
-        )
+    return this.pendingInvitations(
+      organizationId,
+      lte(this.schema.invitations.expiresAt, new Date())
     );
-    if (result.isErr()) return err(result.error);
-    return ok(result.value);
   }
 }
 
@@ -1319,30 +1182,28 @@ export class AuthWaitlistRepository extends BaseTableRepository<
     );
   }
 
-  async getUserWaitlistCount(userId: string, tx?: Orm): ServerResultAsync<number> {
-    const db = tx ?? this.orm;
-    const result = await this.throwableQuery(() =>
-      db
+  private countUserWaitlist(
+    db: Orm,
+    userId: string,
+    category: "code" | "email"
+  ): ServerResultAsync<number> {
+    const { waitlist } = this.schema;
+    const email = category === "code" ? isNull(waitlist.email) : isNotNull(waitlist.email);
+    return this.throwableQuery(async () => {
+      const [row] = await db
         .select({ count: count() })
-        .from(this.schema.waitlist)
-        .where(and(eq(this.schema.waitlist.userId, userId), isNotNull(this.schema.waitlist.email)))
-    );
-    if (result.isErr()) return err(result.error);
-    const [waitlist] = result.value;
-    return ok(waitlist.count ?? 0);
+        .from(waitlist)
+        .where(and(eq(waitlist.userId, userId), email));
+      return row.count ?? 0;
+    });
   }
 
-  async getUserWaitlistCodeCount(userId: string, tx?: Orm): ServerResultAsync<number> {
-    const db = tx ?? this.orm;
-    const result = await this.throwableQuery(() =>
-      db
-        .select({ count: count() })
-        .from(this.schema.waitlist)
-        .where(and(eq(this.schema.waitlist.userId, userId), isNull(this.schema.waitlist.email)))
-    );
-    if (result.isErr()) return err(result.error);
-    const [waitlist] = result.value;
-    return ok(waitlist.count ?? 0);
+  getUserWaitlistCount(userId: string, tx?: Orm): ServerResultAsync<number> {
+    return this.countUserWaitlist(tx ?? this.orm, userId, "email");
+  }
+
+  getUserWaitlistCodeCount(userId: string, tx?: Orm): ServerResultAsync<number> {
+    return this.countUserWaitlist(tx ?? this.orm, userId, "code");
   }
 
   inviteFromWaitlist = this.query("inviteFromWaitlist")
@@ -1370,44 +1231,11 @@ export class AuthWaitlistRepository extends BaseTableRepository<
     "inviteToWaitlist"
   )
     .output(waitlistSchemas.output.full)
-    .handle(async ({ email, userId, name }) => {
-      const result = await this.throwableQuery(() =>
-        this.orm
-          .insert(this.schema.waitlist)
-          .values({
-            email,
-            name,
-            status: "INVITED",
-            code: uuidv4(),
-            expiresAt: new Date(Date.now() + 1000 * 60 * 60 * 24),
-            userId,
-          })
-          .returning()
-      );
-      if (result.isErr()) return err(result.error);
-      const [waitlist] = result.value;
-      return waitlist;
-    });
+    .handle((input) => this.create(waitlistInvite(input)));
 
   createWaitlistCode = this.query<{ userId: string; name?: string }>("createWaitlistCode")
     .output(waitlistSchemas.output.full)
-    .handle(async ({ userId, name }) => {
-      const result = await this.throwableQuery(() =>
-        this.orm
-          .insert(this.schema.waitlist)
-          .values({
-            name,
-            status: "INVITED",
-            code: uuidv4(),
-            expiresAt: new Date(Date.now() + 1000 * 60 * 60 * 24),
-            userId,
-          })
-          .returning()
-      );
-      if (result.isErr()) return err(result.error);
-      const [waitlist] = result.value;
-      return waitlist;
-    });
+    .handle(({ userId, name }) => this.create(waitlistInvite({ userId, name })));
 
   removeFromWaitlist = this.query("removeFromWaitlist")
     .input(waitlistSchemas.input.remove)
@@ -1426,16 +1254,8 @@ export class AuthWaitlistRepository extends BaseTableRepository<
     });
 
   async validateWaitlistCode(code: string, tx?: Orm): ServerResultAsync<{ status: string }> {
-    const db = tx ?? this.orm;
-    const waitlistResult = await this.throwableQuery(() =>
-      db.select().from(this.schema.waitlist).where(eq(this.schema.waitlist.code, code)).limit(1)
-    );
-    if (waitlistResult.isErr()) return err(waitlistResult.error);
-    const [waitlist] = waitlistResult.value;
-    if (!waitlist) return ok({ status: "NOT_FOUND" });
-    if (waitlist.expiresAt && waitlist.expiresAt < new Date()) return ok({ status: "EXPIRED" });
-    if (waitlist.status !== "INVITED") return ok({ status: "INVALID" });
-    return ok({ status: "VALID" });
+    const result = await this.queryFind(waitlistCodeQuery(code), undefined, tx);
+    return result.map((entry) => ({ status: waitlistCodeStatus(entry).status }));
   }
 }
 
@@ -1541,6 +1361,24 @@ export class AuthAccountClaimRepository extends BaseTableRepository<
       return claim ?? null;
     });
 
+  private latestPendingClaim(db: Orm, userId: string, claimId?: string) {
+    return this.throwableQuery(() =>
+      db
+        .select({ id: this.schema.accountClaims.id })
+        .from(this.schema.accountClaims)
+        .where(
+          and(
+            eq(this.schema.accountClaims.claimUserId, userId),
+            ...(claimId ? [eq(this.schema.accountClaims.id, claimId)] : []),
+            eq(this.schema.accountClaims.status, "INVITED"),
+            gte(this.schema.accountClaims.expiresAt, new Date())
+          )
+        )
+        .orderBy(desc(this.schema.accountClaims.createdAt))
+        .limit(1)
+    );
+  }
+
   async setAccountClaimEmail(
     { userId, email, claimId }: { userId: string; email: string; claimId?: string },
     tx?: Orm
@@ -1561,21 +1399,7 @@ export class AuthAccountClaimRepository extends BaseTableRepository<
       return this.error("BAD_REQUEST", "Email is already in use");
     }
 
-    const claimResult = await this.throwableQuery(() =>
-      db
-        .select({ id: this.schema.accountClaims.id })
-        .from(this.schema.accountClaims)
-        .where(
-          and(
-            eq(this.schema.accountClaims.claimUserId, userId),
-            ...(claimId ? [eq(this.schema.accountClaims.id, claimId)] : []),
-            eq(this.schema.accountClaims.status, "INVITED"),
-            gte(this.schema.accountClaims.expiresAt, new Date())
-          )
-        )
-        .orderBy(desc(this.schema.accountClaims.createdAt))
-        .limit(1)
-    );
+    const claimResult = await this.latestPendingClaim(db, userId, claimId);
     if (claimResult.isErr()) return err(claimResult.error);
     const [claim] = claimResult.value;
     if (!claim) {
@@ -1614,21 +1438,7 @@ export class AuthAccountClaimRepository extends BaseTableRepository<
     claimId?: string
   ): ServerResultAsync<{ status: boolean }> {
     const db = tx ?? this.orm;
-    const claimResult = await this.throwableQuery(() =>
-      db
-        .select({ id: this.schema.accountClaims.id })
-        .from(this.schema.accountClaims)
-        .where(
-          and(
-            eq(this.schema.accountClaims.claimUserId, userId),
-            ...(claimId ? [eq(this.schema.accountClaims.id, claimId)] : []),
-            eq(this.schema.accountClaims.status, "INVITED"),
-            gte(this.schema.accountClaims.expiresAt, new Date())
-          )
-        )
-        .orderBy(desc(this.schema.accountClaims.createdAt))
-        .limit(1)
-    );
+    const claimResult = await this.latestPendingClaim(db, userId, claimId);
     if (claimResult.isErr()) return err(claimResult.error);
     const [claim] = claimResult.value;
     if (!claim) return ok({ status: true });
@@ -1670,21 +1480,19 @@ export class AuthAccountClaimRepository extends BaseTableRepository<
     return ok({ status: true });
   }
 
+  private magicLinkColumns() {
+    const { id, claimId, userId, email, url, expiresAt, createdAt } =
+      this.schema.accountClaimMagicLinks;
+    return { id, claimId, userId, email, url, expiresAt, createdAt };
+  }
+
   listAccountClaimMagicLinks = this.query("listAccountClaimMagicLinks")
     .input(accountClaimMagicLinkSchemas.input.listLinks)
     .output(z.array(accountClaimMagicLinkSchemas.output.single))
     .handle(async ({ claimId }) => {
       return this.throwableQuery(() =>
         this.orm
-          .select({
-            id: this.schema.accountClaimMagicLinks.id,
-            claimId: this.schema.accountClaimMagicLinks.claimId,
-            userId: this.schema.accountClaimMagicLinks.userId,
-            email: this.schema.accountClaimMagicLinks.email,
-            url: this.schema.accountClaimMagicLinks.url,
-            expiresAt: this.schema.accountClaimMagicLinks.expiresAt,
-            createdAt: this.schema.accountClaimMagicLinks.createdAt,
-          })
+          .select(this.magicLinkColumns())
           .from(this.schema.accountClaimMagicLinks)
           .where(eq(this.schema.accountClaimMagicLinks.claimId, claimId))
           .orderBy(desc(this.schema.accountClaimMagicLinks.createdAt))
@@ -1697,15 +1505,7 @@ export class AuthAccountClaimRepository extends BaseTableRepository<
     .handle(async ({ claimId, id }) => {
       const result = await this.throwableQuery(() =>
         this.orm
-          .select({
-            id: this.schema.accountClaimMagicLinks.id,
-            claimId: this.schema.accountClaimMagicLinks.claimId,
-            userId: this.schema.accountClaimMagicLinks.userId,
-            email: this.schema.accountClaimMagicLinks.email,
-            url: this.schema.accountClaimMagicLinks.url,
-            expiresAt: this.schema.accountClaimMagicLinks.expiresAt,
-            createdAt: this.schema.accountClaimMagicLinks.createdAt,
-          })
+          .select(this.magicLinkColumns())
           .from(this.schema.accountClaimMagicLinks)
           .where(
             and(

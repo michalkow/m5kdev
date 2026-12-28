@@ -149,7 +149,7 @@ export function SupportMessageList({
                   <summary className="w-fit cursor-pointer">
                     {t("support.chat.messageActions")}
                   </summary>
-                  {onTranslate && message.publishedAt && !message.redactedAt && (
+                  {onTranslate && message.publishedAt && (
                     <Button size="sm" variant="tertiary" onPress={() => onTranslate(message.id)}>
                       {t("support.translate")}
                     </Button>

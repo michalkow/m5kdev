@@ -6,20 +6,6 @@ import { createRoot, type Root } from "react-dom/client";
 import { initReactI18next } from "react-i18next";
 import { ExperienceBootstrap } from "../components/ExperienceBootstrap";
 
-jest.mock("better-auth/react", () => ({ createAuthClient: () => ({}) }), {
-  virtual: true,
-});
-jest.mock(
-  "better-auth/client/plugins",
-  () => ({
-    adminClient: () => ({}),
-    inferAdditionalFields: () => ({}),
-    inferOrgAdditionalFields: () => ({}),
-    lastLoginMethodClient: () => ({}),
-    organizationClient: () => ({}),
-  }),
-  { virtual: true }
-);
 jest.mock(
   "@heroui/react",
   () => ({

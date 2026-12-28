@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { QueryFilter, QueryFilters } from "./query.schema";
+import { type QueryFilter, type QueryFilters, querySchema } from "./query.schema";
 
 const QUERY_FILTER_METHOD_TO_OP = {
   equals: "$eq",
@@ -73,14 +73,8 @@ export const queryMatchSchema: z.ZodType<QueryMatch> = z.lazy(() =>
   z.record(z.string(), z.unknown())
 ) as z.ZodType<QueryMatch>;
 
-export const matchQuerySchema = z.object({
-  page: z.number().optional(),
-  limit: z.number().optional(),
-  sort: z.string().optional(),
-  order: z.enum(["asc", "desc"]).optional(),
+export const matchQuerySchema = querySchema.omit({ filters: true }).extend({
   match: queryMatchSchema.optional(),
-  /** Global substring search. Clients should trim; servers treat empty / whitespace-only as no-op. */
-  q: z.string().optional(),
 });
 
 export type MatchQueryInput = z.infer<typeof matchQuerySchema>;

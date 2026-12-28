@@ -11,15 +11,26 @@ import { SupportService } from "../support.service";
 const ctx = (userId: string, userRole = "user") => ({
   actor: createServiceActor({ userId, userRole }),
 });
-it("holds failed translation and publishes the exact successful rendition on explicit retry", async () => {
+
+async function fixture() {
   const pool = createTestPool();
-  const schema = { users, tags, taggings, ...tables };
-  await prepareExperienceTables(pool, schema);
-  const orm = drizzle(pool, { schema });
-  await orm.insert(users).values([
-    { id: "user", name: "User", email: "user@local.test", emailVerified: true },
-    { id: "staff", name: "Staff", email: "staff@local.test", emailVerified: true, role: "admin" },
-  ]);
+  try {
+    const schema = { users, tags, taggings, ...tables };
+    await prepareExperienceTables(pool, schema);
+    const orm = drizzle(pool, { schema });
+    await orm.insert(users).values([
+      { id: "user", name: "User", email: "user@local.test", emailVerified: true },
+      { id: "staff", name: "Staff", email: "staff@local.test", emailVerified: true, role: "admin" },
+    ]);
+    return { pool, orm, schema };
+  } catch (error) {
+    await pool.end();
+    throw error;
+  }
+}
+
+it("holds failed translation and publishes the exact successful rendition on explicit retry", async () => {
+  const { pool, orm, schema } = await fixture();
   let unavailable = true;
   let enteredTranslation = () => {};
   let releaseTranslation = () => {};
@@ -81,7 +92,14 @@ it("holds failed translation and publishes the exact successful rendition on exp
     );
     if (sent.isErr()) throw sent.error;
     expect(sent.value.publishedAt).toBeNull();
-    await support.processWork();
+    expect((await support.processWork())._unsafeUnwrap()).toBe(1);
+    const desk = (
+      await support.getCase({ id: created.value.id, limit: 50 }, ctx("staff", "admin"))
+    )._unsafeUnwrap();
+    expect(desk.messages.find((message) => message.id === sent.value.id)).toMatchObject({
+      translationState: "failed",
+      publishedAt: null,
+    });
     const held = await support.getCase({ id: created.value.id }, ctx("user"));
     if (held.isErr()) throw held.error;
     expect(held.value.messages.map((message) => message.body)).toEqual(["Pytanie"]);
@@ -117,7 +135,7 @@ it("holds failed translation and publishes the exact successful rendition on exp
     );
     if (redaction.isErr()) throw redaction.error;
     releaseTranslation();
-    await translating;
+    (await translating)._unsafeUnwrap();
     const published = await support.getCase({ id: created.value.id }, ctx("user"));
     if (published.isErr()) throw published.error;
     expect(published.value.case.waitingOn).toBe("support");
@@ -149,19 +167,13 @@ it("holds failed translation and publishes the exact successful rendition on exp
     if (cleared.isErr()) throw cleared.error;
     expect(cleared.value.count).toBe(0);
   } finally {
+    releaseTranslation();
     await pool.end();
   }
 });
 
 it("stops automation at the persisted allowance while preserving human send-original", async () => {
-  const pool = createTestPool();
-  const schema = { users, tags, taggings, ...tables };
-  await prepareExperienceTables(pool, schema);
-  const orm = drizzle(pool, { schema });
-  await orm.insert(users).values([
-    { id: "user", name: "User", email: "user@local.test", emailVerified: true },
-    { id: "staff", name: "Staff", email: "staff@local.test", emailVerified: true, role: "admin" },
-  ]);
+  const { pool, orm, schema } = await fixture();
   let calls = 0;
   const support = new SupportService(
     { support: new SupportRepository({ orm, schema }) },
@@ -235,14 +247,7 @@ it("stops automation at the persisted allowance while preserving human send-orig
 });
 
 it("keeps detection and incoming translation working after a human request", async () => {
-  const pool = createTestPool();
-  const schema = { users, tags, taggings, ...tables };
-  await prepareExperienceTables(pool, schema);
-  const orm = drizzle(pool, { schema });
-  await orm.insert(users).values([
-    { id: "user", name: "User", email: "user@local.test", emailVerified: true },
-    { id: "staff", name: "Staff", email: "staff@local.test", emailVerified: true, role: "admin" },
-  ]);
+  const { pool, orm, schema } = await fixture();
   let started: () => void = () => {};
   const entered = new Promise<void>((resolve) => {
     started = resolve;

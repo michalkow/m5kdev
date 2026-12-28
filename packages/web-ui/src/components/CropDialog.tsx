@@ -4,13 +4,6 @@ import { useState } from "react";
 import Cropper, { type Area } from "react-easy-crop";
 import { useTranslation } from "react-i18next";
 
-interface CropArea {
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-}
-
 interface CropDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -22,13 +15,12 @@ interface CropDialogProps {
 
 async function getCroppedImg(
   imageSrc: string,
-  pixelCrop: CropArea,
+  pixelCrop: Area,
   t: (key: string) => string
 ): Promise<Blob> {
   const image = new Image();
   image.src = imageSrc;
 
-  // Create canvas
   const canvas = document.createElement("canvas");
   const ctx = canvas.getContext("2d");
 
@@ -36,11 +28,9 @@ async function getCroppedImg(
     throw new Error(t("web-ui:image.crop.failedContext"));
   }
 
-  // Set canvas size to the crop size
   canvas.width = pixelCrop.width;
   canvas.height = pixelCrop.height;
 
-  // Draw the cropped image
   ctx.drawImage(
     image,
     pixelCrop.x,
@@ -53,7 +43,6 @@ async function getCroppedImg(
     pixelCrop.height
   );
 
-  // Get the cropped image as blob
   return new Promise((resolve, reject) => {
     canvas.toBlob((blob) => {
       if (!blob) reject(new Error(t("web-ui:image.crop.failedCrop")));
@@ -73,9 +62,9 @@ export function CropDialog({
   const { t } = useTranslation();
   const [crop, setCrop] = useState({ x: 0, y: 0 });
   const [zoom, setZoom] = useState(1);
-  const [croppedAreaPixels, setCroppedAreaPixels] = useState<CropArea | null>(null);
+  const [croppedAreaPixels, setCroppedAreaPixels] = useState<Area | null>(null);
 
-  const handleCropComplete = (_croppedArea: Area, croppedAreaPixels: CropArea) => {
+  const handleCropComplete = (_croppedArea: Area, croppedAreaPixels: Area) => {
     setCroppedAreaPixels(croppedAreaPixels);
   };
 

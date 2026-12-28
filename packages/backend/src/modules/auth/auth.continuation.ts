@@ -135,6 +135,18 @@ export function verifyInvitationContinuation(
   });
 }
 
+export function waitlistSignup(entry: typeof import("./auth.db").waitlist.$inferSelect) {
+  const { code, status, expiresAt, email } = entry;
+  if (!code || status !== "INVITED" || !expiresAt || expiresAt.getTime() <= Date.now())
+    return undefined;
+  return {
+    purpose: "waitlist-signup",
+    token: code,
+    expiresAt,
+    path: `/signup?${new URLSearchParams({ code, ...(email ? { email } : {}) })}`,
+  };
+}
+
 export function verifyWaitlistContinuation(
   input: AuthPresentation &
     AuthFlowContext & {
@@ -142,21 +154,28 @@ export function verifyWaitlistContinuation(
       proof?: string;
     }
 ) {
-  const row = input.entry;
-  if (
-    !row.code ||
+  const signup = waitlistSignup(input.entry);
+  if (!signup) throw new ExperienceContextError("Waitlist code is invalid or has expired");
+  return verifyAuthFlow({
+    ...input,
+    ...signup,
+    issuedAt: input.entry.updatedAt ?? input.entry.createdAt,
+  });
+}
+
+export function isInvalidAccountClaim(
+  row: Pick<
+    typeof import("./auth.db").accountClaims.$inferSelect,
+    "claimUserId" | "status" | "expiresAt"
+  >,
+  userId: string | undefined
+) {
+  return (
+    row.claimUserId !== userId ||
     row.status !== "INVITED" ||
     !row.expiresAt ||
     row.expiresAt.getTime() <= Date.now()
-  )
-    throw new ExperienceContextError("Waitlist code is invalid or has expired");
-  return verifyAuthFlow({
-    ...input,
-    purpose: "waitlist-signup",
-    token: row.code,
-    issuedAt: row.updatedAt ?? row.createdAt,
-    path: `/signup?${new URLSearchParams({ code: row.code, ...(row.email ? { email: row.email } : {}) })}`,
-  });
+  );
 }
 
 export function verifyClaimContinuation(
@@ -171,12 +190,7 @@ export function verifyClaimContinuation(
     }
 ) {
   const row = input.claim;
-  if (
-    row.claimUserId !== input.userId ||
-    row.status !== "INVITED" ||
-    !row.expiresAt ||
-    row.expiresAt.getTime() <= Date.now()
-  )
+  if (isInvalidAccountClaim(row, input.userId))
     throw new ExperienceContextError("Account claim is invalid or has expired");
   return verifyAuthFlow({
     ...input,

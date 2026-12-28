@@ -4,7 +4,6 @@ import type { QueryFilters } from "@m5kdev/commons/modules/schemas/query.schema"
 import type { FilterMethods } from "@m5kdev/commons/modules/table/filter.types";
 import type { ColumnDef } from "@tanstack/react-table";
 import {
-  type ColumnOrderState,
   flexRender,
   getCoreRowModel,
   getGroupedRowModel,
@@ -150,36 +149,17 @@ export const NuqsTable = <T,>({
 }: NuqsTableParams<T>) => {
   const { t } = useTranslation();
   const columnIds = useMemo(() => columns.map((col) => String(col.id)), [columns]);
-  // const columnsWithId = useMemo(() => {
-  //   const idColumn: NuqsTableColumn<T> = {
-  //     id: "__row_id",
-  //     accessorKey: "id",
-  //     header: "",
-  //     enableSorting: false,
-  //     enableHiding: false,
-  //     visible: false,
-  //   };
-  //   return [idColumn, ...columns];
-  // }, [columns]);
-
   const initialLayout = useMemo(() => {
     const defaultLayout = columns.map((column) => ({
       id: String(column.id),
       label: column.header as string,
       visibility: column.visible !== undefined ? column.visible : true,
-      options: column.options ?? [],
-      type: column.type ?? undefined,
     }));
 
     const saved = loadLayoutFromStorage(columnIds);
     if (!saved) return defaultLayout;
 
     // Merge saved layout with default layout
-    const savedById = new Map<string, { order: number; visibility: boolean }>();
-    for (const [index, id] of saved.order.entries()) {
-      savedById.set(id, { order: index, visibility: saved.visibility[id] ?? true });
-    }
-
     const merged: ColumnItem[] = [];
     const processedIds = new Set<string>();
 
@@ -207,23 +187,19 @@ export const NuqsTable = <T,>({
 
   const [layout, setLayout] = useState<ColumnItem[]>(initialLayout);
 
-  // Sync layout when columns change
   useEffect(() => {
     setLayout(initialLayout);
   }, [initialLayout]);
-
-  // Save to localStorage whenever layout changes
-  useEffect(() => {
-    const order = layout.map((col) => col.id);
-    const visibility = Object.fromEntries(layout.map((col) => [col.id, col.visibility]));
-    saveLayoutToStorage(columnIds, order, visibility);
-  }, [layout, columnIds]);
 
   const columnOrder = useMemo(() => layout.map((column) => column.id), [layout]);
   const columnVisibility = useMemo(
     () => Object.fromEntries(layout.map((column) => [column.id, column.visibility])),
     [layout]
   );
+
+  useEffect(() => {
+    saveLayoutToStorage(columnIds, columnOrder, columnVisibility);
+  }, [columnIds, columnOrder, columnVisibility]);
 
   const {
     limit = 10,
@@ -253,7 +229,7 @@ export const NuqsTable = <T,>({
   }, [showGlobalSearch, q, limit, setPagination]);
 
   const isGrouped = grouping.length > 0;
-  const [expandedKeys, setExpandedKeys] = useState<Selection>(() => new Set());
+  const [expandedKeys, setExpandedKeys] = useState(() => new Set<string>());
 
   // Redirect back if we're on an empty page (past the last page)
   useEffect(() => {
@@ -305,13 +281,6 @@ export const NuqsTable = <T,>({
     },
   }) as ReactTable<T>;
 
-  const onChangeOrder = (order: ColumnOrderState) => {
-    setLayout((prev) => applyOrder(prev, order));
-  };
-  const onChangeVisibility = (visibility: VisibilityState) => {
-    setLayout((prev) => applyVisibility(prev, visibility));
-  };
-
   const onFiltersChange = (filters: QueryFilters) => {
     setFilters?.(filters);
   };
@@ -353,8 +322,6 @@ export const NuqsTable = <T,>({
     [columns]
   );
 
-  const hasGrouping = grouping.length > 0;
-
   const [isFiltersOpen, setIsFiltersOpen] = useState(false);
   const [isColumnsOpen, setIsColumnsOpen] = useState(false);
   const [isGroupByOpen, setIsGroupByOpen] = useState(false);
@@ -370,7 +337,7 @@ export const NuqsTable = <T,>({
       .map((col) => byId.get(col.id))
       .filter((col): col is NonNullable<typeof col> => col != null);
 
-    if (!isGrouped || grouping.length === 0) return ordered;
+    if (!isGrouped) return ordered;
 
     const groupedId = grouping[0];
     const grouped = ordered.filter((col) => col.id === groupedId);
@@ -401,8 +368,8 @@ export const NuqsTable = <T,>({
     return allRows.filter((row) => !row.getIsGrouped()).map((row) => row.id);
   }, [allRows]);
 
-  const selectedKeys = useMemo<Selection>(() => {
-    if (!isRowSelectionEnabled) return new Set();
+  const selectedKeys = useMemo(() => {
+    if (!isRowSelectionEnabled) return new Set<string>();
     const state = rowSelection ?? {};
     const allowed = new Set(selectableRowIds);
     const keys = Object.entries(state)
@@ -411,33 +378,24 @@ export const NuqsTable = <T,>({
     return new Set(keys.filter((id) => allowed.has(id)));
   }, [rowSelection, selectableRowIds, isRowSelectionEnabled]);
 
-  const selectedRowIds = useMemo(() => {
-    if (!isRowSelectionEnabled) return [];
-    if (selectedKeys === "all") return selectableRowIds;
-    return Array.from(selectedKeys).map((id) => String(id));
-  }, [selectedKeys, selectableRowIds, isRowSelectionEnabled]);
+  const selectedRowIds = useMemo(() => [...selectedKeys], [selectedKeys]);
 
   const selectedRows = useMemo(() => {
-    if (!isRowSelectionEnabled) return [];
-    const selectedIdSet = new Set(selectedRowIds);
+    if (!selectedKeys.size) return [];
     return allRows
-      .filter((row) => !row.getIsGrouped() && selectedIdSet.has(row.id))
+      .filter((row) => !row.getIsGrouped() && selectedKeys.has(row.id))
       .map((row) => row.original);
-  }, [allRows, selectedRowIds, isRowSelectionEnabled]);
+  }, [allRows, selectedKeys]);
 
   const treeColumnId = useMemo(() => {
-    if (isGrouped && grouping.length > 0) return grouping[0];
+    if (isGrouped) return grouping[0];
     const first = visibleLeafColumns[0];
     return first?.id ? String(first.id) : undefined;
   }, [visibleLeafColumns, isGrouped, grouping]);
 
   const toggleExpanded = (rowId: string) => {
     setExpandedKeys((prev) => {
-      const next = new Set(
-        prev === "all"
-          ? table.getPaginationRowModel().rows.map((r) => r.id)
-          : (prev as Iterable<string>)
-      );
+      const next = new Set(prev);
       if (next.has(rowId)) next.delete(rowId);
       else next.add(rowId);
       return next;
@@ -445,7 +403,7 @@ export const NuqsTable = <T,>({
   };
 
   const renderGroupHeaderRow = (groupRow: TanStackRow<T>) => {
-    const isExpanded = expandedKeys === "all" || (expandedKeys as Set<string>).has(groupRow.id);
+    const isExpanded = expandedKeys.has(groupRow.id);
     const expandedCellClass = isExpanded ? "bg-accent-soft" : undefined;
 
     return (
@@ -635,9 +593,9 @@ export const NuqsTable = <T,>({
             {!hideGroupBy && groupableColumns.length > 0 ? (
               <Popover isOpen={isGroupByOpen} onOpenChange={setIsGroupByOpen}>
                 <Popover.Trigger>
-                  <Button variant={hasGrouping ? "secondary" : "tertiary"} size="sm">
+                  <Button variant={isGrouped ? "secondary" : "tertiary"} size="sm">
                     <div className="flex items-center gap-2">
-                      {hasGrouping
+                      {isGrouped
                         ? t("web-ui:table.groupedBy", {
                             columns: grouping
                               .map((id) => groupableColumns.find((c) => c.id === id)?.label ?? id)
@@ -678,8 +636,8 @@ export const NuqsTable = <T,>({
                   <Popover.Dialog aria-label={t("web-ui:table.columns")}>
                     <ColumnOrderAndVisibility
                       layout={layout}
-                      onChangeOrder={onChangeOrder}
-                      onChangeVisibility={onChangeVisibility}
+                      onChangeOrder={table.setColumnOrder}
+                      onChangeVisibility={table.setColumnVisibility}
                       onClose={() => setIsColumnsOpen(false)}
                     />
                   </Popover.Dialog>
@@ -748,36 +706,23 @@ export const NuqsTable = <T,>({
                 );
               })}
             </Table.Header>
-            {isGrouped ? (
-              <Table.Body
-                renderEmptyState={() => (
-                  <EmptyState className="flex h-full w-full flex-col items-center justify-center gap-4 text-center py-10">
-                    <DatabaseIcon className="size-6 text-muted" />
-                    <span className="text-sm text-muted">{t("web-ui:table.noResults")}</span>
-                  </EmptyState>
-                )}
-              >
-                {table.getPaginationRowModel().rows.flatMap((groupRow) => {
-                  const isExpanded =
-                    expandedKeys === "all" || (expandedKeys as Set<string>).has(groupRow.id);
-
-                  if (!isExpanded) return [renderGroupHeaderRow(groupRow)];
-
-                  return [renderGroupHeaderRow(groupRow), ...groupRow.subRows.map(renderLeafRow)];
-                })}
-              </Table.Body>
-            ) : (
-              <Table.Body
-                renderEmptyState={() => (
-                  <EmptyState className="flex h-full w-full flex-col items-center justify-center gap-4 text-center py-10">
-                    <DatabaseIcon className="size-6 text-muted" />
-                    <span className="text-sm text-muted">{t("web-ui:table.noResults")}</span>
-                  </EmptyState>
-                )}
-              >
-                {table.getRowModel().rows.map(renderLeafRow)}
-              </Table.Body>
-            )}
+            <Table.Body
+              renderEmptyState={() => (
+                <EmptyState className="flex h-full w-full flex-col items-center justify-center gap-4 text-center py-10">
+                  <DatabaseIcon className="size-6 text-muted" />
+                  <span className="text-sm text-muted">{t("web-ui:table.noResults")}</span>
+                </EmptyState>
+              )}
+            >
+              {isGrouped
+                ? table.getPaginationRowModel().rows.flatMap((groupRow) => {
+                    const header = renderGroupHeaderRow(groupRow);
+                    return expandedKeys.has(groupRow.id)
+                      ? [header, ...groupRow.subRows.map(renderLeafRow)]
+                      : [header];
+                  })
+                : table.getRowModel().rows.map(renderLeafRow)}
+            </Table.Body>
           </Table.Content>
         </Table.ScrollContainer>
         {!hideFooter ? (

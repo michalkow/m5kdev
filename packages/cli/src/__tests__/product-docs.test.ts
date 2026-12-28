@@ -156,12 +156,9 @@ describe("generated public product help", () => {
       expect(await read("apps/landing/Dockerfile")).toContain("/srv/documentation/");
       expect(await read("apps/landing/Caddyfile")).toContain("handle_path /documentation/*");
       expect(await read(".github/workflows/deploy-landing.yml")).toContain("apps/docs/**");
-      expect(
-        await fs.access(path.join(targetDirectory, ".github/workflows/deploy-docs.yml")).then(
-          () => true,
-          () => false
-        )
-      ).toBe(false);
+      await expect(
+        fs.stat(path.join(targetDirectory, ".github/workflows/deploy-docs.yml"))
+      ).rejects.toMatchObject({ code: "ENOENT" });
       const translation = "apps/docs/i18n/en-GB/docusaurus-plugin-content-docs/current/index.md";
       await fs.writeFile(path.join(targetDirectory, translation), "# Custom local help\n");
       const result = await reconcileTemplates({
@@ -172,7 +169,7 @@ describe("generated public product help", () => {
       });
       expect(result.changes.conflicts).toEqual([]);
       expect(result.targetState.template.features).toContain("docs-landing");
-      expect(await read(translation)).toBe("# Custom local help\n");
+      expect(result.changes.changes.has(translation)).toBe(false);
     }
   );
 

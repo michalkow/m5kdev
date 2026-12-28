@@ -79,48 +79,28 @@ export async function sendApnNotification(
   }
 }
 
-let firebaseInitPromise: Promise<void> | null = null;
-
-async function ensureFirebaseInitialized(): Promise<void> {
-  if (admin.apps.length > 0) {
-    return;
+function ensureFirebaseInitialized(): void {
+  if (admin.apps.some((app) => app?.name === "[DEFAULT]")) return;
+  const credPath =
+    process.env.FIREBASE_SERVICE_ACCOUNT_PATH ?? process.env.GOOGLE_APPLICATION_CREDENTIALS;
+  if (!credPath?.length) {
+    throw new Error(
+      "FIREBASE_SERVICE_ACCOUNT_PATH or GOOGLE_APPLICATION_CREDENTIALS must be set for FCM"
+    );
   }
-  if (!firebaseInitPromise) {
-    firebaseInitPromise = (async () => {
-      const credPath =
-        process.env.FIREBASE_SERVICE_ACCOUNT_PATH ?? process.env.GOOGLE_APPLICATION_CREDENTIALS;
-      if (!credPath?.length) {
-        throw new Error(
-          "FIREBASE_SERVICE_ACCOUNT_PATH or GOOGLE_APPLICATION_CREDENTIALS must be set for FCM"
-        );
-      }
-      let serviceAccount: admin.ServiceAccount;
-      try {
-        const raw = fs.readFileSync(credPath, "utf8");
-        serviceAccount = JSON.parse(raw) as admin.ServiceAccount;
-      } catch (cause) {
-        const message = cause instanceof Error ? cause.message : String(cause);
-        throw new Error(
-          `Failed to load Firebase service account JSON from ${credPath}: ${message}`,
-          { cause }
-        );
-      }
-      admin.initializeApp({
-        credential: admin.credential.cert(serviceAccount),
-      });
-    })();
-  }
+  let serviceAccount: admin.ServiceAccount;
   try {
-    await firebaseInitPromise;
-  } catch (e) {
-    firebaseInitPromise = null;
-    throw e;
+    const raw = fs.readFileSync(credPath, "utf8");
+    serviceAccount = JSON.parse(raw) as admin.ServiceAccount;
+  } catch (cause) {
+    const message = cause instanceof Error ? cause.message : String(cause);
+    throw new Error(`Failed to load Firebase service account JSON from ${credPath}: ${message}`, {
+      cause,
+    });
   }
-}
-
-async function getFirebaseMessaging(): Promise<admin.messaging.Messaging> {
-  await ensureFirebaseInitialized();
-  return admin.messaging();
+  admin.initializeApp({
+    credential: admin.credential.cert(serviceAccount),
+  });
 }
 
 export async function sendFcmNotification(
@@ -128,8 +108,8 @@ export async function sendFcmNotification(
   notification: { title: string; body: string },
   data: Record<string, string>
 ): Promise<void> {
-  const messaging = await getFirebaseMessaging();
-  await messaging.send({
+  ensureFirebaseInitialized();
+  await admin.messaging().send({
     token,
     notification,
     data,

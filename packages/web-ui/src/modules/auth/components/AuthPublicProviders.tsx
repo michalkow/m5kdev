@@ -9,6 +9,12 @@ import { useAuthPublicSignIn } from "../hooks/useAuthPublicSignIn";
 import { resolvePublicLocale } from "../utils/authLocale";
 import { AuthPublicLastUsedBadge } from "./AuthPublicLastUsedBadge";
 
+const providerButtons = [
+  { id: "google", Icon: GoogleIcon, className: "w-full gap-2" },
+  { id: "linkedin", Icon: LinkedInIcon, className: "w-full" },
+  { id: "microsoft", Icon: MicrosoftIcon, className: "w-full" },
+] as const;
+
 export function AuthPublicProviders({
   providers,
   lastMethod,
@@ -46,51 +52,21 @@ export function AuthPublicProviders({
   return (
     <>
       <div className="flex flex-col gap-4">
-        {providers.includes("google") && (
-          <AuthPublicLastUsedBadge lastMethod={lastMethod} method="google">
-            <Button
-              type="button"
-              variant="outline"
-              className="w-full gap-2"
-              onPress={() => {
-                void signIn("google");
-              }}
-            >
-              <GoogleIcon className="h-5 w-5" />
-              {t("web-ui:auth.login.google")}
-            </Button>
-          </AuthPublicLastUsedBadge>
-        )}
-        {providers.includes("linkedin") && (
-          <AuthPublicLastUsedBadge lastMethod={lastMethod} method="linkedin">
-            <Button
-              type="button"
-              variant="outline"
-              className="w-full"
-              onPress={() => {
-                void signIn("linkedin");
-              }}
-            >
-              <LinkedInIcon className="h-5 w-5" />
-              {t("web-ui:auth.login.linkedin")}
-            </Button>
-          </AuthPublicLastUsedBadge>
-        )}
-        {providers.includes("microsoft") && (
-          <AuthPublicLastUsedBadge lastMethod={lastMethod} method="microsoft">
-            <Button
-              type="button"
-              variant="outline"
-              className="w-full"
-              onPress={() => {
-                void signIn("microsoft");
-              }}
-            >
-              <MicrosoftIcon className="h-5 w-5" />
-              {t("web-ui:auth.login.microsoft")}
-            </Button>
-          </AuthPublicLastUsedBadge>
-        )}
+        {providerButtons
+          .filter(({ id }) => providers.includes(id))
+          .map(({ id, Icon, className }) => (
+            <AuthPublicLastUsedBadge key={id} lastMethod={lastMethod} method={id}>
+              <Button
+                type="button"
+                variant="outline"
+                className={className}
+                onPress={() => void signIn(id)}
+              >
+                <Icon className="h-5 w-5" />
+                {t(`web-ui:auth.login.${id}`)}
+              </Button>
+            </AuthPublicLastUsedBadge>
+          ))}
       </div>
       <div className="relative text-center text-sm after:absolute after:inset-0 after:top-1/2 after:z-0 after:flex after:items-center after:border-t after:border-border">
         <span className="relative z-10 bg-background px-2 text-muted-foreground">

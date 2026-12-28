@@ -25,9 +25,6 @@ jest.mock("../../app/hooks/useAppTrpc", () => ({
   }),
 }));
 jest.mock("../../auth/hooks/useSession", () => ({ useSession: jest.fn() }));
-jest.mock("../../auth/hooks/useUserOrganizations", () => ({
-  useUserOrganizations: () => ({ data: [], isPending: false, isError: false }),
-}));
 jest.mock("@tanstack/react-query", () => ({ useQuery: jest.fn() }));
 const query = jest.mocked(useQuery);
 const session = jest.mocked(useSession);

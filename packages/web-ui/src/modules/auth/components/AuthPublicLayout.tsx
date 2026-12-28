@@ -10,11 +10,10 @@ export interface AuthPublicLayoutProps {
 
 export function AuthPublicLayout({ header, onLocaleChange }: AuthPublicLayoutProps) {
   const { locale, setLocale, locales } = useAuthPublicLocale(onLocaleChange);
-  const showLocaleSwitcher = Boolean(locales && locales.locales.length > 1 && locale);
 
   return (
     <div className="relative flex min-h-svh flex-col items-center bg-background justify-center gap-6 p-6 md:p-10">
-      {showLocaleSwitcher && locale ? (
+      {locales && locales.locales.length > 1 && locale ? (
         <div className="absolute top-4 right-4 md:top-6 md:right-6">
           <AuthPublicLocaleSwitcher value={locale} onChange={setLocale} />
         </div>

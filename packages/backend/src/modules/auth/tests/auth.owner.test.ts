@@ -1,6 +1,5 @@
 import { ok } from "neverthrow";
-import { createServiceActor } from "../../../base/base.actor";
-import type { ServerEventBus } from "../../../base/server-event";
+import { adminCtx, createFakeBus } from "../../../test/auth.fixtures";
 import type { EmailService } from "../../email/email.service";
 import { defaultAuthGrants } from "../auth.grants";
 import type {
@@ -15,24 +14,6 @@ import { AuthService } from "../auth.service";
 const ORG_ID = "org-1";
 const OWNER_MEMBER_ID = "member-owner";
 const TARGET_MEMBER_ID = "member-admin";
-
-function createFakeBus(): ServerEventBus {
-  return {
-    emit() {},
-    batchEmit() {},
-    attach() {},
-    close() {},
-  };
-}
-
-function adminCtx() {
-  return {
-    actor: createServiceActor({
-      userId: "admin-1",
-      userRole: "admin",
-    }),
-  } as never;
-}
 
 function liveOwner(overrides: Record<string, unknown> = {}) {
   return {
@@ -58,30 +39,34 @@ function activeMember(overrides: Record<string, unknown> = {}) {
   };
 }
 
-describe("AuthService.transferOrganizationOwner", () => {
-  function createTransferAuth(fakes: {
-    listLiveOwners: AuthOrganizationRepository["listLiveOwners"];
-    findLiveOrganizationMember: AuthOrganizationRepository["findLiveOrganizationMember"];
-    transferOrganizationOwner: AuthOrganizationRepository["transferOrganizationOwner"];
-  }): AuthService {
-    return new AuthService(
-      {
-        accountClaim: {} as AuthAccountClaimRepository,
-        user: {} as AuthUserRepository,
-        invitation: {} as AuthInvitationRepository,
-        waitlist: {} as AuthWaitlistRepository,
-        organization: {
-          listLiveOwners: fakes.listLiveOwners,
-          findLiveOrganizationMember: fakes.findLiveOrganizationMember,
-          transferOrganizationOwner: fakes.transferOrganizationOwner,
-        } as unknown as AuthOrganizationRepository,
-      },
-      { email: {} as EmailService },
-      defaultAuthGrants,
-      createFakeBus()
-    );
-  }
+type OwnerMethods =
+  | Pick<
+      AuthOrganizationRepository,
+      "listLiveOwners" | "findLiveOrganizationMember" | "transferOrganizationOwner"
+    >
+  | Pick<AuthOrganizationRepository, "listLiveOwners" | "addOrganizationMember">
+  | (Pick<AuthOrganizationRepository, "updateOrganizationMemberRole"> &
+      Partial<Pick<AuthOrganizationRepository, "listLiveOwners">>);
 
+function createOwnerAuth(fakes: OwnerMethods): AuthService {
+  return new AuthService(
+    {
+      accountClaim: {} as AuthAccountClaimRepository,
+      user: {} as AuthUserRepository,
+      invitation: {} as AuthInvitationRepository,
+      waitlist: {} as AuthWaitlistRepository,
+      organization: {
+        ...fakes,
+        listLiveOwners: fakes.listLiveOwners ?? jest.fn(),
+      } as AuthOrganizationRepository,
+    },
+    { email: {} as EmailService },
+    defaultAuthGrants,
+    createFakeBus()
+  );
+}
+
+describe("AuthService.transferOrganizationOwner", () => {
   it("promotes an active Member and demotes the previous Owner to admin", async () => {
     const listLiveOwners = jest.fn().mockResolvedValue(ok([liveOwner()]));
     const findLiveOrganizationMember = jest.fn().mockResolvedValue(ok(activeMember()));
@@ -91,7 +76,7 @@ describe("AuthService.transferOrganizationOwner", () => {
         owner: activeMember({ role: "owner" }),
       })
     );
-    const auth = createTransferAuth({
+    const auth = createOwnerAuth({
       listLiveOwners,
       findLiveOrganizationMember,
       transferOrganizationOwner,
@@ -118,7 +103,7 @@ describe("AuthService.transferOrganizationOwner", () => {
 
   it("refuses transfer when there is no live Owner", async () => {
     const transferOrganizationOwner = jest.fn();
-    const auth = createTransferAuth({
+    const auth = createOwnerAuth({
       listLiveOwners: jest.fn().mockResolvedValue(ok([])),
       findLiveOrganizationMember: jest.fn().mockResolvedValue(ok(activeMember())),
       transferOrganizationOwner,
@@ -138,7 +123,7 @@ describe("AuthService.transferOrganizationOwner", () => {
 
   it("refuses transfer when there is not exactly one live Owner", async () => {
     const transferOrganizationOwner = jest.fn();
-    const auth = createTransferAuth({
+    const auth = createOwnerAuth({
       listLiveOwners: jest.fn().mockResolvedValue(ok([liveOwner(), liveOwner({ id: "member-2" })])),
       findLiveOrganizationMember: jest.fn().mockResolvedValue(ok(activeMember())),
       transferOrganizationOwner,
@@ -158,7 +143,7 @@ describe("AuthService.transferOrganizationOwner", () => {
 
   it("refuses transfer to an invited Membership", async () => {
     const transferOrganizationOwner = jest.fn();
-    const auth = createTransferAuth({
+    const auth = createOwnerAuth({
       listLiveOwners: jest.fn().mockResolvedValue(ok([liveOwner()])),
       findLiveOrganizationMember: jest
         .fn()
@@ -180,32 +165,11 @@ describe("AuthService.transferOrganizationOwner", () => {
 });
 
 describe("AuthService.addAdminOrganizationMember Owner repair", () => {
-  function createAddAuth(fakes: {
-    listLiveOwners: AuthOrganizationRepository["listLiveOwners"];
-    addOrganizationMember: AuthOrganizationRepository["addOrganizationMember"];
-  }): AuthService {
-    return new AuthService(
-      {
-        accountClaim: {} as AuthAccountClaimRepository,
-        user: {} as AuthUserRepository,
-        invitation: {} as AuthInvitationRepository,
-        waitlist: {} as AuthWaitlistRepository,
-        organization: {
-          listLiveOwners: fakes.listLiveOwners,
-          addOrganizationMember: fakes.addOrganizationMember,
-        } as unknown as AuthOrganizationRepository,
-      },
-      { email: {} as EmailService },
-      defaultAuthGrants,
-      createFakeBus()
-    );
-  }
-
   it("assigns Owner when there is no live Owner", async () => {
     const addOrganizationMember = jest
       .fn()
       .mockResolvedValue(ok(activeMember({ role: "owner", userId: "user-new" })));
-    const auth = createAddAuth({
+    const auth = createOwnerAuth({
       listLiveOwners: jest.fn().mockResolvedValue(ok([])),
       addOrganizationMember,
     });
@@ -225,7 +189,7 @@ describe("AuthService.addAdminOrganizationMember Owner repair", () => {
 
   it("refuses Owner grant when a live Owner already exists", async () => {
     const addOrganizationMember = jest.fn();
-    const auth = createAddAuth({
+    const auth = createOwnerAuth({
       listLiveOwners: jest.fn().mockResolvedValue(ok([liveOwner()])),
       addOrganizationMember,
     });
@@ -244,30 +208,9 @@ describe("AuthService.addAdminOrganizationMember Owner repair", () => {
 });
 
 describe("AuthService.updateAdminOrganizationMemberRole Owner rules", () => {
-  function createUpdateAdminAuth(fakes: {
-    listLiveOwners?: AuthOrganizationRepository["listLiveOwners"];
-    updateOrganizationMemberRole: AuthOrganizationRepository["updateOrganizationMemberRole"];
-  }): AuthService {
-    return new AuthService(
-      {
-        accountClaim: {} as AuthAccountClaimRepository,
-        user: {} as AuthUserRepository,
-        invitation: {} as AuthInvitationRepository,
-        waitlist: {} as AuthWaitlistRepository,
-        organization: {
-          listLiveOwners: fakes.listLiveOwners ?? jest.fn(),
-          updateOrganizationMemberRole: fakes.updateOrganizationMemberRole,
-        } as unknown as AuthOrganizationRepository,
-      },
-      { email: {} as EmailService },
-      defaultAuthGrants,
-      createFakeBus()
-    );
-  }
-
   it("refuses granting Owner via role update", async () => {
     const updateOrganizationMemberRole = jest.fn();
-    const auth = createUpdateAdminAuth({ updateOrganizationMemberRole });
+    const auth = createOwnerAuth({ updateOrganizationMemberRole });
 
     const result = await auth.updateAdminOrganizationMemberRole(
       { organizationId: ORG_ID, memberId: TARGET_MEMBER_ID, role: "owner" },
@@ -285,7 +228,7 @@ describe("AuthService.updateAdminOrganizationMemberRole Owner rules", () => {
     const updateOrganizationMemberRole = jest
       .fn()
       .mockResolvedValue(ok(liveOwner({ role: "admin" })));
-    const auth = createUpdateAdminAuth({
+    const auth = createOwnerAuth({
       listLiveOwners: jest
         .fn()
         .mockResolvedValue(ok([liveOwner(), liveOwner({ id: "member-owner-2" })])),

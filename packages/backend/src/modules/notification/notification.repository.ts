@@ -65,6 +65,8 @@ export interface NotificationInstanceRow {
   readonly updatedAt: Date;
 }
 
+export type NotificationSendLogRow = typeof notificationSendLogs.$inferSelect;
+
 export interface InsertSendLogRow {
   readonly batchId: string;
   readonly notificationId: string;
@@ -199,36 +201,27 @@ export class NotificationRepository extends BaseRepository<Orm, Schema, Record<s
     return ok(row as NotificationInstanceRow | undefined);
   }
 
-  async stampWebPushedAt(id: string): ServerResultAsync<void> {
-    const now = new Date();
-    const updateResult = await this.throwableQuery(() =>
-      this.orm
-        .update(this.schema.notifications)
-        .set({ webPushedAt: now, updatedAt: now })
-        .where(eq(this.schema.notifications.id, id))
-    );
-    if (updateResult.isErr()) return err(updateResult.error);
-    return ok();
+  stampWebPushedAt(id: string): ServerResultAsync<void> {
+    return this.stampDelivery(id, "webPushedAt");
   }
 
-  async stampMobilePushedAt(id: string): ServerResultAsync<void> {
-    const now = new Date();
-    const updateResult = await this.throwableQuery(() =>
-      this.orm
-        .update(this.schema.notifications)
-        .set({ mobilePushedAt: now, updatedAt: now })
-        .where(eq(this.schema.notifications.id, id))
-    );
-    if (updateResult.isErr()) return err(updateResult.error);
-    return ok();
+  stampMobilePushedAt(id: string): ServerResultAsync<void> {
+    return this.stampDelivery(id, "mobilePushedAt");
   }
 
-  async stampEmailedAt(id: string): ServerResultAsync<void> {
+  stampEmailedAt(id: string): ServerResultAsync<void> {
+    return this.stampDelivery(id, "emailedAt");
+  }
+
+  private async stampDelivery(
+    id: string,
+    field: "webPushedAt" | "mobilePushedAt" | "emailedAt"
+  ): ServerResultAsync<void> {
     const now = new Date();
     const updateResult = await this.throwableQuery(() =>
       this.orm
         .update(this.schema.notifications)
-        .set({ emailedAt: now, updatedAt: now })
+        .set({ [field]: now, updatedAt: now })
         .where(eq(this.schema.notifications.id, id))
     );
     if (updateResult.isErr()) return err(updateResult.error);
@@ -571,25 +564,7 @@ export class NotificationRepository extends BaseRepository<Orm, Schema, Record<s
     userId: string;
     batchId?: string;
     limit: number;
-  }): ServerResultAsync<
-    {
-      id: string;
-      batchId: string;
-      notificationId: string;
-      userId: string;
-      deviceId: string | null;
-      channel: NotificationChannel;
-      provider: NotificationProvider | null;
-      title: string;
-      body: string;
-      data: Record<string, unknown> | null;
-      status: NotificationSendStatus;
-      error: string | null;
-      jobId: string | null;
-      createdAt: Date;
-      updatedAt: Date;
-    }[]
-  > {
+  }): ServerResultAsync<NotificationSendLogRow[]> {
     const conditions = [eq(this.schema.notificationSendLogs.userId, input.userId)];
     if (input.batchId) {
       conditions.push(eq(this.schema.notificationSendLogs.batchId, input.batchId));

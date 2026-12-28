@@ -5,11 +5,13 @@ import os from "node:os";
 import path from "node:path";
 import { eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/node-postgres";
+import { ok } from "neverthrow";
 import { createElement } from "react";
 import { createBackendApp } from "../../../app";
 import { createServiceActor } from "../../../base/base.actor";
 import { ExperienceRegistry, type ExperienceRequest } from "../../../experience";
 import { ExperienceFlowSigner, type LegacyExperienceFlowPolicy } from "../../../experience-flows";
+import { issueBeforeCutover } from "../../../test/auth.clock";
 import { experienceConfig, prepareExperienceTables } from "../../../test/experience.fixtures";
 import { createTestPool } from "../../../test/postgresql";
 import type { BillingService } from "../../billing/billing.service";
@@ -159,13 +161,15 @@ async function fixture(
   const ownerContext = (id: string) => ({
     experience: options.legacy ? registry.defaultExperience : registry.get(id),
     user: owner,
-    actor: createServiceActor({
+    actor: {
       userId: "owner",
       userRole: "user",
       organizationId: "organization",
       organizationRole: "owner",
       memberId: "owner-member",
-    }),
+      teamId: null,
+      teamRole: null,
+    },
   });
   const betterAuth = createBetterAuth({
     orm,
@@ -214,7 +218,121 @@ async function fixture(
   };
 }
 
+function requestCookies(response: Response) {
+  return response.headers
+    .getSetCookie()
+    .map((value) => value.split(";")[0])
+    .join("; ");
+}
+
+function mockInProcessFetch(f: Awaited<ReturnType<typeof fixture>>) {
+  return jest
+    .spyOn(globalThis, "fetch")
+    .mockImplementation(async (url, options) =>
+      f.betterAuth.handler(new Request(String(url), options))
+    );
+}
+
+function mockGoogleTokenEndpoint() {
+  const tokenBodies: URLSearchParams[] = [];
+  const transport = jest.spyOn(globalThis, "fetch").mockImplementation(async (url, options) => {
+    if (String(url) !== "https://oauth2.googleapis.com/token")
+      throw new Error(`Unexpected external request ${url}`);
+    tokenBodies.push(new URLSearchParams(String(options?.body)));
+    return new Response(
+      JSON.stringify({
+        access_token: "recorded",
+        token_type: "Bearer",
+        expires_in: 3600,
+        scope: "openid email profile",
+      }),
+      { headers: { "content-type": "application/json" } }
+    );
+  });
+  return { tokenBodies, transport };
+}
+
 describe("Experience-bound invitations", () => {
+  it("lists the Owner and invited Membership in email order, excluding left and other Organization rows", async () => {
+    const f = await fixture();
+    try {
+      const owner = f.ownerContext("radar");
+      const invited = await f.auth.inviteOrganizationMember(
+        { email: "pending@example.test", role: "admin" },
+        owner
+      );
+      if (invited.isErr()) throw invited.error;
+      await f.orm.insert(schema.organizations).values({ id: "other", name: "Other" });
+      await f.orm.insert(schema.members).values([
+        {
+          organizationId: "organization",
+          id: "left",
+          role: "member",
+          email: "left@example.test",
+          deletedAt: new Date(),
+        },
+        {
+          organizationId: "other",
+          id: "foreign",
+          role: "owner",
+          userId: "owner",
+          email: "owner@example.test",
+        },
+      ]);
+      const listed = await f.auth.listOrganizationMembers(undefined, owner);
+      if (listed.isErr()) throw listed.error;
+      expect(listed.value).toMatchObject([
+        { id: "owner-member", organizationId: "organization", user: { id: "owner" } },
+        {
+          id: invited.value.member.id,
+          organizationId: "organization",
+          userId: null,
+          user: null,
+          invitationId: invited.value.invitation.id,
+        },
+      ]);
+    } finally {
+      await f.close();
+    }
+  });
+
+  it("excludes a removed Member from the next list and keeps the Owner", async () => {
+    const f = await fixture();
+    try {
+      const owner = f.ownerContext("radar");
+      const [user] = await f.orm
+        .insert(schema.users)
+        .values({
+          id: "active",
+          name: "Active",
+          email: "active@example.test",
+          emailVerified: true,
+          role: "user",
+        })
+        .returning();
+      await f.orm.insert(schema.members).values({
+        id: "member-active",
+        organizationId: "organization",
+        userId: user.id,
+        role: "member",
+        name: user.name,
+        email: user.email,
+      });
+      const listIds = async () => {
+        const listed = await f.auth.listOrganizationMembers(undefined, owner);
+        if (listed.isErr()) throw listed.error;
+        return listed.value.map((row) => row.id);
+      };
+      expect(await listIds()).toEqual(["member-active", "owner-member"]);
+      const removed = await f.auth.removeOrganizationMember({ memberId: "member-active" }, owner);
+      if (removed.isErr()) throw removed.error;
+      expect(removed.value).toEqual({ id: "member-active" });
+      expect(await listIds()).toEqual(["owner-member"]);
+    } finally {
+      await f.close();
+    }
+  });
+
   it("rolls back failed Organization initialization before a retry can activate it", async () => {
     let attempts = 0;
     const f = await fixture({
@@ -586,6 +704,16 @@ describe("Experience-bound invitations", () => {
           })
         ).isErr()
       ).toBe(true);
+
+      const updated = await f.auth.updateMemberRole(
+        { memberId: issued.value.member.id, role: "admin" },
+        f.ownerContext("radar")
+      );
+      if (updated.isErr()) throw updated.error;
+      expect(updated.value.role).toBe("admin");
+      expect(await f.orm.select().from(schema.invitations)).toMatchObject([
+        { id: input.id, memberId: issued.value.member.id, status: "accepted", role: "member" },
+      ]);
     } finally {
       await f.close();
     }
@@ -625,10 +753,37 @@ describe("Experience-bound invitations", () => {
       });
       const result = await signup("radar", proof);
       expect(result.user.email).toBe("signup@example.test");
+      expect(
+        await f.orm.select({ id: schema.organizations.id }).from(schema.organizations)
+      ).toEqual([{ id: "organization" }]);
       const members = await f.auth.listOrganizationMembers(undefined, f.ownerContext("radar"));
       expect(
         members.isOk() && members.value.find((row) => row.id === issued.value.member.id)?.userId
       ).toBe(result.user.id);
+    } finally {
+      await f.close();
+    }
+  });
+
+  it("honors a custom Waitlist validator denial even with a valid signup proof", async () => {
+    const f = await fixture();
+    try {
+      const owner = f.ownerContext("horeka");
+      const issued = await f.auth.createWaitlistCode({}, owner);
+      if (issued.isErr()) throw issued.error;
+      const link = await f.auth.createWaitlistLink({ id: issued.value.id }, owner);
+      if (link.isErr()) throw link.error;
+      const params = new URL(link.value.url).searchParams;
+      const code = params.get("code");
+      const experienceFlow = params.get("experienceFlow");
+      if (!code || !experienceFlow) throw new Error("Missing Waitlist signup code or proof");
+      const input = { code, experienceFlow };
+      const visitor = { experience: owner.experience, actor: null, user: null };
+      expect(await f.auth.validateWaitlistCode(input, visitor)).toEqual(ok({ status: "VALID" }));
+
+      f.built.modules.auth.repositories.waitlist.validateWaitlistCode = async () =>
+        ok({ status: "INVALID" });
+      expect(await f.auth.validateWaitlistCode(input, visitor)).toEqual(ok({ status: "INVALID" }));
     } finally {
       await f.close();
     }
@@ -706,10 +861,7 @@ describe("Experience-bound invitations", () => {
       expect(start.status).toBe(200);
       const provider = new URL((await start.json()).url);
       const state = provider.searchParams.get("state");
-      const cookie = start.headers
-        .getSetCookie()
-        .map((value) => value.split(";")[0])
-        .join("; ");
+      const cookie = requestCookies(start);
       const response = await f.betterAuth.handler(
         new Request(
           `https://api.example.test/api/auth/callback/google?${new URLSearchParams({ state: state!, error: "access_denied" })}`,
@@ -732,11 +884,7 @@ describe("Experience-bound invitations", () => {
 
   it("stores an exact requested claim's bound magic link and retains that claim through sign-in and acceptance", async () => {
     const f = await fixture();
-    const transport = jest
-      .spyOn(globalThis, "fetch")
-      .mockImplementation(async (url, options) =>
-        f.betterAuth.handler(new Request(String(url), options))
-      );
+    const transport = mockInProcessFetch(f);
     try {
       const [user] = await f.orm
         .insert(schema.users)
@@ -784,10 +932,7 @@ describe("Experience-bound invitations", () => {
         claimId: first.value.id,
         experienceFlow: callback.searchParams.get("claimFlow")!,
       };
-      const cookies = signedIn.headers
-        .getSetCookie()
-        .map((value) => value.split(";")[0])
-        .join("; ");
+      const cookies = requestCookies(signedIn);
       const setPassword = (includeProof: boolean) =>
         f.betterAuth.handler(
           new Request("https://radar.example.test/api/auth/set-password", {
@@ -900,21 +1045,7 @@ describe("Experience-bound invitations", () => {
         sharedApi: true,
         socialEmail: "social-invite@example.test",
       });
-      const tokenBodies: URLSearchParams[] = [];
-      const transport = jest.spyOn(globalThis, "fetch").mockImplementation(async (url, options) => {
-        if (String(url) !== "https://oauth2.googleapis.com/token")
-          throw new Error(`Unexpected external request ${url}`);
-        tokenBodies.push(new URLSearchParams(String(options?.body)));
-        return new Response(
-          JSON.stringify({
-            access_token: "recorded",
-            token_type: "Bearer",
-            expires_in: 3600,
-            scope: "openid email profile",
-          }),
-          { headers: { "content-type": "application/json" } }
-        );
-      });
+      const { tokenBodies, transport } = mockGoogleTokenEndpoint();
       try {
         const issued = await f.auth.inviteOrganizationMember(
           { email: "social-invite@example.test", role: "member" },
@@ -947,10 +1078,7 @@ describe("Experience-bound invitations", () => {
         );
         expect(start.status).toBe(200);
         const provider = new URL((await start.json()).url);
-        const cookie = start.headers
-          .getSetCookie()
-          .map((value) => value.split(";")[0])
-          .join("; ");
+        const cookie = requestCookies(start);
         const response = await f.betterAuth.handler(
           new Request(
             `https://api.example.test/api/auth/callback/google?${new URLSearchParams({ state: provider.searchParams.get("state")!, code: "recorded-code" })}`,
@@ -965,10 +1093,7 @@ describe("Experience-bound invitations", () => {
         );
         expect(response.status).toBe(302);
         expect(response.headers.get("location")).toBe("https://horeka.example.test/complete");
-        const sessionCookies = response.headers
-          .getSetCookie()
-          .map((value) => value.split(";")[0])
-          .join("; ");
+        const sessionCookies = requestCookies(response);
         const session = await f.betterAuth.api.getSession({
           headers: new Headers({
             host: "api.example.test",
@@ -1126,11 +1251,7 @@ describe("Experience-bound invitations", () => {
 
   it("refuses old claim magic links after email changes instead of authenticating a different User at the recycled email", async () => {
     const f = await fixture();
-    const transport = jest
-      .spyOn(globalThis, "fetch")
-      .mockImplementation(async (url, options) =>
-        f.betterAuth.handler(new Request(String(url), options))
-      );
+    const transport = mockInProcessFetch(f);
     try {
       const [user] = await f.orm
         .insert(schema.users)
@@ -1192,10 +1313,7 @@ describe("Experience-bound invitations", () => {
         })
       );
       expect(signedIn.status).toBe(302);
-      const cookie = signedIn.headers
-        .getSetCookie()
-        .map((value) => value.split(";")[0])
-        .join("; ");
+      const cookie = requestCookies(signedIn);
       const session = await f.betterAuth.api.getSession({
         headers: new Headers({ host: "radar.example.test", cookie }),
       });
@@ -1229,13 +1347,21 @@ describe("Experience-bound invitations", () => {
         context
       );
       if (expired.isErr()) throw expired.error;
+      const expiredMail = await f.email.findLatestStoredEmail({ to: "expired@example.test" });
+      const expiredProof = new URL(String(expiredMail?.props.url)).searchParams.get(
+        "experienceFlow"
+      );
+      if (!expiredProof) throw new Error("Missing invitation proof");
+      const expiredInput = {
+        id: expired.value.invitation.id,
+        experienceFlow: expiredProof,
+      };
+      expect((await f.auth.readInvitation(expiredInput, pub)).isOk()).toBe(true);
       await f.orm
         .update(schema.invitations)
         .set({ expiresAt: new Date(Date.now() - 1000) })
         .where(eq(schema.invitations.id, expired.value.invitation.id));
-      expect((await f.auth.readInvitation({ id: expired.value.invitation.id }, pub)).isErr()).toBe(
-        true
-      );
+      expect((await f.auth.readInvitation(expiredInput, pub)).isErr()).toBe(true);
       const code = await f.auth.createWaitlistCode({}, context);
       if (code.isErr()) throw code.error;
       const share = await f.auth.createWaitlistLink({ id: code.value.id }, context);
@@ -1271,11 +1397,7 @@ describe("Experience-bound invitations", () => {
     "denies a %s claim before the magic token can create a session",
     async (state) => {
       const f = await fixture();
-      const transport = jest
-        .spyOn(globalThis, "fetch")
-        .mockImplementation(async (url, options) =>
-          f.betterAuth.handler(new Request(String(url), options))
-        );
+      const transport = mockInProcessFetch(f);
       try {
         await f.orm.insert(schema.users).values({
           id: "stale-claim",
@@ -1502,7 +1624,6 @@ describe("Experience-bound invitations", () => {
     try {
       const neutral = { ...f.ownerContext("radar"), experience: undefined };
       const code = await f.auth.createWaitlistCode({ name: "API-created code" }, neutral);
-      expect(code.isOk()).toBe(true);
       if (code.isErr()) throw code.error;
       expect((await f.auth.createWaitlistLink({ id: code.value.id }, neutral)).isErr()).toBe(true);
       const link = await f.auth.createWaitlistLink({ id: code.value.id }, f.ownerContext("horeka"));
@@ -1514,11 +1635,7 @@ describe("Experience-bound invitations", () => {
 
   it("admits an actually issued old raw claim magic link once during strict adoption and rejects newer unsigned issuance", async () => {
     const f = await fixture({ legacy: true });
-    const transport = jest
-      .spyOn(globalThis, "fetch")
-      .mockImplementation(async (url, options) =>
-        f.betterAuth.handler(new Request(String(url), options))
-      );
+    const transport = mockInProcessFetch(f);
     try {
       await f.orm.insert(schema.users).values({
         id: "legacy-claim-user",
@@ -1531,20 +1648,20 @@ describe("Experience-bound invitations", () => {
         ...f.ownerContext("radar"),
         actor: createServiceActor({ userId: "owner", userRole: "admin" }),
       };
-      const claim = await f.auth.createAccountClaimCode({ userId: "legacy-claim-user" }, admin);
-      if (claim.isErr()) throw claim.error;
-      const old = await f.auth.generateAccountClaimMagicLink(
-        { claimId: claim.value.id, email: "legacy-real@example.test" },
-        admin
-      );
-      if (old.isErr()) throw old.error;
+      const { claimId, oldUrl } = await issueBeforeCutover(async () => {
+        const claim = await f.auth.createAccountClaimCode({ userId: "legacy-claim-user" }, admin);
+        if (claim.isErr()) throw claim.error;
+        const old = await f.auth.generateAccountClaimMagicLink(
+          { claimId: claim.value.id, email: "legacy-real@example.test" },
+          admin
+        );
+        if (old.isErr()) throw old.error;
+        return { claimId: claim.value.id, oldUrl: old.value.url };
+      });
       expect(
-        new URL(new URL(old.value.url).searchParams.get("callbackURL")!).searchParams.has(
-          "experienceFlow"
-        )
+        new URL(new URL(oldUrl).searchParams.get("callbackURL")!).searchParams.has("experienceFlow")
       ).toBe(false);
-      const issuedBefore = new Date(Date.now() + 1000);
-      await new Promise((resolve) => setTimeout(resolve, 1100));
+      const issuedBefore = new Date(Date.now() - 5000);
       const registry = new ExperienceRegistry(experienceConfig);
       const strict = createBetterAuth({
         orm: f.orm,
@@ -1562,12 +1679,12 @@ describe("Experience-bound invitations", () => {
       });
       const request = (url: string) =>
         new Request(url, { headers: { host: "radar.example.test" } });
-      const accepted = await strict.handler(request(old.value.url));
+      const accepted = await strict.handler(request(oldUrl));
       expect(accepted.status).toBe(302);
       expect(new URL(accepted.headers.get("location")!).origin).toBe("https://radar.example.test");
       expect(accepted.headers.getSetCookie().join(";")).toContain("session_token");
-      expect((await strict.handler(request(old.value.url))).status).toBe(400);
-      const fresh = await f.auth.generateAccountClaimMagicLink({ claimId: claim.value.id }, admin);
+      expect((await strict.handler(request(oldUrl))).status).toBe(400);
+      const fresh = await f.auth.generateAccountClaimMagicLink({ claimId }, admin);
       if (fresh.isErr()) throw fresh.error;
       const rejected = await strict.handler(request(fresh.value.url));
       expect(rejected.status).toBe(400);
@@ -1703,7 +1820,7 @@ describe("Experience-bound invitations", () => {
               })
             ).status
           ).toBe(400);
-          expect(seen.every((value) => value === undefined)).toBe(true);
+          expect(seen).toStrictEqual([undefined, undefined, undefined, undefined, undefined]);
           const members = await f.auth.listOrganizationMembers(undefined, f.ownerContext("radar"));
           expect(
             members.isOk() && members.value.find((row) => row.id === issued.value.member.id)?.userId
@@ -1742,21 +1859,7 @@ describe("Experience-bound invitations", () => {
         socialEmail: "default-callback@example.test",
         waitlist: !config.discoverInvitation,
       });
-      const tokenBodies: URLSearchParams[] = [];
-      const transport = jest.spyOn(globalThis, "fetch").mockImplementation(async (url, options) => {
-        if (String(url) !== "https://oauth2.googleapis.com/token")
-          throw new Error(`Unexpected provider ${url}`);
-        tokenBodies.push(new URLSearchParams(String(options?.body)));
-        return new Response(
-          JSON.stringify({
-            access_token: "recorded",
-            token_type: "Bearer",
-            expires_in: 3600,
-            scope: "openid email profile",
-          }),
-          { headers: { "content-type": "application/json" } }
-        );
-      });
+      const { tokenBodies, transport } = mockGoogleTokenEndpoint();
       try {
         const issued = await f.auth.inviteOrganizationMember(
           { email: "default-callback@example.test", role: "member" },
@@ -1793,10 +1896,7 @@ describe("Experience-bound invitations", () => {
         expect(provider.searchParams.get("redirect_uri")).toBe(
           `${api}${config.basePath}/callback/google`
         );
-        const cookie = start.headers
-          .getSetCookie()
-          .map((value) => value.split(";")[0])
-          .join("; ");
+        const cookie = requestCookies(start);
         const done = await f.betterAuth.handler(
           new Request(
             `${api}${config.basePath}/callback/google?state=${provider.searchParams.get("state")}&code=recorded`,
@@ -1886,7 +1986,9 @@ describe("Public Email waitlist helpers", () => {
       ]) {
         expect((await send()).isErr()).toBe(true);
       }
-      expect(await f.email.findLatestStoredEmail({ to: "raw@example.test" })).toBeNull();
+      for (const to of ["raw@example.test", "raw-user@example.test"]) {
+        expect(await f.email.findLatestStoredEmail({ to })).toBeNull();
+      }
     } finally {
       await f.close();
     }
@@ -1900,17 +2002,24 @@ describe("Producer-issued Email waitlist continuation", () => {
       try {
         const experience = legacy ? f.registry.defaultExperience : f.registry.get("horeka");
         if (legacy) {
+          const raw = "legacy-helper@example.test";
+          const user = "legacy-helper-user@example.test";
+          expect((await f.email.sendWaitlistInvite(raw, "raw-code", { experience })).isOk()).toBe(
+            true
+          );
           expect(
             (
-              await f.email.sendWaitlistInvite("legacy-helper@example.test", "raw-code", {
+              await f.email.sendWaitlistUserInvite(user, "raw-code", "Owner", undefined, {
                 experience,
               })
             ).isOk()
           ).toBe(true);
-          const email = await f.email.findLatestStoredEmail({
-            to: "legacy-helper@example.test",
-          });
-          expect(new URL(String(email?.props.url)).searchParams.get("code")).toBe("raw-code");
+          for (const to of [raw, user]) {
+            const email = await f.email.findLatestStoredEmail({ to });
+            const params = new URL(String(email?.props.url)).searchParams;
+            expect(params.get("code")).toBe("raw-code");
+            expect(params.get("email")).toBe(to);
+          }
         } else {
           const issued = await f.auth.inviteToWaitlist(
             { email: "helper@example.test", name: "Friend" },
@@ -1938,18 +2047,19 @@ describe("Producer-issued Email waitlist continuation", () => {
               ),
           ])
             expect((await send()).isOk()).toBe(true);
-          const copy = await f.email.findLatestStoredEmail({
-            to: "helper-copy@example.test",
-          });
-          expect(copy?.props.url).toBe(link.href);
-          const valid = await f.auth.validateWaitlistCode(
-            {
-              code: link.searchParams.get("code")!,
-              experienceFlow: link.searchParams.get("experienceFlow")!,
-            },
-            { experience, user: null, actor: null }
-          );
-          expect(valid.isOk() && valid.value.status).toBe("VALID");
+          for (const to of ["helper-copy@example.test", "helper-user-copy@example.test"]) {
+            const copy = await f.email.findLatestStoredEmail({ to });
+            expect(copy?.props.url).toBe(link.href);
+            const params = new URL(String(copy?.props.url)).searchParams;
+            const code = params.get("code");
+            const experienceFlow = params.get("experienceFlow");
+            if (!code || !experienceFlow) throw new Error("Missing signed Waitlist code");
+            const valid = await f.auth.validateWaitlistCode(
+              { code, experienceFlow },
+              { experience, user: null, actor: null }
+            );
+            expect(valid.isOk() && valid.value.status).toBe("VALID");
+          }
         }
       } finally {
         await f.close();
@@ -2039,7 +2149,6 @@ describe("Committed waitlist registration", () => {
       await fs.writeFile(f.directory, "blocked email store");
       const context = { experience: f.registry.get("radar"), user: null, actor: null };
       const first = await f.auth.joinWaitlist({ email: "Retry@Example.test" }, context);
-      expect(first.isOk()).toBe(true);
       if (first.isErr()) throw first.error;
       await fs.rm(f.directory, { force: true });
       await fs.mkdir(f.directory);

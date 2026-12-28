@@ -101,34 +101,24 @@ export function createActorFromContext(
     });
   }
 
-  if (scope === "organization") {
-    if (
-      !context.session.activeOrganizationId ||
+  if (
+    (scope === "organization" || scope === "team") &&
+    (!context.session.activeOrganizationId ||
       !context.session.activeOrganizationRole ||
-      !context.session.activeOrganizationMemberId
-    ) {
-      throw new ServerError({
-        code: "FORBIDDEN",
-        message: "Active organization context required",
-        layer: "controller",
-        layerName: "ActorValidation",
-      });
-    }
+      !context.session.activeOrganizationMemberId)
+  ) {
+    throw new ServerError({
+      code: "FORBIDDEN",
+      message:
+        scope === "team"
+          ? "Active organization context required for team scope"
+          : "Active organization context required",
+      layer: "controller",
+      layerName: "ActorValidation",
+    });
   }
 
   if (scope === "team") {
-    if (
-      !context.session.activeOrganizationId ||
-      !context.session.activeOrganizationRole ||
-      !context.session.activeOrganizationMemberId
-    ) {
-      throw new ServerError({
-        code: "FORBIDDEN",
-        message: "Active organization context required for team scope",
-        layer: "controller",
-        layerName: "ActorValidation",
-      });
-    }
     throw new ServerError({
       code: "FORBIDDEN",
       message: "Active team context required",
