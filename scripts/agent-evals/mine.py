@@ -120,6 +120,12 @@ def t3():
     db.close()
 
 
+def tool_output_text(data):
+    if isinstance(data, list):
+        return "\n".join(b.get("text", "") for b in data if isinstance(b, dict))
+    return str(data)
+
+
 def providers():
     from compression import zstd
 
@@ -157,19 +163,12 @@ def providers():
                                 "custom_tool_call_output",
                             ):
                                 sources["Codex tool outputs"] += 1
-                                data = d.get("output", "")
-                                if isinstance(data, list):
-                                    data = "\n".join(
-                                        b.get("text", "")
-                                        for b in data
-                                        if isinstance(b, dict)
-                                    )
                                 observe(
                                     source,
                                     repo,
                                     f.name,
                                     d.get("call_id") or str(n),
-                                    str(data),
+                                    tool_output_text(d.get("output", "")),
                                     date=entry.get("timestamp", ""),
                                 )
                         else:
@@ -188,19 +187,12 @@ def providers():
                                     previous = action
                                 if block.get("type") == "tool_result":
                                     sources[source + " outputs"] += 1
-                                    data = block.get("content", "")
-                                    if isinstance(data, list):
-                                        data = "\n".join(
-                                            b.get("text", "")
-                                            for b in data
-                                            if isinstance(b, dict)
-                                        )
                                     observe(
                                         source,
                                         repo,
                                         f.name,
                                         block.get("tool_use_id") or str(n),
-                                        str(data),
+                                        tool_output_text(block.get("content", "")),
                                         date=entry.get("timestamp", ""),
                                     )
             except (OSError, ValueError, StopIteration, KeyError, zstd.ZstdError):

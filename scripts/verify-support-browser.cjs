@@ -25,15 +25,16 @@ async function main() {
     body: "password reset",
     uiLocale: "en",
   });
-  let current;
+  let reply;
   for (let i = 0; i < 60; i++) {
-    current = await customer.call("getCase", { id: item.id });
-    if (current.messages.some((m) => m.authorKind === "ai")) break;
+    const current = await customer.call("getCase", { id: item.id });
+    reply = current.messages.find((message) => message.authorKind === "ai");
+    if (reply) break;
     await new Promise((r) => setTimeout(r, 100));
   }
-  if (!current.messages.some((m) => m.authorKind === "ai"))
-    throw new Error("Real Workflow did not publish AI reply");
-  console.log("Real Redis worker published cited AI answer", current.messages.at(-1).citations);
+  if (!reply) throw new Error("Real Workflow did not publish AI reply");
+  expect(reply.citations).toEqual([`${base}/documentation/password`]);
+  console.log("Real Redis worker published cited AI answer", reply.citations);
   await customer.call("sendMessage", { id: item.id, clientId: crypto.randomUUID(), body: "OK" });
   if ((await customer.call("getCase", { id: item.id })).case.status !== "resolved")
     throw new Error("Confirmation did not resolve the AI conversation");

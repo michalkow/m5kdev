@@ -163,6 +163,7 @@ try {
   ]);
   assert.equal(requests, 3);
   assert.equal(attempts.length, requests);
+  assert.match(attempts[0].operationId, /\S/);
   assert.equal(new Set(attempts.map((row) => row.operationId)).size, 1);
   for (const row of attempts)
     assert.deepEqual(row.attribution, { kind: "user", userId: "alice", organizationId: "acme" });

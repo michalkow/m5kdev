@@ -6,9 +6,6 @@ node_modules
 .docusaurus/
 .pnp
 .pnp.js
-.pnpm-store
-
-.pnpm-store
 
 .npmrc
 # Local env files

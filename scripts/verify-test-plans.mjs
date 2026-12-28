@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { buildExperiencePackages, run } from "./experience-verification.mjs";
 
 // Explicit loopback destinations only; never inherit a consuming app's hosted env file.
 for (const name of ["TEST_DATABASE_URL", "TEST_REDIS_URL"]) {
@@ -15,17 +15,8 @@ for (const name of ["TEST_DATABASE_URL", "TEST_REDIS_URL"]) {
   )
     throw new Error("Database URL must not override its loopback host");
 }
-function run(args, extra = {}) {
-  const result = spawnSync(args[0], args.slice(1), {
-    stdio: "inherit",
-    env: { ...process.env, ...extra },
-  });
-  if (result.error) throw result.error;
-  if (result.status !== 0) process.exit(result.status ?? 1);
-}
 if (!process.argv.includes("--built")) {
-  for (const name of ["commons", "backend", "frontend", "web-ui"])
-    run(["pnpm", "--filter", `@m5kdev/${name}`, "build"]);
+  buildExperiencePackages();
   run(["pnpm", "--filter", "@m5kdev/experience-reference", "build"]);
 }
 for (const topology of ["local", "shared"])

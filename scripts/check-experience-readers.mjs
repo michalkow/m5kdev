@@ -20,6 +20,10 @@ const keys = new Set([
   "APP_NAME",
 ]);
 const allowed = {
+  "packages/backend/src/release/target.ts": {
+    keys: ["VITE_SERVER_URL"],
+    why: "Release preflight validates the configured HTTPS server origin",
+  },
   "packages/backend/src/presentation.ts": {
     keys: ["VITE_APP_URL", "VITE_SERVER_URL"],
     why: "One presentation normalization boundary",

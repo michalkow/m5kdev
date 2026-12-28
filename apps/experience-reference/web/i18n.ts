@@ -22,10 +22,6 @@ const reference = {
   refresh: "Refresh access",
   reports: "Reports workflow",
   assistant: "Assistant workflow",
-  portal: "Manage subscription",
-  checkout: "Choose Reports",
-  preferences: "Preferences",
-  locale: "Locale",
 };
 export const initializeI18n = () =>
   i18n.use(initReactI18next).init({
