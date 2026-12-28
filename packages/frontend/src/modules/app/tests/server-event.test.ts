@@ -3,7 +3,6 @@ import { QueryClient } from "@tanstack/react-query";
 import {
   type ServerEventHandler,
   type ServerEventSource,
-  type ServerEventSourceConstructor,
   subscribeToServerEvents,
 } from "../server-event";
 
@@ -59,7 +58,7 @@ describe("subscribeToServerEvents", () => {
       getActiveOrganizationId: () => session.activeOrganizationId,
       getHandlers: (resource) => handlers[resource] ?? [],
       onReconnect,
-      EventSourceImpl: FakeEventSource as unknown as ServerEventSourceConstructor,
+      EventSourceImpl: FakeEventSource,
     });
   }
 
@@ -181,16 +180,24 @@ describe("subscribeToServerEvents", () => {
     expect(queryClient.getQueryData(["post", "post-1"])).toEqual({ title: "Hello" });
   });
 
-  it("invokes onReconnect after a drop, not on the first open", () => {
+  it("invokes onReconnect once per interruption across repeated failures and reopening", () => {
     const onReconnect = jest.fn();
     subscribe(onReconnect);
 
-    FakeEventSource.instances[0]?.emitOpen();
+    const source = FakeEventSource.instances[0];
+    source.emitError();
+    source.emitOpen();
     expect(onReconnect).not.toHaveBeenCalled();
 
-    FakeEventSource.instances[0]?.emitError();
+    source.emitError();
+    source.emitError();
+    source.emitOpen();
     expect(onReconnect).toHaveBeenCalledTimes(1);
     expect(onReconnect).toHaveBeenCalledWith(queryClient);
+
+    source.emitError();
+    source.emitOpen();
+    expect(onReconnect).toHaveBeenCalledTimes(2);
   });
 
   it("does not invalidate QueryClient when onReconnect is omitted", () => {
@@ -199,6 +206,7 @@ describe("subscribeToServerEvents", () => {
 
     FakeEventSource.instances[0]?.emitOpen();
     FakeEventSource.instances[0]?.emitError();
+    FakeEventSource.instances[0]?.emitOpen();
 
     expect(invalidateSpy).not.toHaveBeenCalled();
   });

@@ -47,15 +47,13 @@ describe("syncAuthenticatedLocale", () => {
   });
 
   it("syncs i18n then refreshes the session so cookie cache cannot keep the previous locale", async () => {
-    const order: string[] = [];
     const refreshSession = jest.fn(async () => {
-      order.push("refresh");
+      expect(i18n.language).toBe("pl");
     });
 
     await syncAuthenticatedLocale("pl", refreshSession);
 
     expect(i18n.language).toBe("pl");
     expect(refreshSession).toHaveBeenCalledTimes(1);
-    expect(order).toEqual(["refresh"]);
   });
 });

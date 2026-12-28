@@ -24,7 +24,4 @@ export function ThemeProvider({
   );
 }
 
-/** Retained public entry point; both hooks now use the same appearance store. */
-export function useTheme(): ReturnType<typeof useStoredTheme> {
-  return useStoredTheme();
-}
+export { useStoredTheme as useTheme };

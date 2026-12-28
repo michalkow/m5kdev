@@ -4,9 +4,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { BillingAdminPage } from "../components/BillingAdminPage";
 
 const mockInvalidateQueries = jest.fn();
-const mockMutate = jest.fn();
+const mockSetTestPlan = jest.fn();
 let mockSelectChange: ((key: string) => void) | undefined;
-let mockTestPlanOptions: { onSuccess: () => Promise<void> } | undefined;
 
 jest.mock("react-i18next", () => ({
   useTranslation: () => ({
@@ -29,10 +28,9 @@ jest.mock("@m5kdev/frontend/modules/app/hooks/useAppTrpc", () => ({
       getEntitlements: { queryKey: () => ["entitlements"] },
       getActiveSubscription: { queryKey: () => ["subscription"] },
       setAdminTestPlan: {
-        mutationOptions: (options: { onSuccess: () => Promise<void> }) => {
-          mockTestPlanOptions = options;
-          return options;
-        },
+        mutationOptions: (options: { onSuccess: () => Promise<void> }) => ({
+          mutate: mockSetTestPlan.mockImplementation(options.onSuccess),
+        }),
       },
       listAdminCoupons: {
         queryOptions: () => ({ queryKey: ["coupons"] }),
@@ -55,7 +53,7 @@ jest.mock("@tanstack/react-query", () => ({
     isPending: false,
     isError: false,
   }),
-  useMutation: () => ({ mutate: mockMutate, isPending: false }),
+  useMutation: ({ mutate = jest.fn() }) => ({ mutate, isPending: false }),
   useQueryClient: () => ({ invalidateQueries: mockInvalidateQueries }),
 }));
 
@@ -168,8 +166,8 @@ jest.mock(
     function Chip({ children }: { children?: ReactNode }) {
       return <span>{children}</span>;
     }
-    function Modal({ children }: { children?: ReactNode }) {
-      return <div>{children}</div>;
+    function Modal({ children, isOpen }: { children?: ReactNode; isOpen: boolean }) {
+      return isOpen ? <div>{children}</div> : null;
     }
     Modal.Backdrop = ({ children }: { children?: ReactNode }) => <div>{children}</div>;
     Modal.Container = ({ children }: { children?: ReactNode }) => <div>{children}</div>;
@@ -219,26 +217,27 @@ jest.mock(
 
 describe("BillingAdminPage", () => {
   it("assigns and removes Test plans and refreshes the affected access views", async () => {
-    mockMutate.mockClear();
-    mockInvalidateQueries.mockClear();
+    mockSetTestPlan.mockClear();
     tableRows = [unpaidRow];
     renderToStaticMarkup(<BillingAdminPage plans={[]} />);
     expect(mockSelectChange).toEqual(expect.any(Function));
-    mockSelectChange?.("test:TypeOrb test");
-    expect(mockMutate).toHaveBeenLastCalledWith({
-      organizationId: "org-1",
-      testPlanName: "TypeOrb test",
-    });
-    mockSelectChange?.("subscription:org-1");
-    expect(mockMutate).toHaveBeenLastCalledWith({ organizationId: "org-1", testPlanName: null });
-    await mockTestPlanOptions?.onSuccess();
-    expect(mockInvalidateQueries.mock.calls.map(([options]) => options.queryKey)).toEqual([
-      ["list"],
-      ["access"],
-      ["adminAccess"],
-      ["entitlements"],
-      ["subscription"],
-    ]);
+    for (const [selection, testPlanName] of [
+      ["test:TypeOrb test", "TypeOrb test"],
+      ["subscription:org-1", null],
+    ] as const) {
+      mockInvalidateQueries.mockClear();
+      mockSelectChange?.(selection);
+      expect(mockSetTestPlan).toHaveBeenLastCalledWith({ organizationId: "org-1", testPlanName });
+      await mockSetTestPlan.mock.results.at(-1)?.value;
+      expect(mockInvalidateQueries.mock.calls.map(([options]) => options.queryKey)).toEqual([
+        ["list"],
+        ["access"],
+        ["adminAccess"],
+        ["entitlements"],
+        ["subscription"],
+      ]);
+    }
+    expect(mockSetTestPlan).toHaveBeenCalledTimes(2);
   });
 
   it("labels internal Test-plan access separately from the real Stripe subscription", () => {

@@ -24,6 +24,7 @@ import {
 } from "react";
 import { useTranslation } from "react-i18next";
 
+import type { FilterColumn } from "../filter.types";
 import {
   type FilterValue,
   type HeroUIFilter,
@@ -79,7 +80,7 @@ function FilterDateValue({
   return (
     <FilterHeroDatePicker
       className="flex-1 min-w-0 text-sm"
-      maxValue={today(getLocalTimeZone()) as unknown as DateValue}
+      maxValue={today(getLocalTimeZone())}
       portalContainer={portalContainer}
       value={(value as DateValue | null | undefined) ?? null}
       onChange={(date) => date && onChange(date as FilterValue)}
@@ -98,7 +99,7 @@ function FilterDateRangeValue({
   return (
     <FilterHeroDateRangePicker
       className="flex-1 min-w-0 text-sm"
-      maxValue={today(getLocalTimeZone()) as unknown as DateValue}
+      maxValue={today(getLocalTimeZone())}
       portalContainer={portalContainer}
       value={(value as RangeValue<DateValue> | null | undefined) ?? null}
       onChange={(range) => range && onChange(range as FilterValue)}
@@ -119,6 +120,25 @@ function selectValueLabel(t: TranslateFn): string {
   return t("web-ui:table.filter.selectValue", { defaultValue: "Select Value" });
 }
 
+function FilterOptions({ options }: { options: NonNullable<FilterColumn["options"]> }) {
+  return (
+    <FilterSelectPopover>
+      <ListBox>
+        {options.map((option) => (
+          <ListBox.Item
+            key={option.value}
+            className="text-sm"
+            id={option.value}
+            textValue={option.label}
+          >
+            {option.label}
+            <ListBox.ItemIndicator />
+          </ListBox.Item>
+        ))}
+      </ListBox>
+    </FilterSelectPopover>
+  );
+}
 const componentForFilterMethod: Record<ComponentForFilterMethod, ComponentRenderer> = {
   text: (value, onChange, _options, t) => (
     <Input
@@ -192,21 +212,7 @@ const componentForFilterMethod: Record<ComponentForFilterMethod, ComponentRender
           <Select.Value />
           <Select.Indicator />
         </Select.Trigger>
-        <FilterSelectPopover>
-          <ListBox>
-            {options.map((option) => (
-              <ListBox.Item
-                key={option.value}
-                className="text-sm"
-                id={option.value}
-                textValue={option.label}
-              >
-                {option.label}
-                <ListBox.ItemIndicator />
-              </ListBox.Item>
-            ))}
-          </ListBox>
-        </FilterSelectPopover>
+        <FilterOptions options={options} />
       </Select>
     );
   },
@@ -236,21 +242,7 @@ const componentForFilterMethod: Record<ComponentForFilterMethod, ComponentRender
           <Select.Value />
           <Select.Indicator />
         </Select.Trigger>
-        <FilterSelectPopover>
-          <ListBox>
-            {options.map((option) => (
-              <ListBox.Item
-                key={option.value}
-                className="text-sm"
-                id={option.value}
-                textValue={option.label}
-              >
-                {option.label}
-                <ListBox.ItemIndicator />
-              </ListBox.Item>
-            ))}
-          </ListBox>
-        </FilterSelectPopover>
+        <FilterOptions options={options} />
       </Select>
     );
   },
@@ -289,15 +281,7 @@ const defaultFilterMethods: FilterMethods = {
 const SINGLE_FILTER_KEY = "single-filter";
 
 type TableFilteringProps = {
-  columns: {
-    id: string;
-    label: string;
-    type?: ColumnDataType | null;
-    options?: { label: string; value: string }[] | null;
-    endColumnId?: string | null;
-    periodStartColumnId?: string | null;
-    periodEndColumnId?: string | null;
-  }[];
+  columns: FilterColumn[];
   onFiltersChange: (filters: QueryFilters) => void;
   filters: QueryFilters;
   onClose?: () => void;
@@ -305,26 +289,20 @@ type TableFilteringProps = {
   filterMethods?: Partial<FilterMethods>;
 };
 
-const mergeFilterMethods = (overrides?: Partial<FilterMethods>): FilterMethods => ({
-  string:
-    overrides?.string && overrides.string.length > 0
-      ? overrides.string
-      : defaultFilterMethods.string,
-  number:
-    overrides?.number && overrides.number.length > 0
-      ? overrides.number
-      : defaultFilterMethods.number,
-  date: overrides?.date && overrides.date.length > 0 ? overrides.date : defaultFilterMethods.date,
-  boolean:
-    overrides?.boolean && overrides.boolean.length > 0
-      ? overrides.boolean
-      : defaultFilterMethods.boolean,
-  enum: overrides?.enum && overrides.enum.length > 0 ? overrides.enum : defaultFilterMethods.enum,
-  jsonArray:
-    overrides?.jsonArray && overrides.jsonArray.length > 0
-      ? overrides.jsonArray
-      : defaultFilterMethods.jsonArray,
-});
+const mergeFilterMethods = (overrides?: Partial<FilterMethods>): FilterMethods => {
+  const methodsFor = (type: ColumnDataType) => {
+    const methods = overrides?.[type];
+    return methods?.length ? methods : defaultFilterMethods[type];
+  };
+  return {
+    string: methodsFor("string"),
+    number: methodsFor("number"),
+    date: methodsFor("date"),
+    boolean: methodsFor("boolean"),
+    enum: methodsFor("enum"),
+    jsonArray: methodsFor("jsonArray"),
+  };
+};
 
 export const TableFiltering = ({
   columns,
@@ -353,19 +331,9 @@ export const TableFiltering = ({
   );
 
   const addFilter = useCallback(() => {
-    setFilters((prev) => {
-      if (!singleFilter) {
-        const filterId = crypto.randomUUID();
-        return {
-          ...prev,
-          [filterId]: createEmptyFilter(),
-        };
-      }
-
-      // single filter mode
-      return Object.keys(prev).length > 0 ? prev : { [SINGLE_FILTER_KEY]: createEmptyFilter() };
-    });
-  }, [createEmptyFilter, singleFilter]);
+    const filterId = crypto.randomUUID();
+    setFilters((prev) => ({ ...prev, [filterId]: createEmptyFilter() }));
+  }, [createEmptyFilter]);
 
   const removeFilter = useCallback(
     (filterId: string) => {
@@ -538,15 +506,7 @@ const TableFilteringItem = ({
 }: {
   id: string;
   filter: HeroUIFilter;
-  columns: {
-    id: string;
-    label: string;
-    type?: ColumnDataType | null;
-    options?: { label: string; value: string }[] | null;
-    endColumnId?: string | null;
-    periodStartColumnId?: string | null;
-    periodEndColumnId?: string | null;
-  }[];
+  columns: TableFilteringProps["columns"];
   selectColumn: (filterId: string, columnId: string) => void;
   selectMethod: (filterId: string, method: FilterMethod) => void;
   selectValue: (filterId: string, value: FilterValue) => void;
@@ -646,11 +606,8 @@ const TableFilteringItem = ({
     if (!filter.method?.component) {
       return <div className="flex-1 min-w-0" />;
     }
-    const component = filter.method.component as ComponentForFilterMethod;
-    const ComponentFn =
-      componentForFilterMethod[component as keyof typeof componentForFilterMethod];
-    if (!ComponentFn) return <div className="flex-1 min-w-0" />;
-    return ComponentFn(filter.value as any, handleValueChange, filter.options ?? [], t);
+    const renderValue = componentForFilterMethod[filter.method.component];
+    return renderValue(filter.value, handleValueChange, filter.options ?? [], t);
   }, [filter.method?.component, filter.value, filter.options, handleValueChange, t]);
 
   return (

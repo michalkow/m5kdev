@@ -10,14 +10,12 @@ import {
   invalidateNotificationPreferences,
   notificationInboxQueryKey,
   notificationPreferencesQueryKey,
-  shouldInvalidateNotificationInbox,
 } from "../notification.query";
 
 describe("notification query keys", () => {
   it("scopes inbox and preferences to the active Organization", () => {
     expect(notificationInboxQueryKey("org-a")).toEqual(["notification", "inbox", "org-a"]);
     expect(notificationInboxQueryKey("org-b")).toEqual(["notification", "inbox", "org-b"]);
-    expect(notificationInboxQueryKey("org-a")).not.toEqual(notificationInboxQueryKey("org-b"));
     expect(notificationPreferencesQueryKey("org-a")).not.toEqual(
       notificationPreferencesQueryKey("org-b")
     );
@@ -112,32 +110,19 @@ describe("handleNotificationInboxServerEvent", () => {
     });
   });
 
-  it("does not invalidate when there is no active Organization", () => {
-    const queryClient = new QueryClient();
-    const invalidate = jest.spyOn(queryClient, "invalidateQueries");
+  it.each(["org-a", null])(
+    "ignores an event for %s when there is no active Organization",
+    (organizationId) => {
+      const queryClient = new QueryClient();
+      const invalidate = jest.spyOn(queryClient, "invalidateQueries");
 
-    handleNotificationInboxServerEvent({
-      queryClient,
-      activeOrganizationId: null,
-      event: {
-        resource: "notification",
-        id: "n-1",
-        change: "created",
-        organizationId: "org-a",
-      },
-    });
-
-    expect(invalidate).not.toHaveBeenCalled();
-    expect(
-      shouldInvalidateNotificationInbox({
+      handleNotificationInboxServerEvent({
+        queryClient,
         activeOrganizationId: null,
-        event: {
-          resource: "notification",
-          id: "n-1",
-          change: "created",
-          organizationId: "org-a",
-        },
-      })
-    ).toBe(false);
-  });
+        event: { resource: "notification", id: "n-1", change: "created", organizationId },
+      });
+
+      expect(invalidate).not.toHaveBeenCalled();
+    }
+  );
 });

@@ -29,7 +29,7 @@ import {
 import { useAuthClient } from "@m5kdev/frontend/modules/auth/hooks/useAuthClient";
 import { useSession } from "@m5kdev/frontend/modules/auth/hooks/useSession";
 import type { Key } from "@react-types/shared";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { skipToken, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   BarChart3,
   CalendarClock,
@@ -46,11 +46,10 @@ import { toast } from "sonner";
 
 import { NuqsTable, type NuqsTableColumn } from "../../table/components/NuqsTable";
 import useNuqsTable from "../../table/hooks/useNuqsTable";
+import { AdminLifecycleDialog } from "../internal/AdminLifecycleDialog";
 import { AuthLocaleSelect } from "./AuthLocaleSelect";
 
-type AdminUserRow = NonNullable<ListUsersQueryData["users"]>[number] & {
-  closedAt?: Date | string | null;
-};
+type AdminUserRow = ListUsersQueryData["users"][number];
 
 const USER_ROLE_ADMIN = "admin";
 
@@ -148,7 +147,6 @@ export function AuthAdminUserManagement({
   const [userForMagicLink, setUserForMagicLink] = useState<{
     id: string;
     name: string;
-    email: string | null;
   } | null>(null);
   const [claimEmail, setClaimEmail] = useState("");
   const [generatedMagicLink, setGeneratedMagicLink] = useState<string | null>(null);
@@ -164,7 +162,6 @@ export function AuthAdminUserManagement({
   const magicLinkEmailInputId = useId();
   const generatedMagicLinkInputId = useId();
 
-  // AI Usage query
   const trpc = useAppTRPC<BackendTRPCRouter>();
   const queryClient = useQueryClient();
 
@@ -180,21 +177,14 @@ export function AuthAdminUserManagement({
     ? // @ts-expect-error optional ai router
       trpc.ai.usage.queryOptions({ subject: { kind: "user", id: userForUsage?.id ?? "" } })
     : undefined;
-  const usageQuery = useQuery({
+  const usageQuery = useQuery<UserAiUsage>({
     ...(usageQueryOptions ?? {
       queryKey: [["ai", "usage"], { input: { subject: { kind: "user", id: "" } } }] as const,
-      queryFn: (): Promise<UserAiUsage> =>
-        Promise.resolve({
-          inputTokens: null,
-          outputTokens: null,
-          totalTokens: null,
-          cost: null,
-          missingCost: 0,
-        }),
+      queryFn: skipToken,
     }),
     enabled: usageQueryEnabled,
   });
-  const usageData = usageQuery.data as UserAiUsage | undefined;
+  const usageData = usageQuery.data;
   const isLoadingUsage = usageQuery.isLoading;
 
   const refetchUsage = (): void => {
@@ -256,10 +246,6 @@ export function AuthAdminUserManagement({
     },
   });
 
-  const confirmClose = (userId: string) => {
-    setUserToClose(userId);
-  };
-
   const handleClose = (): void => {
     if (userToClose) {
       closeUser({ id: userToClose });
@@ -304,17 +290,14 @@ export function AuthAdminUserManagement({
     const expiryDate = new Date(expiryTimestamp);
     const now = new Date();
 
-    // If it's expired, return that
     if (expiryDate < now) return "Expired";
 
-    // Format the date
     const dateString = expiryDate.toLocaleDateString(undefined, {
       year: "numeric",
       month: "short",
       day: "numeric",
     });
 
-    // Calculate time remaining
     const timeRemaining = expiryDate.getTime() - now.getTime();
     const daysRemaining = Math.ceil(timeRemaining / (1000 * 60 * 60 * 24));
 
@@ -536,7 +519,7 @@ export function AuthAdminUserManagement({
   );
 
   const openMagicLinkModal = (userId: string, userName: string, userEmail: string | null) => {
-    setUserForMagicLink({ id: userId, name: userName, email: userEmail });
+    setUserForMagicLink({ id: userId, name: userName });
     setClaimEmail(userEmail ?? "");
     setGeneratedMagicLink(null);
   };
@@ -863,7 +846,7 @@ export function AuthAdminUserManagement({
                           Ban
                         </Dropdown.Item>
                       )}
-                      <Dropdown.Item key="close" onPress={() => confirmClose(user.id)}>
+                      <Dropdown.Item key="close" onPress={() => setUserToClose(user.id)}>
                         Close
                       </Dropdown.Item>
                     </>
@@ -908,69 +891,30 @@ export function AuthAdminUserManagement({
         hideFilters
       />
 
-      <Modal
+      <AdminLifecycleDialog
+        action="Close"
+        subject="this User"
         isOpen={!!userToClose}
-        onOpenChange={(open) => {
-          if (!open) setUserToClose(null);
-        }}
+        isPending={isClosing}
+        showSpinner
+        onDismiss={() => setUserToClose(null)}
+        onConfirm={handleClose}
       >
-        <Modal.Backdrop>
-          <Modal.Container>
-            <Modal.Dialog>
-              <Modal.Header>
-                <Modal.Heading className="text-lg font-semibold">Close this User?</Modal.Heading>
-              </Modal.Header>
-              <Modal.Body>
-                <p className="text-sm text-muted-foreground">
-                  They will not be able to sign in. You can Restore them until they are Purged.
-                </p>
-              </Modal.Body>
-              <Modal.Footer>
-                <Button variant="outline" onPress={() => setUserToClose(null)}>
-                  Cancel
-                </Button>
-                <Button variant="danger" onPress={handleClose} isDisabled={isClosing}>
-                  {isClosing ? <Spinner className="mr-2 h-4 w-4" /> : null}
-                  Close
-                </Button>
-              </Modal.Footer>
-            </Modal.Dialog>
-          </Modal.Container>
-        </Modal.Backdrop>
-      </Modal>
+        They will not be able to sign in. You can Restore them until they are Purged.
+      </AdminLifecycleDialog>
 
-      <Modal
+      <AdminLifecycleDialog
+        action="Purge"
+        subject="this User"
         isOpen={!!userToPurge}
-        onOpenChange={(open) => {
-          if (!open) setUserToPurge(null);
-        }}
+        isPending={isPurging}
+        showSpinner
+        onDismiss={() => setUserToPurge(null)}
+        onConfirm={handlePurge}
       >
-        <Modal.Backdrop>
-          <Modal.Container>
-            <Modal.Dialog>
-              <Modal.Header>
-                <Modal.Heading className="text-lg font-semibold">Purge this User?</Modal.Heading>
-              </Modal.Header>
-              <Modal.Body>
-                <p className="text-sm text-muted-foreground">
-                  This permanently removes the User. It cannot be undone.
-                </p>
-              </Modal.Body>
-              <Modal.Footer>
-                <Button variant="outline" onPress={() => setUserToPurge(null)}>
-                  Cancel
-                </Button>
-                <Button variant="danger" onPress={handlePurge} isDisabled={isPurging}>
-                  {isPurging ? <Spinner className="mr-2 h-4 w-4" /> : null}
-                  Purge
-                </Button>
-              </Modal.Footer>
-            </Modal.Dialog>
-          </Modal.Container>
-        </Modal.Backdrop>
-      </Modal>
+        This permanently removes the User. It cannot be undone.
+      </AdminLifecycleDialog>
 
-      {/* Ban user modal */}
       <Modal
         isOpen={!!userToBan}
         onOpenChange={(open) => {
@@ -1090,7 +1034,6 @@ export function AuthAdminUserManagement({
         </Modal.Backdrop>
       </Modal>
 
-      {/* Create user modal */}
       <Modal
         isOpen={isCreateUserModalOpen}
         onOpenChange={(open) => {
@@ -1182,12 +1125,10 @@ export function AuthAdminUserManagement({
                     </Select>
                   </div>
 
-                  {locales ? (
-                    <AuthLocaleSelect
-                      value={newUserData.locale}
-                      onChange={(locale) => handleNewUserDataChange("locale", locale)}
-                    />
-                  ) : null}
+                  <AuthLocaleSelect
+                    value={newUserData.locale}
+                    onChange={(locale) => handleNewUserDataChange("locale", locale)}
+                  />
                 </Modal.Body>
 
                 <Modal.Footer>
@@ -1209,7 +1150,6 @@ export function AuthAdminUserManagement({
         </Modal.Backdrop>
       </Modal>
 
-      {/* AI Usage modal */}
       <Modal
         isOpen={!!userForUsage}
         onOpenChange={(open) => {
@@ -1281,15 +1221,10 @@ export function AuthAdminUserManagement({
         </Modal.Backdrop>
       </Modal>
 
-      {/* Magic login link modal */}
       <Modal
         isOpen={!!userForMagicLink}
         onOpenChange={(open) => {
-          if (!open) {
-            setUserForMagicLink(null);
-            setGeneratedMagicLink(null);
-            setClaimEmail("");
-          }
+          if (!open) closeMagicLinkModal();
         }}
       >
         <Modal.Backdrop>
@@ -1364,7 +1299,6 @@ export function AuthAdminUserManagement({
         </Modal.Backdrop>
       </Modal>
 
-      {/* Set password modal */}
       <Modal
         isOpen={!!userToSetPassword}
         onOpenChange={(open) => {

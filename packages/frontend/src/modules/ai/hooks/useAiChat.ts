@@ -97,7 +97,6 @@ export function useAiChat({
   preservePartial = false,
 }: UseAiChatParams): ReturnType<typeof useChat> {
   const { serverUrl } = useAppConfig();
-  const key = chatKey(serverUrl, agentId, threadId);
 
   const chat = useMemo(
     () => getOrCreateAiChat({ serverUrl, agentId, threadId, preservePartial }),
@@ -113,7 +112,7 @@ export function useAiChat({
         setConversationHasMemory({ serverUrl, agentId, threadId, memory: body.memory });
       })
       .catch(() => hydrated.delete(chat));
-  }, [agentId, chat, key, serverUrl, threadId]);
+  }, [agentId, chat, serverUrl, threadId]);
 
   return useChat({ chat });
 }

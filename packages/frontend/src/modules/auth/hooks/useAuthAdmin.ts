@@ -7,7 +7,11 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import { type AuthClient, getAuthClient } from "../auth.lib";
-import { type ListUsersQueryInput, mapQueryInputToListUsersArg } from "./listUsersQuery";
+import {
+  type ListUsersQueryArg,
+  type ListUsersQueryInput,
+  mapQueryInputToListUsersArg,
+} from "./listUsersQuery";
 import { useAuthClient } from "./useAuthClient";
 
 export type { ListUsersQueryInput } from "./listUsersQuery";
@@ -23,6 +27,10 @@ export type ListUsersQueryData = NonNullable<ListUsersResult["data"]>;
 
 export const AUTH_ADMIN_LIST_USERS_KEY = "auth-admin-list-users" as const;
 
+function listUsersKeyFromArg(arg: ListUsersQueryArg) {
+  return [AUTH_ADMIN_LIST_USERS_KEY, arg] as const;
+}
+
 /**
  * Query key factory (tRPC-style). Omit input to match all list-users queries for invalidation.
  */
@@ -30,7 +38,7 @@ export function listUsersQueryKey(input?: ListUsersQueryInput): readonly unknown
   if (input === undefined) {
     return [AUTH_ADMIN_LIST_USERS_KEY] as const;
   }
-  return [AUTH_ADMIN_LIST_USERS_KEY, mapQueryInputToListUsersArg(input)] as const;
+  return listUsersKeyFromArg(mapQueryInputToListUsersArg(input));
 }
 
 /**
@@ -46,7 +54,7 @@ export function listUsersQueryOptions(
 ): UseQueryOptions<ListUsersQueryData, Error, ListUsersQueryData, readonly unknown[]> {
   const arg = mapQueryInputToListUsersArg(input);
   return {
-    queryKey: listUsersQueryKey(input),
+    queryKey: listUsersKeyFromArg(arg),
     queryFn: async (): Promise<ListUsersQueryData> => {
       const { data, error } = await getAuthClient().admin.listUsers(arg);
       if (error) return Promise.reject(error);

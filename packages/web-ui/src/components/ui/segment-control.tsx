@@ -72,6 +72,15 @@ const SegmentDropdown = ({ options, value, resetButton, onChange }: SegmentContr
   );
 };
 
+function segmentClasses(selected: boolean) {
+  return (
+    "transition px-2 py-1.5 sm:px-4 sm:py-2 rounded-full text-xs sm:text-sm font-medium min-w-[60px] sm:min-w-[80px] " +
+    (selected
+      ? "bg-primary text-primary-foreground shadow hover:bg-primary hover:text-primary-foreground"
+      : "bg-transparent text-muted-foreground hover:bg-muted hover:text-foreground hover:shadow")
+  );
+}
+
 export const SegmentControl: React.FC<SegmentControlProps> = ({
   options,
   value,
@@ -79,10 +88,8 @@ export const SegmentControl: React.FC<SegmentControlProps> = ({
   className = "",
   resetButton = false,
 }) => {
-  // Dropdown for mobile (below sm)
   return (
     <>
-      {/* Mobile: Dropdown */}
       <div className={"block sm:hidden w-full " + className}>
         <SegmentDropdown
           options={options}
@@ -91,7 +98,6 @@ export const SegmentControl: React.FC<SegmentControlProps> = ({
           onChange={onChange}
         />
       </div>
-      {/* Desktop: Segmented buttons */}
       <fieldset
         className={
           "hidden sm:inline-flex flex-wrap items-center justify-center gap-1 sm:gap-2 bg-muted/70 rounded-full px-2 py-1.5 sm:px-4 sm:py-2 border-0 " +
@@ -106,12 +112,7 @@ export const SegmentControl: React.FC<SegmentControlProps> = ({
               type="button"
               variant="ghost"
               onClick={() => onChange(option)}
-              className={
-                "transition px-2 py-1.5 sm:px-4 sm:py-2 rounded-full text-xs sm:text-sm font-medium min-w-[60px] sm:min-w-[80px] " +
-                (selected
-                  ? "bg-primary text-primary-foreground shadow hover:bg-primary hover:text-primary-foreground"
-                  : "bg-transparent text-muted-foreground hover:bg-muted hover:text-foreground hover:shadow")
-              }
+              className={segmentClasses(selected)}
               aria-pressed={selected}
             >
               {option}
@@ -125,12 +126,7 @@ export const SegmentControl: React.FC<SegmentControlProps> = ({
               type="button"
               variant="ghost"
               onClick={() => onChange(null)}
-              className={
-                "transition px-2 py-1.5 sm:px-4 sm:py-2 rounded-full text-xs sm:text-sm font-medium min-w-[60px] sm:min-w-[80px] " +
-                (value === null
-                  ? "bg-primary text-primary-foreground shadow hover:bg-primary hover:text-primary-foreground"
-                  : "bg-transparent text-muted-foreground hover:bg-muted hover:text-foreground hover:shadow")
-              }
+              className={segmentClasses(value === null)}
               aria-label="Reset"
             >
               {resetButton}

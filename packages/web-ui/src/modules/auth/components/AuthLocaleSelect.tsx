@@ -1,8 +1,6 @@
-import { Label, ListBox, Select } from "@heroui/react";
-import type { AuthLocaleDefinition } from "@m5kdev/commons/modules/auth/auth.locale";
 import { useAppConfig } from "@m5kdev/frontend/modules/app/hooks/useAppConfig";
-import type { Key } from "@react-types/shared";
 import { useTranslation } from "react-i18next";
+import { LocaleSelect } from "../internal/LocaleSelect";
 
 export interface AuthLocaleSelectProps {
   value: string;
@@ -17,46 +15,20 @@ export function AuthLocaleSelect({ value, onChange, label, description }: AuthLo
 
   if (!locales) return null;
 
-  const handleSelectionChange = (key: Key | null): void => {
-    if (key === null) return;
-    onChange(String(key));
-  };
+  const resolvedLabel = label ?? t("web-ui:locale.label");
 
   return (
     <div className="space-y-2">
       <div className="flex flex-col gap-1">
-        <p className="text-sm font-medium">{label ?? t("web-ui:locale.label")}</p>
+        <p className="text-sm font-medium">{resolvedLabel}</p>
         {description ? <p className="text-sm text-muted-foreground">{description}</p> : null}
       </div>
-      <Select
-        aria-label={label ?? t("web-ui:locale.label")}
-        selectedKey={value}
-        onSelectionChange={handleSelectionChange}
-      >
-        <Select.Trigger>
-          <Select.Value />
-          <Select.Indicator />
-        </Select.Trigger>
-        <Select.Popover>
-          <ListBox>
-            {locales.locales.map((localeOption: AuthLocaleDefinition) => {
-              const optionLabel = t(`web-ui:locale.name.${localeOption.code}`, {
-                defaultValue: localeOption.displayName,
-              });
-              return (
-                <ListBox.Item
-                  key={localeOption.code}
-                  id={localeOption.code}
-                  textValue={optionLabel}
-                >
-                  <Label>{optionLabel}</Label>
-                  <ListBox.ItemIndicator />
-                </ListBox.Item>
-              );
-            })}
-          </ListBox>
-        </Select.Popover>
-      </Select>
+      <LocaleSelect
+        locales={locales.locales}
+        label={resolvedLabel}
+        value={value}
+        onChange={onChange}
+      />
     </div>
   );
 }

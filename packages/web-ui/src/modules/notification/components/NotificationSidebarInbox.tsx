@@ -1,35 +1,16 @@
 import { Chip, Popover, Tooltip } from "@heroui/react";
-import { useNotificationInbox } from "@m5kdev/frontend/modules/notification/hooks/useNotificationInbox";
 import { BellIcon } from "lucide-react";
 import type { ReactNode } from "react";
-import { useTranslation } from "react-i18next";
 import { useSidebar } from "../../../components/Sidebar";
 import { cn } from "../../../lib/utils";
-import {
-  NotificationInboxPanel,
-  type NotificationInboxRowRenderProps,
-} from "./NotificationInboxPanel";
+import { type InboxTriggerProps, useInboxTrigger } from "../hooks/useInboxTrigger";
+import { NotificationInboxPanel } from "./NotificationInboxPanel";
 
-export interface NotificationSidebarInboxProps {
-  readonly renderRow?: (props: NotificationInboxRowRenderProps) => ReactNode;
-  readonly enablePush?: ReactNode;
-}
+export interface NotificationSidebarInboxProps extends InboxTriggerProps {}
 
-function unreadLabel(count: number): string {
-  return count > 9 ? "9+" : String(count);
-}
-
-export function NotificationSidebarInbox({
-  renderRow,
-  enablePush,
-}: NotificationSidebarInboxProps = {}): ReactNode {
+export function NotificationSidebarInbox(props: NotificationSidebarInboxProps = {}): ReactNode {
   const { open } = useSidebar();
-  const { t } = useTranslation("web-ui");
-  const { notifications, isLoading, markRead, isMarkingRead } = useNotificationInbox();
-  const unreadCount = notifications.filter((row) => row.readAt == null).length;
-  const title = t("notification.inbox.title");
-  const ariaLabel =
-    unreadCount > 0 ? t("notification.inbox.triggerAriaUnread", { count: unreadCount }) : title;
+  const { ariaLabel, badge, title, panelProps } = useInboxTrigger(props);
 
   const trigger = (
     <Popover.Trigger>
@@ -47,15 +28,15 @@ export function NotificationSidebarInbox({
         {open ? (
           <>
             <span className="min-w-0 flex-1 truncate font-medium">{title}</span>
-            {unreadCount > 0 ? (
+            {badge ? (
               <Chip color="danger" size="sm" variant="soft">
-                {unreadLabel(unreadCount)}
+                {badge}
               </Chip>
             ) : null}
           </>
-        ) : unreadCount > 0 ? (
+        ) : badge ? (
           <span className="absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-danger px-1 text-[10px] font-medium text-danger-foreground">
-            {unreadLabel(unreadCount)}
+            {badge}
           </span>
         ) : null}
       </button>
@@ -75,14 +56,7 @@ export function NotificationSidebarInbox({
         )}
         <Popover.Content placement={open ? "bottom start" : "right"} className="w-80">
           <Popover.Dialog className="p-0">
-            <NotificationInboxPanel
-              notifications={notifications}
-              isLoading={isLoading}
-              markRead={markRead}
-              isMarkingRead={isMarkingRead}
-              renderRow={renderRow}
-              enablePush={enablePush}
-            />
+            <NotificationInboxPanel {...panelProps} />
           </Popover.Dialog>
         </Popover.Content>
       </Popover>

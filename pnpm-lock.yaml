@@ -309,9 +309,6 @@ catalogs:
     bullmq-otel:
       specifier: 2.0.1
       version: 2.0.1
-    chart.js:
-      specifier: 4.4.0
-      version: 4.4.0
     class-variance-authority:
       specifier: 0.7.1
       version: 0.7.1
@@ -330,9 +327,6 @@ catalogs:
     devalue:
       specifier: 5.4.2
       version: 5.4.2
-    dicons:
-      specifier: 1.1.7
-      version: 1.1.7
     dotenv:
       specifier: 16.6.1
       version: 16.6.1
@@ -453,9 +447,6 @@ catalogs:
     react-big-calendar:
       specifier: 1.19.4
       version: 1.19.4
-    react-chartjs-2:
-      specifier: 5.3.1
-      version: 5.3.1
     react-dom:
       specifier: 19.2.3
       version: 19.2.3
@@ -510,9 +501,6 @@ catalogs:
     tailwindcss:
       specifier: 4.1.17
       version: 4.1.17
-    tailwindcss-animate:
-      specifier: 1.0.7
-      version: 1.0.7
     trpc-to-openapi:
       specifier: 2.3.0
       version: 2.3.0
@@ -1756,9 +1744,6 @@ importers:
       '@ai-sdk/react':
         specifier: 'catalog:'
         version: 4.0.31(react@19.2.3)(zod@4.4.3)
-      '@aws-sdk/s3-request-presigner':
-        specifier: 'catalog:'
-        version: 3.891.0
       '@internationalized/date':
         specifier: 'catalog:'
         version: 3.12.4
@@ -1820,12 +1805,12 @@ importers:
       better-auth:
         specifier: 'catalog:'
         version: 1.7.3(@opentelemetry/api@1.9.1)(drizzle-kit@0.31.10)(drizzle-orm@0.45.2(@opentelemetry/api@1.9.1)(@types/pg@8.23.1)(kysely@0.28.17)(pg@8.23.1))(pg@8.23.1)(react-dom@19.2.3(react@19.2.3))(react@19.2.3)
-      globals:
-        specifier: 'catalog:'
-        version: 16.3.0
       jest:
         specifier: 'catalog:'
         version: 30.1.3(@types/node@26.1.1)
+      jest-environment-jsdom:
+        specifier: 'catalog:'
+        version: 30.1.2
       nuqs:
         specifier: 'catalog:'
         version: 2.4.3(react-router@7.10.1(react-dom@19.2.3(react@19.2.3))(react@19.2.3))(react@19.2.3)
@@ -2092,9 +2077,6 @@ importers:
       '@uiw/react-color-colorful':
         specifier: 'catalog:'
         version: 2.7.3(@babel/runtime@7.29.7)(react-dom@19.2.3(react@19.2.3))(react@19.2.3)
-      chart.js:
-        specifier: 'catalog:'
-        version: 4.4.0
       class-variance-authority:
         specifier: 'catalog:'
         version: 0.7.1
@@ -2107,9 +2089,6 @@ importers:
       dayjs:
         specifier: 'catalog:'
         version: 1.11.19
-      dicons:
-        specifier: 'catalog:'
-        version: 1.1.7
       framer-motion:
         specifier: 'catalog:'
         version: 12.23.12(react-dom@19.2.3(react@19.2.3))(react@19.2.3)
@@ -2128,9 +2107,6 @@ importers:
       ogl:
         specifier: 'catalog:'
         version: 1.0.11
-      posthog-js:
-        specifier: 'catalog:'
-        version: 1.258.2
       react-aria:
         specifier: 'catalog:'
         version: 3.53.1(react-dom@19.2.3(react@19.2.3))(react@19.2.3)
@@ -2140,9 +2116,6 @@ importers:
       react-big-calendar:
         specifier: 'catalog:'
         version: 1.19.4(react-dom@19.2.3(react@19.2.3))(react@19.2.3)
-      react-chartjs-2:
-        specifier: 'catalog:'
-        version: 5.3.1(chart.js@4.4.0)(react@19.2.3)
       react-dropzone:
         specifier: 'catalog:'
         version: 14.3.8(react@19.2.3)
@@ -2167,9 +2140,6 @@ importers:
       tailwind-merge:
         specifier: 'catalog:'
         version: 3.4.0
-      tailwindcss-animate:
-        specifier: 'catalog:'
-        version: 1.0.7(tailwindcss@4.1.17)
     devDependencies:
       '@heroui/react':
         specifier: 'catalog:'
@@ -5723,9 +5693,6 @@ packages:
     engines: {node: '>=10.0'}
     peerDependencies:
       tslib: '2'
-
-  '@kurkle/color@0.3.4':
-    resolution: {integrity: sha512-M5UknZPHRu3DEDWoipU6sE8PdkZ6Z/S+v4dD+Ke8IaNlpdSQah50lz1KtcFBa2vsdOnwbbnxJwVM4wty6udA5w==}
 
   '@langchain/core@0.3.80':
     resolution: {integrity: sha512-vcJDV2vk1AlCwSh3aBm/urQ1ZrlXFFBocv11bz/NBUfLWD5/UDNMzwPdaAd2dKvNmTWa9FM2lirLU3+JCf4cRA==}
@@ -10251,10 +10218,6 @@ packages:
   chardet@2.2.0:
     resolution: {integrity: sha512-rddelWYNPRrXq6PtNEN2S3f6t9ILzvqaN5pVgi4kqt9jHQaXIial9PznB5iSPVlQSLNaaH22ItWz3EJtQ10+OA==}
 
-  chart.js@4.4.0:
-    resolution: {integrity: sha512-vQEj6d+z0dcsKLlQvbKIMYFHd3t8W/7L2vfJIbYcfyPcRx92CsHqECpueN8qVGNlKyDcr5wBrYAYKnfu/9Q1hQ==}
-    engines: {pnpm: '>=7'}
-
   chat@4.34.0:
     resolution: {integrity: sha512-g3c9ANavtCX7BwHcB5c3lWKIUm+8Oo7qlbgQ7/ni1rmVLLeCQa7FiMfeIyEyTAd/4HlRQu5jcS4EPdb0VyhUDQ==}
     engines: {node: '>=20'}
@@ -10954,9 +10917,6 @@ packages:
 
   devlop@1.1.0:
     resolution: {integrity: sha512-RWmIqhcFf1lRYBvNmr7qTNuyCt/7/ns2jbpp1+PalgE/rDQcBT0fioSMUpJ93irlUhC5hrg4cYqe6U+0ImW0rA==}
-
-  dicons@1.1.7:
-    resolution: {integrity: sha512-SjtsJhOHpq4CYGjHmBkRXkzOtafE9dybfvnym8KLPoCocDN9LBCGbOKCxGo5UsIKqCtYz7RUqNswaOiCh+wtfg==}
 
   dingbat-to-unicode@1.0.1:
     resolution: {integrity: sha512-98l0sW87ZT58pU4i61wa2OHwxbiYSbuxsCBozaVnYX2iCnr3bLM3fIes1/ej7h1YdOKuKt/MLs706TVnALA65w==}
@@ -15838,12 +15798,6 @@ packages:
       react: ^16.14.0 || ^17 || ^18 || ^19
       react-dom: ^16.14.0 || ^17 || ^18 || ^19
 
-  react-chartjs-2@5.3.1:
-    resolution: {integrity: sha512-h5IPXKg9EXpjoBzUfyWJvllMjG2mQ4EiuHQFhms/AjUm0XSZHhyRy2xVmLXHKrtcdrPO4mnGqRtYoD0vp95A0A==}
-    peerDependencies:
-      chart.js: ^4.1.1
-      react: ^16.8.0 || ^17.0.0 || ^18.0.0 || ^19.0.0
-
   react-devtools-core@6.1.5:
     resolution: {integrity: sha512-ePrwPfxAnB+7hgnEr8vpKxL9cmnp7F322t8oqcPshbIQQhDKgFDW4tjhF2wjVbdXF9O/nyuy3sQWd9JGpiLPvA==}
 
@@ -17019,11 +16973,6 @@ packages:
         optional: true
       tailwindcss:
         optional: true
-
-  tailwindcss-animate@1.0.7:
-    resolution: {integrity: sha512-bl6mpH3T7I3UFxuvDEXLxy/VuFxBk5bbzplh7tXI68mwMokNYd1t9qPBHlnyTwfa4JGC4zP516I1hYYtQ/vspA==}
-    peerDependencies:
-      tailwindcss: '>=3.0.0 || insiders'
 
   tailwindcss@4.1.17:
     resolution: {integrity: sha512-j9Ee2YjuQqYT9bbRTfTZht9W/ytp5H+jJpZKiYdP/bpnXARAuELt9ofP0lPnmHjbga7SNQIxdTAXCmtKVYjN+Q==}
@@ -24353,8 +24302,6 @@ snapshots:
       '@jsonjoy.com/codegen': 17.67.0(tslib@2.8.1)
       tslib: 2.8.1
 
-  '@kurkle/color@0.3.4': {}
-
   '@langchain/core@0.3.80(@opentelemetry/api@1.9.1)(@opentelemetry/exporter-trace-otlp-proto@0.223.0(@opentelemetry/api@1.9.1))(@opentelemetry/sdk-trace-base@2.12.0(@opentelemetry/api@1.9.1))(openai@5.23.2(ws@8.21.1)(zod@3.25.76))':
     dependencies:
       '@cfworker/json-schema': 4.1.1
@@ -29206,10 +29153,6 @@ snapshots:
 
   chardet@2.2.0: {}
 
-  chart.js@4.4.0:
-    dependencies:
-      '@kurkle/color': 0.3.4
-
   chat@4.34.0(ai@7.0.28(zod@4.4.3))(zod@4.4.3):
     dependencies:
       '@workflow/serde': 4.1.0-beta.2
@@ -29929,8 +29872,6 @@ snapshots:
   devlop@1.1.0:
     dependencies:
       dequal: 2.0.3
-
-  dicons@1.1.7: {}
 
   dingbat-to-unicode@1.0.1: {}
 
@@ -36130,11 +36071,6 @@ snapshots:
       react-overlays: 5.2.1(react-dom@19.2.3(react@19.2.3))(react@19.2.3)
       uncontrollable: 7.2.1(react@19.2.3)
 
-  react-chartjs-2@5.3.1(chart.js@4.4.0)(react@19.2.3):
-    dependencies:
-      chart.js: 4.4.0
-      react: 19.2.3
-
   react-devtools-core@6.1.5:
     dependencies:
       shell-quote: 1.10.0
@@ -37718,10 +37654,6 @@ snapshots:
   tailwind-variants@3.3.1(tailwind-merge@3.4.0)(tailwindcss@4.1.17):
     optionalDependencies:
       tailwind-merge: 3.4.0
-      tailwindcss: 4.1.17
-
-  tailwindcss-animate@1.0.7(tailwindcss@4.1.17):
-    dependencies:
       tailwindcss: 4.1.17
 
   tailwindcss@4.1.17: {}

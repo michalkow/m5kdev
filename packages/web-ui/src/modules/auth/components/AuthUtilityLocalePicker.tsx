@@ -1,9 +1,8 @@
-import { Label, ListBox, Select, toast } from "@heroui/react";
-import type { AuthLocaleDefinition } from "@m5kdev/commons/modules/auth/auth.locale";
+import { toast } from "@heroui/react";
 import { useAppConfig } from "@m5kdev/frontend/modules/app/hooks/useAppConfig";
 import { useAuthLocale } from "@m5kdev/frontend/modules/auth/hooks/useAuthLocale";
-import type { Key } from "@react-types/shared";
 import { useTranslation } from "react-i18next";
+import { LocaleSelect } from "../internal/LocaleSelect";
 
 export interface AuthUtilityLocalePickerProps {
   onLocaleChange?: (locale: string) => void | Promise<void>;
@@ -18,10 +17,10 @@ export function AuthUtilityLocalePicker({ onLocaleChange }: AuthUtilityLocalePic
 
   const selectedLocale = locale ?? locales.defaultLocale;
 
-  const handleSelectionChange = (key: Key | null): void => {
-    if (key === null || String(key) === selectedLocale) return;
+  const handleSelectionChange = (next: string): void => {
+    if (next === selectedLocale) return;
     setLocale(
-      { locale: String(key) },
+      { locale: next },
       {
         onSuccess: async (nextLocale) => {
           await onLocaleChange?.(nextLocale);
@@ -42,32 +41,13 @@ export function AuthUtilityLocalePicker({ onLocaleChange }: AuthUtilityLocalePic
         <p className="text-xl font-semibold">{t("web-ui:locale.title")}</p>
         <p className="text-sm text-muted">{t("web-ui:locale.description")}</p>
       </div>
-      <Select
-        aria-label={t("web-ui:locale.label")}
-        selectedKey={selectedLocale}
-        onSelectionChange={handleSelectionChange}
+      <LocaleSelect
+        locales={locales.locales}
+        label={t("web-ui:locale.label")}
+        value={selectedLocale}
+        onChange={handleSelectionChange}
         isDisabled={isLoading || isSettingLocale}
-      >
-        <Select.Trigger>
-          <Select.Value />
-          <Select.Indicator />
-        </Select.Trigger>
-        <Select.Popover>
-          <ListBox>
-            {locales.locales.map((localeOption: AuthLocaleDefinition) => {
-              const label = t(`web-ui:locale.name.${localeOption.code}`, {
-                defaultValue: localeOption.displayName,
-              });
-              return (
-                <ListBox.Item key={localeOption.code} id={localeOption.code} textValue={label}>
-                  <Label>{label}</Label>
-                  <ListBox.ItemIndicator />
-                </ListBox.Item>
-              );
-            })}
-          </ListBox>
-        </Select.Popover>
-      </Select>
+      />
     </div>
   );
 }

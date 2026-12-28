@@ -83,7 +83,6 @@ export function AuthProvider({
         .catch((error) => {
           console.error("Failed to get session:", error);
           setIsLoading(false);
-          setSession((current) => current);
         });
     },
     [onSession, resolvedAuthClient]
@@ -113,7 +112,6 @@ export function AuthProvider({
     });
   }, [onSession, resolvedAuthClient]);
 
-  // Show loading screen while checking authentication status
   if (isLoading) {
     return loader ? loader : null;
   }

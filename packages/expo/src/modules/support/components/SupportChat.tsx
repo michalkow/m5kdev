@@ -103,12 +103,8 @@ function SupportChatSession(props: SupportChatProps): ReactElement {
           </Text>
           {state.error !== "expired"
             ? action(labels.retry, () => void controller.retry(), state.busy || !active)
-            : action(
-                labels.startNewHistory,
-                () => void controller.startNewHistory(),
-                state.busy || !active
-              )}
-          {state.error === "storage"
+            : null}
+          {state.error === "storage" || state.error === "expired"
             ? action(
                 labels.startNewHistory,
                 () => void controller.startNewHistory(),

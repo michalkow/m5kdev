@@ -19,9 +19,7 @@ export function useOrganizationAccess({
   const organizationRoles = useAppRoles("organization");
 
   const activeOrganizationId = session?.session.activeOrganizationId ?? "";
-  const activeOrganizationRole =
-    (session?.session as { activeOrganizationRole?: string } | undefined)?.activeOrganizationRole ??
-    "";
+  const activeOrganizationRole = session?.session.activeOrganizationRole ?? "";
   const resolvedManagerRoles = managerRoles ?? organizationRoles.managerRoles;
   const managerRoleSet = useMemo(() => new Set(resolvedManagerRoles), [resolvedManagerRoles]);
   const canManageOrganization = managerRoleSet.has(activeOrganizationRole);

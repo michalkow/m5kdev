@@ -43,7 +43,13 @@ const operation = (name: string) => ({
       if (name === "getUnreadCount") return { count: unreadTotal };
       if (name === "getCase")
         return {
-          messages: [{ id: "viewed", sequence: 3, publishedAt: new Date() }],
+          messages: [
+            { id: "first", sequence: 1, publishedAt: new Date() },
+            { id: "offscreen", sequence: 2, publishedAt: new Date() },
+            { id: "viewed", sequence: 3, publishedAt: new Date() },
+            { id: "draft", sequence: 4, publishedAt: null },
+            { id: "later", sequence: 5, publishedAt: new Date() },
+          ],
           case: { id: "case", version: 1 },
         };
       return {};
@@ -180,8 +186,6 @@ it("exposes failed settings and documentation reads and refetches both on Retry"
     expect(settingsCalls).toBe(2);
     expect(state.documentation).toEqual([]);
     expect(state.error).toBeUndefined();
-    expect(state.documentation).toEqual([]);
-    expect(state.error).toBeUndefined();
   } finally {
     await dispose();
   }
@@ -253,11 +257,11 @@ it("acknowledges only the viewed published IDs and refreshes the widget badge im
     expect(badge).toBe(1);
     await act(async () => state.selectCase("case"));
     await settle();
-    await act(async () => state.markRead());
+    await act(async () => state.markRead(new Set(["first", "viewed", "draft"])));
     await settle();
     expect(requests.at(-1)).toEqual({
       operation: "markRead",
-      input: { id: "case", throughSequence: 3, messageIds: ["viewed"] },
+      input: { id: "case", throughSequence: 3, messageIds: ["first", "viewed"] },
     });
     expect(badge).toBe(0);
   } finally {

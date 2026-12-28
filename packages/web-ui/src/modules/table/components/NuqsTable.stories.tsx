@@ -6,7 +6,6 @@ import type {
   PaginationState,
   RowSelectionState,
   SortingState,
-  Updater,
 } from "@tanstack/react-table";
 import { type ReactElement, useCallback, useState } from "react";
 import type { TableParams } from "../hooks/useNuqsTable";
@@ -138,12 +137,8 @@ function NuqsTableStory({
   const [filters, setFilters] = useState<QueryFilters>([]);
   const [sorting, setSorting] = useState<SortingState>([{ id: "createdAt", desc: true }]);
   const [pagination, setPagination] = useState<PaginationState>({ pageIndex: 0, pageSize: 10 });
-  const [rowSelection, setRowSelectionRaw] = useState<RowSelectionState>({});
-  const [grouping, setGroupingRaw] = useState<GroupingState>(initialGrouping);
-
-  const setRowSelection = useCallback((updater: Updater<RowSelectionState>) => {
-    setRowSelectionRaw((prev) => (typeof updater === "function" ? updater(prev) : updater));
-  }, []);
+  const [rowSelection, setRowSelection] = useState<RowSelectionState>({});
+  const [grouping, setGrouping] = useState<GroupingState>(initialGrouping);
 
   const BulkActions = useCallback(
     ({ selectedRows, clearSelection }: NuqsTableBulkActionsProps<PersonRow>) => {
@@ -159,10 +154,6 @@ function NuqsTableStory({
     },
     []
   );
-
-  const setGrouping = useCallback((updater: Updater<GroupingState>) => {
-    setGroupingRaw((prev) => (typeof updater === "function" ? updater(prev) : updater));
-  }, []);
 
   const tableProps: TableParams = {
     q,

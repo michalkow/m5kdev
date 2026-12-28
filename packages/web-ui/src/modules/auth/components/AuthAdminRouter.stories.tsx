@@ -7,10 +7,7 @@ import type { ReactElement } from "react";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { Toaster } from "sonner";
 import type { AuthAdminExtraLink } from "../types";
-import { AuthAdminLayout } from "./AuthAdminLayout";
-import { AuthAdminOrganizationManagement } from "./AuthAdminOrganizationManagement";
-import { AuthAdminUserManagement } from "./AuthAdminUserManagement";
-import { AuthAdminWaitlist } from "./AuthAdminWaitlist";
+import { AuthAdminRouter } from "./AuthAdminRouter";
 
 interface AuthAdminRouterStoryProps {
   readonly initialPath: string;
@@ -41,31 +38,15 @@ function AuthAdminRouterStory({
           <MemoryRouter initialEntries={[initialPath]}>
             <NuqsAdapter>
               <Routes>
-                <Route
-                  element={
-                    <AuthAdminLayout enableWaitlist={enableWaitlist} extraLinks={extraLinks} />
-                  }
-                >
-                  {extraLinks.map((link) => (
+                {AuthAdminRouter({
+                  enableWaitlist,
+                  enableAccountClaimActions,
+                  enableAiUsage,
+                  extraLinks,
+                  extraRoutes: extraLinks.map((link) => (
                     <Route key={link.to} path={link.to} element={<h1>{link.label}</h1>} />
-                  ))}
-                  <Route
-                    path="/admin/users"
-                    element={
-                      <AuthAdminUserManagement
-                        enableAccountClaimActions={enableAccountClaimActions}
-                        enableAiUsage={enableAiUsage}
-                      />
-                    }
-                  />
-                  <Route
-                    path="/admin/organizations"
-                    element={<AuthAdminOrganizationManagement />}
-                  />
-                  {enableWaitlist ? (
-                    <Route path="/admin/waitlist" element={<AuthAdminWaitlist />} />
-                  ) : null}
-                </Route>
+                  )),
+                })}
               </Routes>
             </NuqsAdapter>
           </MemoryRouter>

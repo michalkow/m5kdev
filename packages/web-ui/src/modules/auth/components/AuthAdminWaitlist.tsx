@@ -58,7 +58,6 @@ export function AuthAdminWaitlist() {
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [newEmail, setNewEmail] = useState("");
 
-  // Debounce search query
   useEffect(() => {
     const timer = setTimeout(() => {
       setDebouncedSearchQuery(searchQuery);
@@ -70,10 +69,6 @@ export function AuthAdminWaitlist() {
   const filteredWaitlist = waitlist.filter((item) =>
     item.email?.toLowerCase().includes(debouncedSearchQuery?.toLowerCase() ?? "")
   );
-
-  const handleInvite = (id: string) => {
-    invite({ id });
-  };
 
   const handleRemove = () => {
     if (itemToDelete) {
@@ -87,7 +82,6 @@ export function AuthAdminWaitlist() {
       return;
     }
 
-    // Basic email validation
     const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
     if (!emailRegex.test(newEmail.trim())) {
       toast.error("Please enter a valid email address");
@@ -155,7 +149,6 @@ export function AuthAdminWaitlist() {
         </div>
       </div>
 
-      {/* Search */}
       <div className="flex flex-col sm:flex-row gap-3 items-start sm:items-center">
         <form
           className="relative flex-1"
@@ -227,7 +220,7 @@ export function AuthAdminWaitlist() {
                             <Dropdown.Menu aria-label="Waitlist actions">
                               <Dropdown.Item
                                 key="invite"
-                                onPress={() => handleInvite(item.id)}
+                                onPress={() => invite({ id: item.id })}
                                 isDisabled={isInviting}
                               >
                                 {isInviting ? (
@@ -263,7 +256,6 @@ export function AuthAdminWaitlist() {
         )}
       </div>
 
-      {/* Remove confirmation modal */}
       <Modal
         isOpen={!!itemToDelete}
         onOpenChange={(open) => {
@@ -295,7 +287,6 @@ export function AuthAdminWaitlist() {
         </Modal.Backdrop>
       </Modal>
 
-      {/* Add to waitlist modal */}
       <Modal
         isOpen={isAddModalOpen}
         onOpenChange={(open) => {

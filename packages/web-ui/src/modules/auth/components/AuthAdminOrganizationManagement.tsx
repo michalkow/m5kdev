@@ -14,7 +14,6 @@ import {
   TextField,
 } from "@heroui/react";
 import type { BackendTRPCRouter } from "@m5kdev/backend/types";
-import type { QueryFilters } from "@m5kdev/commons/modules/schemas/query.schema";
 import { useAppConfig } from "@m5kdev/frontend/modules/app/hooks/useAppConfig";
 import { useAppRoles } from "@m5kdev/frontend/modules/app/hooks/useAppRoles";
 import { useAppTRPC } from "@m5kdev/frontend/modules/app/hooks/useAppTrpc";
@@ -27,6 +26,7 @@ import { toast } from "sonner";
 
 import { NuqsTable, type NuqsTableColumn } from "../../table/components/NuqsTable";
 import useNuqsTable from "../../table/hooks/useNuqsTable";
+import { AdminLifecycleDialog } from "../internal/AdminLifecycleDialog";
 import { AuthLocaleSelect } from "./AuthLocaleSelect";
 
 type OrganizationType = "solo" | "organization" | "agency" | "enterprise";
@@ -59,6 +59,39 @@ const organizationTypeOptions: { value: OrganizationType; label: string; descrip
   },
 ];
 
+function OrganizationTypeSelect({ value, onChange }: { value: Key; onChange: (key: Key) => void }) {
+  return (
+    <Select
+      aria-label="Organization type"
+      selectedKey={value}
+      onSelectionChange={(key) => {
+        if (key !== null) onChange(key);
+      }}
+      variant="secondary"
+      className="w-full"
+    >
+      <Label>Type</Label>
+      <Select.Trigger>
+        <Select.Value />
+        <Select.Indicator />
+      </Select.Trigger>
+      <Select.Popover>
+        <ListBox>
+          {organizationTypeOptions.map((opt) => (
+            <ListBox.Item key={opt.value} id={opt.value} textValue={opt.label}>
+              <div className="flex flex-col">
+                <span className="text-sm font-medium">{opt.label}</span>
+                <span className="text-xs text-muted-foreground">{opt.description}</span>
+              </div>
+              <ListBox.ItemIndicator />
+            </ListBox.Item>
+          ))}
+        </ListBox>
+      </Select.Popover>
+    </Select>
+  );
+}
+
 function formatOrgDate(date: Date | string | null | undefined): string {
   if (!date) return "—";
   const dateObj = typeof date === "string" ? new Date(date) : date;
@@ -74,8 +107,7 @@ function slugifyOrganizationName(value: string): string {
     .trim()
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .replace(/-{2,}/g, "-");
+    .replace(/^-+|-+$/g, "");
 }
 
 export function AuthAdminOrganizationManagement() {
@@ -93,7 +125,6 @@ export function AuthAdminOrganizationManagement() {
     [getRoleLabel, organizationRoles.roles]
   );
 
-  const [pinnedOrganizationId] = useState<string | null>(null);
   const [isCreateOpen, setIsCreateOpen] = useState(false);
   const [createName, setCreateName] = useState("");
   const [createSlug, setCreateSlug] = useState("");
@@ -148,24 +179,11 @@ export function AuthAdminOrganizationManagement() {
     enabled: !!membersOrg,
   });
 
-  const additionalFilters = useMemo((): QueryFilters | undefined => {
-    if (!pinnedOrganizationId) return undefined;
-    return [
-      {
-        columnId: "id",
-        type: "string",
-        method: "equals",
-        value: pinnedOrganizationId,
-      },
-    ];
-  }, [pinnedOrganizationId]);
-
   const { params: tableParams, query: orgListQuery } = useNuqsTable<
     ListAdminOrganizationsInput,
     ListAdminOrganizationsOutput
   >({
     getQueryOptions: (input) => trpc.auth.listAdminOrganizations.queryOptions(input),
-    additionalFilters,
     prefix: "om",
   });
 
@@ -427,9 +445,6 @@ export function AuthAdminOrganizationManagement() {
     [currentMemberUserIds, userSearchQuery.data?.rows]
   );
 
-  const getRoleLabelForMember = (role: string) =>
-    organizationRoleOptions.find((option) => option.value === role)?.label ?? getRoleLabel(role);
-
   const columns: NuqsTableColumn<OrganizationAdminRow>[] = [
     {
       id: "name",
@@ -579,38 +594,9 @@ export function AuthAdminOrganizationManagement() {
                   <Input placeholder="organization-slug" />
                 </TextField>
 
-                <Select
-                  aria-label="Organization type"
-                  selectedKey={createType}
-                  onSelectionChange={(key) => {
-                    if (key !== null) setCreateType(key);
-                  }}
-                  variant="secondary"
-                  className="w-full"
-                >
-                  <Label>Type</Label>
-                  <Select.Trigger>
-                    <Select.Value />
-                    <Select.Indicator />
-                  </Select.Trigger>
-                  <Select.Popover>
-                    <ListBox>
-                      {organizationTypeOptions.map((opt) => (
-                        <ListBox.Item key={opt.value} id={opt.value} textValue={opt.label}>
-                          <div className="flex flex-col">
-                            <span className="text-sm font-medium">{opt.label}</span>
-                            <span className="text-xs text-muted-foreground">{opt.description}</span>
-                          </div>
-                          <ListBox.ItemIndicator />
-                        </ListBox.Item>
-                      ))}
-                    </ListBox>
-                  </Select.Popover>
-                </Select>
+                <OrganizationTypeSelect value={createType} onChange={setCreateType} />
 
-                {locales ? (
-                  <AuthLocaleSelect value={createLocale} onChange={setCreateLocale} />
-                ) : null}
+                <AuthLocaleSelect value={createLocale} onChange={setCreateLocale} />
               </Modal.Body>
               <Modal.Footer>
                 <Button variant="secondary" slot="close">
@@ -653,34 +639,7 @@ export function AuthAdminOrganizationManagement() {
                   <Input placeholder="organization-slug" />
                 </TextField>
 
-                <Select
-                  aria-label="Organization type"
-                  selectedKey={editType}
-                  onSelectionChange={(key) => {
-                    if (key !== null) setEditType(key);
-                  }}
-                  variant="secondary"
-                  className="w-full"
-                >
-                  <Label>Type</Label>
-                  <Select.Trigger>
-                    <Select.Value />
-                    <Select.Indicator />
-                  </Select.Trigger>
-                  <Select.Popover>
-                    <ListBox>
-                      {organizationTypeOptions.map((opt) => (
-                        <ListBox.Item key={opt.value} id={opt.value} textValue={opt.label}>
-                          <div className="flex flex-col">
-                            <span className="text-sm font-medium">{opt.label}</span>
-                            <span className="text-xs text-muted-foreground">{opt.description}</span>
-                          </div>
-                          <ListBox.ItemIndicator />
-                        </ListBox.Item>
-                      ))}
-                    </ListBox>
-                  </Select.Popover>
-                </Select>
+                <OrganizationTypeSelect value={editType} onChange={setEditType} />
 
                 <Autocomplete
                   variant="secondary"
@@ -914,9 +873,7 @@ export function AuthAdminOrganizationManagement() {
                                   }}
                                 >
                                   <Select.Trigger className="min-h-9">
-                                    <Select.Value>
-                                      {getRoleLabelForMember(member.role)}
-                                    </Select.Value>
+                                    <Select.Value>{getRoleLabel(member.role)}</Select.Value>
                                     <Select.Indicator />
                                   </Select.Trigger>
                                   <Select.Popover>
@@ -1005,78 +962,31 @@ export function AuthAdminOrganizationManagement() {
         </Modal.Backdrop>
       </Modal>
 
-      <Modal
+      <AdminLifecycleDialog
+        action="Close"
+        subject={orgToClose?.name}
         isOpen={!!orgToClose}
-        onOpenChange={(open) => {
-          if (!open) setOrgToClose(null);
+        isPending={closeOrganizationMutation.isPending}
+        onDismiss={() => setOrgToClose(null)}
+        onConfirm={() => {
+          if (orgToClose) closeOrganizationMutation.mutate({ id: orgToClose.id });
         }}
       >
-        <Modal.Backdrop>
-          <Modal.Container>
-            <Modal.Dialog>
-              <Modal.Header>
-                <Modal.Heading className="text-lg font-semibold">
-                  Close {orgToClose?.name}?
-                </Modal.Heading>
-              </Modal.Header>
-              <Modal.Body>
-                <p className="text-sm text-muted-foreground">
-                  The Organization will be hidden and unusable. You can Restore it until it is
-                  Purged.
-                </p>
-              </Modal.Body>
-              <Modal.Footer>
-                <Button variant="outline" onPress={() => setOrgToClose(null)}>
-                  Cancel
-                </Button>
-                <Button
-                  variant="danger"
-                  onPress={() => orgToClose && closeOrganizationMutation.mutate({ id: orgToClose.id })}
-                  isDisabled={closeOrganizationMutation.isPending}
-                >
-                  Close
-                </Button>
-              </Modal.Footer>
-            </Modal.Dialog>
-          </Modal.Container>
-        </Modal.Backdrop>
-      </Modal>
+        The Organization will be hidden and unusable. You can Restore it until it is Purged.
+      </AdminLifecycleDialog>
 
-      <Modal
+      <AdminLifecycleDialog
+        action="Purge"
+        subject={orgToPurge?.name}
         isOpen={!!orgToPurge}
-        onOpenChange={(open) => {
-          if (!open) setOrgToPurge(null);
+        isPending={purgeOrganizationMutation.isPending}
+        onDismiss={() => setOrgToPurge(null)}
+        onConfirm={() => {
+          if (orgToPurge) purgeOrganizationMutation.mutate({ id: orgToPurge.id });
         }}
       >
-        <Modal.Backdrop>
-          <Modal.Container>
-            <Modal.Dialog>
-              <Modal.Header>
-                <Modal.Heading className="text-lg font-semibold">
-                  Purge {orgToPurge?.name}?
-                </Modal.Heading>
-              </Modal.Header>
-              <Modal.Body>
-                <p className="text-sm text-muted-foreground">
-                  This permanently removes the Organization. It cannot be undone.
-                </p>
-              </Modal.Body>
-              <Modal.Footer>
-                <Button variant="outline" onPress={() => setOrgToPurge(null)}>
-                  Cancel
-                </Button>
-                <Button
-                  variant="danger"
-                  onPress={() => orgToPurge && purgeOrganizationMutation.mutate({ id: orgToPurge.id })}
-                  isDisabled={purgeOrganizationMutation.isPending}
-                >
-                  Purge
-                </Button>
-              </Modal.Footer>
-            </Modal.Dialog>
-          </Modal.Container>
-        </Modal.Backdrop>
-      </Modal>
+        This permanently removes the Organization. It cannot be undone.
+      </AdminLifecycleDialog>
     </div>
   );
 }

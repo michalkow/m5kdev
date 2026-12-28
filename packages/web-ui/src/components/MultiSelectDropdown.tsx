@@ -113,6 +113,35 @@ const MultiSelectDropdown = React.forwardRef<
       return { groups, ungrouped };
     }, [options]);
 
+    const renderOption = (option: MultiSelectOption) => (
+      <DropdownMenuCheckboxItem
+        key={option.value}
+        checked={selectedValues.includes(option.value)}
+        onCheckedChange={(checked) => handleValueChange(option.value, checked)}
+        onSelect={(event) => event.preventDefault()}
+        className="cursor-pointer"
+      >
+        {option.group && option.icon && <span className="mr-2">{option.icon}</span>}
+        {option.label}
+      </DropdownMenuCheckboxItem>
+    );
+
+    const resetItem = (
+      <DropdownMenuItem
+        onClick={handleReset}
+        disabled={selectedValues.length === 0}
+        onSelect={(event) => event.preventDefault()}
+        className="cursor-pointer text-muted-foreground hover:text-foreground"
+      >
+        {resetLabel || (
+          <>
+            <RotateCcw className="mr-2 h-4 w-4" />
+            Reset
+          </>
+        )}
+      </DropdownMenuItem>
+    );
+
     return (
       <div className={cn("w-full", className)}>
         <DropdownMenu>
@@ -141,21 +170,9 @@ const MultiSelectDropdown = React.forwardRef<
             className="w-full min-w-[var(--radix-dropdown-menu-trigger-width)]"
             align="start"
           >
-            {resetButton && resetButton === "top" && (
+            {resetButton === "top" && (
               <>
-                <DropdownMenuItem
-                  onClick={handleReset}
-                  disabled={selectedValues.length === 0}
-                  onSelect={(event) => event.preventDefault()}
-                  className="cursor-pointer text-muted-foreground hover:text-foreground"
-                >
-                  {resetLabel || (
-                    <>
-                      <RotateCcw className="mr-2 h-4 w-4" />
-                      Reset
-                    </>
-                  )}
-                </DropdownMenuItem>
+                {resetItem}
                 <DropdownMenuSeparator />
               </>
             )}
@@ -171,52 +188,19 @@ const MultiSelectDropdown = React.forwardRef<
                 <DropdownMenuLabel className="text-xs font-semibold text-muted-foreground px-2 py-1.5">
                   {groupName}
                 </DropdownMenuLabel>
-                {groupOptions.map((option) => (
-                  <DropdownMenuCheckboxItem
-                    key={option.value}
-                    checked={selectedValues.includes(option.value)}
-                    onCheckedChange={(checked) => handleValueChange(option.value, checked)}
-                    onSelect={(event) => event.preventDefault()}
-                    className="cursor-pointer"
-                  >
-                    {option.icon && <span className="mr-2">{option.icon}</span>}
-                    {option.label}
-                  </DropdownMenuCheckboxItem>
-                ))}
+                {groupOptions.map(renderOption)}
               </DropdownMenuGroup>
             ))}
             {groupedOptions.ungrouped.length > 0 && (
               <DropdownMenuGroup>
                 {Object.keys(groupedOptions.groups).length > 0 && <DropdownMenuSeparator />}
-                {groupedOptions.ungrouped.map((option) => (
-                  <DropdownMenuCheckboxItem
-                    key={option.value}
-                    checked={selectedValues.includes(option.value)}
-                    onCheckedChange={(checked) => handleValueChange(option.value, checked)}
-                    onSelect={(event) => event.preventDefault()}
-                    className="cursor-pointer"
-                  >
-                    {option.label}
-                  </DropdownMenuCheckboxItem>
-                ))}
+                {groupedOptions.ungrouped.map(renderOption)}
               </DropdownMenuGroup>
             )}
-            {resetButton && resetButton === "bottom" && (
+            {resetButton === "bottom" && (
               <>
                 <DropdownMenuSeparator />
-                <DropdownMenuItem
-                  onClick={handleReset}
-                  disabled={selectedValues.length === 0}
-                  onSelect={(event) => event.preventDefault()}
-                  className="cursor-pointer text-muted-foreground hover:text-foreground"
-                >
-                  {resetLabel || (
-                    <>
-                      <RotateCcw className="mr-2 h-4 w-4" />
-                      Reset
-                    </>
-                  )}
-                </DropdownMenuItem>
+                {resetItem}
               </>
             )}
           </DropdownMenuContent>

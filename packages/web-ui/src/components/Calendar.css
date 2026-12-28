@@ -494,9 +494,6 @@ button.rbc-input::-moz-focus-inner {
 .rbc-current-time-indicator {
   border-top: 2px solid var(--destructive) !important;
   width: 100%;
-  z-index: 10;
-  position: absolute;
-  pointer-events: none;
 }
 .rbc-calendar {
   background-color: var(--background);

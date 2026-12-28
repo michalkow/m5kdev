@@ -1,8 +1,7 @@
-import { AppConfigProvider } from "@m5kdev/frontend/modules/app/components/AppConfigProvider";
 import type { Meta, StoryObj } from "@storybook/react";
 import type { ReactElement, ReactNode } from "react";
-import { MemoryRouter, Route, Routes } from "react-router";
-import { AuthPublicLayout } from "./AuthPublicLayout";
+import { Route } from "react-router";
+import { PublicAuthStory } from "../../../../.storybook/PublicAuthStory";
 import { AuthPublicLoginRoute } from "./AuthPublicLoginRoute";
 
 interface AuthPublicLoginRouteStoryProps {
@@ -10,39 +9,14 @@ interface AuthPublicLoginRouteStoryProps {
   readonly header?: ReactNode;
 }
 
-function StoryHeader(): ReactElement {
-  return (
-    <>
-      <div className="flex size-8 items-center justify-center rounded-md bg-primary text-sm font-semibold text-primary-foreground">
-        A
-      </div>
-      Acme Inc.
-    </>
-  );
-}
-
 function AuthPublicLoginRouteStory({
   providers,
-  header = <StoryHeader />,
+  header,
 }: AuthPublicLoginRouteStoryProps): ReactElement {
   return (
-    <div className="bg-background text-foreground">
-      <AppConfigProvider
-        config={{
-          appUrl: "http://localhost:6006",
-          serverUrl: "http://localhost:3000",
-          appName: "Storybook",
-        }}
-      >
-        <MemoryRouter initialEntries={["/login"]}>
-          <Routes>
-            <Route element={<AuthPublicLayout header={header} />}>
-              <Route path="/login" element={<AuthPublicLoginRoute providers={providers} />} />
-            </Route>
-          </Routes>
-        </MemoryRouter>
-      </AppConfigProvider>
-    </div>
+    <PublicAuthStory header={header} entry="/login">
+      <Route path="/login" element={<AuthPublicLoginRoute providers={providers} />} />
+    </PublicAuthStory>
   );
 }
 

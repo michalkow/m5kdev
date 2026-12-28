@@ -16,7 +16,7 @@ export interface UseNativePushMessages {
 export type NativePushPermission = `${PermissionStatus}`;
 
 export interface UseNativePushOptions<TMutationError = unknown> {
-  /** When false, subscribe is a no-op (e.g. signed-out). */
+  /** When disabled, subscribe reports messages.failed without requesting permission or registering. */
   readonly enabled: boolean;
   readonly messages: UseNativePushMessages;
   /**
@@ -37,7 +37,8 @@ function nativePlatform(): "ios" | "android" | null {
 
 /**
  * Native push: permission + device token + server Device registration (UserId).
- * Pass tRPC (or other) mutation options from your app. No-op on web.
+ * Pass tRPC (or other) mutation options from your app. On unsupported platforms,
+ * an enabled subscription reports messages.unsupported without registering a device.
  */
 export function useNativePush<TMutationError = unknown>(
   options: UseNativePushOptions<TMutationError>

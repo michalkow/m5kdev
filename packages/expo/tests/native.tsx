@@ -1,5 +1,9 @@
 import React, { useEffect } from "react";
-export const View = ({ children, ...props }) => <div data-testid={props.testID}>{children}</div>;
+export const View = ({ children, ...props }) => (
+  <div role={props.accessibilityRole} data-testid={props.testID}>
+    {children}
+  </div>
+);
 export const Text = ({ children, onPress, accessibilityLabel }) =>
   onPress ? (
     <button type="button" aria-label={accessibilityLabel} onClick={onPress}>

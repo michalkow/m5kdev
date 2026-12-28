@@ -1,10 +1,6 @@
 import { useCallback } from "react";
 import { useAppTRPCClient } from "../../app/hooks/useAppTrpc";
-import {
-  type FileDownloadLocator,
-  type FileDownloadUrlResult,
-  fetchFileDownloadUrl,
-} from "../fetchFileDownloadUrl";
+import type { FileDownloadLocator, FileDownloadUrlResult } from "../fetchFileDownloadUrl";
 import type { FileUploadScope } from "./useS3Upload";
 
 export type { FileDownloadLocator, FileDownloadUrlResult };
@@ -33,10 +29,7 @@ export function useFileDownloadUrl(options: UseFileDownloadUrlOptions = {}) {
   const getUrl = useCallback(
     async (locator: FileDownloadLocator): Promise<FileDownloadUrlResult> => {
       const procedures = scope === "user" ? client.file.user : client.file;
-      return fetchFileDownloadUrl({
-        query: (input) => procedures.getDownloadUrl.query(input),
-        locator,
-      });
+      return procedures.getDownloadUrl.query(locator);
     },
     [client, scope]
   );

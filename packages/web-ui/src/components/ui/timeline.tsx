@@ -9,6 +9,26 @@ interface TimelineEntry {
   content: ReactNode;
 }
 
+function TimelineHeader({ item, titleClassName }: { item: TimelineEntry; titleClassName: string }) {
+  return (
+    <>
+      <h3 className={titleClassName + " font-bold text-neutral-300 dark:text-neutral-300"}>
+        {item.title}
+      </h3>
+      {item.subtitle && (
+        <h4 className="text-neutral-700 dark:text-neutral-400 text-xl font-bold">
+          {item.subtitle}
+        </h4>
+      )}
+      {item.description && (
+        <h5 className="text-neutral-700 dark:text-neutral-500 text-sm italic">
+          {item.description}
+        </h5>
+      )}
+    </>
+  );
+}
+
 export const Timeline = ({ data }: { data: TimelineEntry[] }) => {
   const ref = useRef<HTMLDivElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -39,37 +59,13 @@ export const Timeline = ({ data }: { data: TimelineEntry[] }) => {
                 <div className="h-4 w-4 rounded-full bg-neutral-200 dark:bg-neutral-800 border border-neutral-300 dark:border-neutral-700 p-2" />
               </div>
               <div className="hidden md:block md:pl-20 ">
-                <h3 className="text-xl md:text-3xl font-bold text-neutral-300 dark:text-neutral-300">
-                  {item.title}
-                </h3>
-                {item.subtitle && (
-                  <h4 className="text-neutral-700 dark:text-neutral-400 text-xl font-bold">
-                    {item.subtitle}
-                  </h4>
-                )}
-                {item.description && (
-                  <h5 className="text-neutral-700 dark:text-neutral-500 text-sm italic">
-                    {item.description}
-                  </h5>
-                )}
+                <TimelineHeader item={item} titleClassName="text-xl md:text-3xl" />
               </div>
             </div>
 
             <div className="relative pl-20 pr-4 md:pl-4 w-full">
               <div className="md:hidden block mb-4">
-                <h3 className="text-3xl text-left font-bold text-neutral-300 dark:text-neutral-300">
-                  {item.title}
-                </h3>
-                {item.subtitle && (
-                  <h4 className="text-neutral-700 dark:text-neutral-400 text-xl font-bold">
-                    {item.subtitle}
-                  </h4>
-                )}
-                {item.description && (
-                  <h5 className="text-neutral-700 dark:text-neutral-500 text-sm italic">
-                    {item.description}
-                  </h5>
-                )}
+                <TimelineHeader item={item} titleClassName="text-3xl text-left" />
               </div>
               {item.content}{" "}
             </div>

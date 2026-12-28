@@ -189,7 +189,6 @@ export class SupportController {
     readonly path: string;
     readonly body?: unknown;
     readonly schema: z.ZodType<T>;
-    readonly token?: string;
   }): Promise<T> {
     const controller = new AbortController();
     this.requests.add(controller);
@@ -199,7 +198,7 @@ export class SupportController {
           ...input,
           apiUrl: this.options.apiUrl,
           product: this.options.product,
-          token: input.token ?? this.session?.token,
+          token: this.session?.token,
           signal,
           transport: this.options.transport ?? fetch,
         })
@@ -220,7 +219,6 @@ export class SupportController {
       );
     } catch {
       if (this.current(epoch)) {
-        this.retryAction = () => this.start();
         this.change({ phase: "storageError", error: "storage" });
       }
       return;
@@ -674,7 +672,6 @@ export class SupportController {
                 this.changeFile({ key: input.key, file: { ...file, reservation: undefined } });
               throw new Error("Support attachment failed");
             }
-            if (controller.signal.aborted) throw new SupportCancelledError();
             this.changeFile({ key: input.key, file: { ...file, reservation, uploaded: true } });
           });
         } catch {

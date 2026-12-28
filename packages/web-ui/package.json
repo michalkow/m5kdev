@@ -57,18 +57,14 @@
     "clsx": "catalog:",
     "cobe": "catalog:",
     "dayjs": "catalog:",
-    "chart.js": "catalog:",
     "luxon": "catalog:",
-    "dicons": "catalog:",
     "@internationalized/date": "catalog:",
     "framer-motion": "catalog:",
     "lucide-react": "catalog:",
     "motion": "catalog:",
     "next-themes": "catalog:",
     "ogl": "catalog:",
-    "posthog-js": "catalog:",
     "react-big-calendar": "catalog:",
-    "react-chartjs-2": "catalog:",
     "react-dropzone": "catalog:",
     "react-easy-crop": "catalog:",
     "react-hook-form": "catalog:",
@@ -77,7 +73,6 @@
     "react-router": "catalog:",
     "sonner": "catalog:",
     "tailwind-merge": "catalog:",
-    "tailwindcss-animate": "catalog:",
     "@tanstack/react-query": "catalog:",
     "@trpc/tanstack-react-query": "catalog:"
   },
@@ -229,16 +224,6 @@
       "require": {
         "types": "./dist/src/modules/notification/components/*.d.ts",
         "default": "./dist/src/modules/notification/components/*.js"
-      }
-    },
-    "./modules/charts/components/*": {
-      "import": {
-        "types": "./dist/src/modules/charts/components/*.d.mts",
-        "default": "./dist/src/modules/charts/components/*.mjs"
-      },
-      "require": {
-        "types": "./dist/src/modules/charts/components/*.d.ts",
-        "default": "./dist/src/modules/charts/components/*.js"
       }
     },
     "./modules/table/components/*": {

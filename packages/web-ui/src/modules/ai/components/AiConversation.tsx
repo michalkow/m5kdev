@@ -46,8 +46,7 @@ function AiConversationRoot({
 
 function messageText(message: { parts: ReadonlyArray<{ type: string; text?: string }> }): string {
   return message.parts
-    .filter((part) => part.type === "text" && typeof part.text === "string")
-    .map((part) => part.text ?? "")
+    .map((part) => (part.type === "text" && typeof part.text === "string" ? part.text : ""))
     .join("");
 }
 

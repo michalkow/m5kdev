@@ -20,22 +20,8 @@ export const FloatingNav = ({
   const [visible, setVisible] = useState(true);
 
   useMotionValueEvent(scrollYProgress, "change", (current) => {
-    // Check if current is not undefined and is a number
-    if (typeof current === "number") {
-      const direction = current! - scrollYProgress.getPrevious()!;
-
-      if (scrollYProgress.get() < 0.05) {
-        setVisible(false);
-      } else {
-        if (direction < 0) {
-          setVisible(true);
-        } else if (current === 1) {
-          setVisible(true);
-        } else {
-          setVisible(false);
-        }
-      }
-    }
+    const previous = scrollYProgress.getPrevious() ?? current;
+    setVisible(current >= 0.05 && (current < previous || current === 1));
   });
 
   return (

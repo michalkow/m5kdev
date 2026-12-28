@@ -67,7 +67,6 @@ export function AuthUtilityPreferencesEditor<S extends z.ZodObject<z.ZodRawShape
     event.preventDefault();
     const formData = new FormData(event.currentTarget);
 
-    const keys = Object.keys(controls) as Array<keyof typeof controls>;
     const raw: Record<string, unknown> = {};
     for (const key of keys) {
       const control = controls[key];

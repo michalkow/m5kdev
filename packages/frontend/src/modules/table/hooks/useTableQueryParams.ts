@@ -9,20 +9,12 @@ export const useTableQueryParams = (): QueryParamsState => {
   const [page, setPage] = useState(1);
   const [limit, setLimit] = useState(10);
   const [qRaw, setQRaw] = useState<string | null>(null);
-  const [filters, setFiltersRaw] = useState<QueryFilters>([]);
+  const [filters, setFilters] = useState<QueryFilters>([]);
   const [granularity, setGranularity] = useState<Granularity>("daily");
-  const [grouping, setGroupingRaw] = useState<GroupingState>([]);
-
-  const setFilters = useCallback((next: QueryFilters) => {
-    setFiltersRaw(next);
-  }, []);
+  const [grouping, setGrouping] = useState<GroupingState>([]);
 
   const setQ = useCallback((value: string | null) => {
     setQRaw(value === "" || value == null ? null : value);
-  }, []);
-
-  const setGrouping = useCallback((updater: Updater<GroupingState>) => {
-    setGroupingRaw((current) => (typeof updater === "function" ? updater(current) : updater));
   }, []);
 
   const sorting = useMemo(() => {
@@ -37,11 +29,7 @@ export const useTableQueryParams = (): QueryParamsState => {
 
   const setSorting = useCallback(
     (updater: Updater<SortingState>) => {
-      const currentSorting: SortingState = sort
-        ? [{ id: sort, desc: (order ?? "asc") === "desc" }]
-        : [];
-
-      const next = typeof updater === "function" ? updater(currentSorting) : updater;
+      const next = typeof updater === "function" ? updater(sorting) : updater;
       const first = next[0];
 
       if (!first || !first.id) {
@@ -53,7 +41,7 @@ export const useTableQueryParams = (): QueryParamsState => {
       setSort(first.id);
       setOrder(first.desc ? "desc" : "asc");
     },
-    [sort, order]
+    [sorting]
   );
 
   const setPagination = useCallback(
@@ -91,7 +79,6 @@ export const useTableQueryParams = (): QueryParamsState => {
       qRaw,
       setQ,
       filters,
-      setFilters,
       granularity,
       sort,
       order,
@@ -102,7 +89,6 @@ export const useTableQueryParams = (): QueryParamsState => {
       setPagination,
       pagination,
       grouping,
-      setGrouping,
     ]
   );
 };

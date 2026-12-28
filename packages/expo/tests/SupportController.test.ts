@@ -2,51 +2,7 @@ import {
   type SupportAttachment,
   SupportController,
 } from "../src/modules/support/support.controller";
-
-const now = "2026-12-01T10:00:00.000Z";
-const record = {
-  id: "case-one",
-  userId: null,
-  guestId: "guest-one",
-  requesterName: "Sam",
-  requesterEmail: "sam@example.test",
-  experienceId: "nospoilers",
-  subject: "",
-  uiLocale: "en",
-  supportLocale: null,
-  detectedLocale: null,
-  status: "open",
-  handling: "human",
-  waitingOn: "support",
-  version: 1,
-  cycle: 1,
-  lastSequence: 1,
-  unreadCount: 0,
-  createdAt: now,
-  updatedAt: now,
-};
-const message = {
-  id: "msg-one",
-  caseId: "case-one",
-  sequence: 1,
-  authorKind: "user",
-  body: "Inventory help",
-  publishedBody: null,
-  publishedAt: now,
-  redactedAt: null,
-  attachmentIds: [],
-  citations: [],
-  source: "mobile",
-  acceptedAt: now,
-};
-const transcript = {
-  case: record,
-  messages: [message],
-  cursor: "cursor-one",
-  hasOlder: false,
-  feedback: { eligible: false, cycle: 1, score: null, handledBy: null },
-};
-const session = { token: "private-token", expiresAt: "2099-12-01T10:00:00.000Z" };
+import { message, now, record, session, transcript } from "./support.fixtures";
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -133,12 +89,33 @@ function fixture(
   };
   return { create, calls, storage };
 }
-const tick = async () => {
-  for (let i = 0; i < 30; i++) await Promise.resolve();
-};
+
+function gate<T>() {
+  const entered = deferred<void>();
+  const result = deferred<T>();
+  return {
+    entered: entered.promise,
+    wait: () => {
+      entered.resolve();
+      return result.promise;
+    },
+    release: result.resolve,
+  };
+}
+
+function waitForState(controller: SupportController, ready: () => boolean) {
+  return new Promise<void>((resolve) => {
+    const unsubscribe = controller.subscribe(() => {
+      if (!ready()) return;
+      unsubscribe();
+      resolve();
+    });
+  });
+}
+
 test("same-key controllers serialize session creation and reuse its persisted credential", async () => {
-  const gate = deferred<void>();
-  const h = fixture({ write: () => gate.promise });
+  const write = gate<void>();
+  const h = fixture({ write: write.wait });
   const first = h.create();
   const second = h.create();
   await Promise.all([first.start(), second.start()]);
@@ -146,28 +123,29 @@ test("same-key controllers serialize session creation and reuse its persisted cr
   second.setDraft("Second");
   const a = first.send();
   const b = second.send();
-  await tick();
+  await write.entered;
   expect(h.calls.filter((c) => c.path === "/sessions")).toHaveLength(1);
-  gate.resolve();
+  write.release();
   await Promise.all([a, b]);
   expect(h.storage.write).toHaveBeenCalledTimes(1);
   expect(h.calls.filter((c) => c.path === "/cases")).toHaveLength(2);
 });
 test("a remount waits for an old pending session write before reading storage", async () => {
-  const gate = deferred<void>();
-  const h = fixture({ write: () => gate.promise });
+  const write = gate<void>();
+  const h = fixture({ write: write.wait });
   const first = h.create();
   await first.start();
   first.setDraft("First");
   const a = first.send();
-  await tick();
+  await write.entered;
   first.dispose();
   const second = h.create();
   const started = second.start();
-  await tick();
   expect(h.storage.read).toHaveBeenCalledTimes(2); // initial read + bootstrap read, remount remains queued
-  gate.resolve();
+  write.release();
   await Promise.all([a, started]);
+  expect(h.storage.read).toHaveBeenCalledTimes(3);
+  expect(second.snapshot().view).toBe("list");
   second.newConversation();
   second.setDraft("Second");
   await second.send();
@@ -176,17 +154,18 @@ test("a remount waits for an old pending session write before reading storage", 
 });
 test("a custom transport that ignores abort still releases busy at the deadline and retains exact POST", async () => {
   jest.useFakeTimers();
+  const request = gate<never>();
   let block = true;
   const h = fixture({
     stored: session,
-    respond: (path) => (path === "/cases" && block ? new Promise(() => {}) : undefined),
+    respond: (path) => (path === "/cases" && block ? request.wait() : undefined),
   });
   const c = h.create();
   await c.start();
   c.newConversation();
   c.setDraft("Original");
   const sending = c.send();
-  await tick();
+  await request.entered;
   jest.advanceTimersByTime(20001);
   await sending;
   expect(c.snapshot().busy).toBe(false);
@@ -201,20 +180,22 @@ test("a custom transport that ignores abort still releases busy at the deadline 
   ]);
 });
 test("foreground resumes a case load whose transport ignored background cancellation", async () => {
+  const request = gate<never>();
   let block = true;
   const h = fixture({
     stored: session,
-    respond: (path) => (path === "/cases/case-one" && block ? new Promise(() => {}) : undefined),
+    respond: (path) => (path === "/cases/case-one" && block ? request.wait() : undefined),
   });
   const c = h.create();
   await c.start();
   const opening = c.open("case-one");
-  await tick();
+  await request.entered;
   c.setActive(false);
   await opening;
   block = false;
+  const loaded = waitForState(c, () => c.snapshot().transcript !== null);
   c.setActive(true);
-  await tick();
+  await loaded;
   expect(c.snapshot().transcript?.case.id).toBe("case-one");
 });
 test("a failed feedback detail keeps the old cursor so retry recovers feedback", async () => {
@@ -239,21 +220,20 @@ test("a failed feedback detail keeps the old cursor so retry recovers feedback",
   const c = h.create();
   await c.start();
   await c.open("case-one");
-  c.setActive(false);
-  c.setActive(true);
-  await tick();
+  await c.retry();
+  expect(c.snapshot().error).toBe("request");
   expect(c.snapshot().transcript?.cursor).toBe("cursor-one");
   await c.retry();
   expect(c.snapshot().transcript?.feedback.eligible).toBe(true);
 });
 test("a late feedback response cannot install a transcript after opening New", async () => {
-  const gate = deferred<unknown>();
+  const detail = gate<unknown>();
   let details = 0;
   const h = fixture({
     stored: session,
     respond: (path) =>
       path === "/cases/case-one" && ++details === 2
-        ? gate.promise
+        ? detail.wait()
         : path.includes("/changes?")
           ? {
               case: { ...record, status: "resolved" },
@@ -267,13 +247,12 @@ test("a late feedback response cannot install a transcript after opening New", a
   const c = h.create();
   await c.start();
   await c.open("case-one");
-  c.setActive(false);
-  c.setActive(true);
-  await tick();
+  const refreshing = c.retry();
+  await detail.entered;
   c.back();
   c.newConversation();
-  gate.resolve({ ...transcript, case: { ...record, status: "resolved" } });
-  await tick();
+  detail.release({ ...transcript, case: { ...record, status: "resolved" } });
+  await refreshing;
   expect(c.snapshot().selectedId).toBe(null);
   expect(c.snapshot().transcript).toBe(null);
 });
@@ -331,6 +310,7 @@ test("definitely expired PUTs renew only the failed reservation and preserve suc
 });
 test("an attachment reader that ignores abort cannot keep Send busy past its deadline", async () => {
   jest.useFakeTimers();
+  const read = gate<Blob>();
   const h = fixture({
     stored: session,
     files: [
@@ -338,7 +318,7 @@ test("an attachment reader that ignores abort cannot keep Send busy past its dea
         originalName: "log.txt",
         contentType: "text/plain",
         sizeBytes: 3,
-        read: () => new Promise(() => {}),
+        read: read.wait,
       },
     ],
     respond: (path) =>
@@ -351,7 +331,7 @@ test("an attachment reader that ignores abort cannot keep Send busy past its dea
   await c.open("case-one");
   await c.pickFiles();
   const sending = c.send();
-  await tick();
+  await read.entered;
   jest.advanceTimersByTime(20001);
   await sending;
   expect(c.snapshot().busy).toBe(false);

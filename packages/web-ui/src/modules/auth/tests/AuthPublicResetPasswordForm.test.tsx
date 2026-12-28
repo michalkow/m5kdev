@@ -2,7 +2,6 @@ import { AppConfigProvider } from "@m5kdev/frontend/modules/app/components/AppCo
 import { authClient } from "@m5kdev/frontend/modules/auth/auth.lib";
 import type { FormEvent, ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { MemoryRouter } from "react-router";
 import { toast } from "sonner";
 import { AuthPublicResetPasswordForm } from "../components/AuthPublicResetPasswordForm";
 
@@ -25,14 +24,13 @@ jest.mock(
 );
 jest.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 jest.mock("sonner", () => ({ toast: { success: jest.fn(), error: jest.fn() } }));
-jest.mock(
-  "nuqs",
-  () => ({
-    parseAsString: {},
-    useQueryStates: () => [{ token: "reset-token", experienceFlow: "signed-continuation" }],
-  }),
-  { virtual: true }
-);
+jest.mock("nuqs", () => ({
+  parseAsString: {},
+  useQueryStates: (parsers: object) => {
+    const params = new URLSearchParams("token=reset-token&experienceFlow=signed-continuation");
+    return [Object.fromEntries(Object.keys(parsers).map((key) => [key, params.get(key)]))];
+  },
+}));
 jest.mock("@m5kdev/frontend/modules/auth/auth.lib", () => {
   const authClient = { resetPassword: jest.fn() };
   return { authClient, getAuthClient: () => authClient };
@@ -47,20 +45,13 @@ async function submit() {
         serverUrl: "https://horeka.example.test",
       }}
     >
-      <MemoryRouter
-        initialEntries={["/reset-password?token=reset-token&experienceFlow=signed-continuation"]}
-      >
-        <AuthPublicResetPasswordForm />
-      </MemoryRouter>
+      <AuthPublicResetPasswordForm />
     </AppConfigProvider>
   );
-  const formData = jest.spyOn(globalThis, "FormData").mockImplementation(
-    () =>
-      new Map([
-        ["reset-password-new", "Changed-Password-456"],
-        ["reset-password-confirm", "Changed-Password-456"],
-      ]) as unknown as FormData
-  );
+  const fields = new FormData();
+  fields.set("reset-password-new", "Changed-Password-456");
+  fields.set("reset-password-confirm", "Changed-Password-456");
+  const formData = jest.spyOn(globalThis, "FormData").mockImplementation(() => fields);
   try {
     await mockSubmit({ preventDefault() {}, currentTarget: {} } as FormEvent<HTMLFormElement>);
     await new Promise((resolve) => setImmediate(resolve));
@@ -71,7 +62,7 @@ async function submit() {
 
 describe("password recovery form transport", () => {
   it.each(["PASSWORD_TOO_SHORT", "PASSWORD_TOO_LONG", "PASSWORD_COMPROMISED", undefined])(
-    "keeps a rejected password or unrelated HTTP400 on the form (%s)",
+    "reports a rejected password or unrelated HTTP 400 as a reset error (%s)",
     async (code) => {
       jest.mocked(authClient.resetPassword).mockResolvedValue({
         data: null,

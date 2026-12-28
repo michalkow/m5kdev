@@ -1,4 +1,11 @@
-import { getOrCreateAiChat, setConversationHasMemory } from "../hooks/useAiChat";
+/** @jest-environment jsdom */
+
+import { useChat } from "@ai-sdk/react";
+import { act, createElement } from "react";
+import { createRoot } from "react-dom/client";
+import { AppConfigContext } from "../../app/components/AppConfigProvider";
+import * as hydration from "../hooks/hydrateConversation";
+import { getOrCreateAiChat, setConversationHasMemory, useAiChat } from "../hooks/useAiChat";
 
 interface TransportInit {
   readonly api: string;
@@ -9,13 +16,11 @@ interface TransportInit {
 }
 
 class MockChat {
+  messages: unknown[] = [];
   constructor(public readonly init: { transport: { init: TransportInit } }) {}
 }
 
 jest.mock("@ai-sdk/react", () => ({
-  Chat: class Chat {
-    constructor(public readonly init: { transport: { init: TransportInit } }) {}
-  },
   useChat: jest.fn(),
 }));
 
@@ -29,20 +34,62 @@ jest.mock("ai", () => ({
   },
 }));
 
-jest.mock("../hooks/hydrateConversation", () => ({
-  hydrateConversation: jest.fn(),
-}));
-
 function asMockChat(chat: unknown): MockChat {
   if (chat instanceof MockChat) return chat;
-  if (typeof chat === "object" && chat !== null && "init" in chat) {
-    return chat as MockChat;
-  }
   throw new Error("expected a Chat with transport init");
 }
 
+it("reuses the hydrated Chat after unmounting and remounting the conversation", async () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  const hydrate = jest.spyOn(hydration, "hydrateConversation").mockResolvedValue({
+    messages: [{ id: "saved", role: "user", parts: [{ type: "text", text: "Hello" }] }],
+    memory: true,
+  });
+  const serverUrl = "http://server.test";
+  function Conversation() {
+    useAiChat({ agentId: "writer", threadId: "thread-persist" });
+    return null;
+  }
+  async function mount() {
+    jest.mocked(useChat).mockClear();
+    const root = createRoot(document.createElement("div"));
+    try {
+      await act(async () => {
+        root.render(
+          createElement(
+            AppConfigContext.Provider,
+            {
+              value: { appName: "Chat", appUrl: serverUrl, serverUrl },
+            },
+            createElement(Conversation)
+          )
+        );
+      });
+      const options = jest.mocked(useChat).mock.calls.at(-1)?.[0];
+      return asMockChat(options && "chat" in options ? options.chat : undefined);
+    } finally {
+      await act(async () => root.unmount());
+    }
+  }
+
+  try {
+    const first = await mount();
+    expect(first.messages).toEqual([expect.objectContaining({ id: "saved" })]);
+    expect(await mount()).toBe(first);
+    expect(hydrate).toHaveBeenCalledTimes(1);
+  } finally {
+    hydrate.mockRestore();
+  }
+});
+
 describe("getOrCreateAiChat", () => {
-  it("reuses one Chat for the same agentId and threadId after another mount", () => {
+  const history = [
+    { id: "1", role: "user", parts: [{ type: "text", text: "Hi" }] },
+    { id: "2", role: "assistant", parts: [{ type: "text", text: "Hello" }] },
+    { id: "3", role: "user", parts: [{ type: "text", text: "More" }] },
+  ];
+
+  it("reuses the cached Chat for the same server, agent and thread", () => {
     const first = getOrCreateAiChat({
       serverUrl: "http://server.test",
       agentId: "writer",
@@ -57,22 +104,6 @@ describe("getOrCreateAiChat", () => {
     expect(second).toBe(first);
   });
 
-  it("does not evict the Chat when the last mount goes away", () => {
-    const created = getOrCreateAiChat({
-      serverUrl: "http://server.test",
-      agentId: "writer",
-      threadId: "thread-persist",
-    });
-
-    const afterUnmount = getOrCreateAiChat({
-      serverUrl: "http://server.test",
-      agentId: "writer",
-      threadId: "thread-persist",
-    });
-
-    expect(afterUnmount).toBe(created);
-  });
-
   it("sends the full in-memory history on POST", () => {
     const chat = asMockChat(
       getOrCreateAiChat({
@@ -81,14 +112,9 @@ describe("getOrCreateAiChat", () => {
         threadId: "thread-history",
       })
     );
-    const history = [
-      { id: "1", role: "user", parts: [{ type: "text", text: "Hi" }] },
-      { id: "2", role: "assistant", parts: [{ type: "text", text: "Hello" }] },
-      { id: "3", role: "user", parts: [{ type: "text", text: "More" }] },
-    ];
     const prepared = chat.init.transport.init.prepareSendMessagesRequest?.({
       messages: history,
-      body: { threadId: "thread-history" },
+      body: chat.init.transport.init.body,
     });
 
     expect(chat.init.transport.init.api).toBe("http://server.test/ai/chat/writer");
@@ -112,14 +138,9 @@ describe("getOrCreateAiChat", () => {
         threadId: "thread-memory",
       })
     );
-    const history = [
-      { id: "1", role: "user" as const, parts: [{ type: "text" as const, text: "Hi" }] },
-      { id: "2", role: "assistant" as const, parts: [{ type: "text" as const, text: "Hello" }] },
-      { id: "3", role: "user" as const, parts: [{ type: "text" as const, text: "More" }] },
-    ];
     const prepared = chat.init.transport.init.prepareSendMessagesRequest?.({
       messages: history,
-      body: { threadId: "thread-memory" },
+      body: chat.init.transport.init.body,
     });
 
     const otherServer = asMockChat(
@@ -132,7 +153,7 @@ describe("getOrCreateAiChat", () => {
     expect(
       otherServer.init.transport.init.prepareSendMessagesRequest?.({
         messages: history,
-        body: { threadId: "thread-memory" },
+        body: otherServer.init.transport.init.body,
       }).body
     ).toEqual({ threadId: "thread-memory", messages: history });
 

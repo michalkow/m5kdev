@@ -4,9 +4,9 @@ import {
   supportInactivityDaysSchema,
 } from "@m5kdev/commons/modules/support/support.schema";
 import type { useSupport } from "@m5kdev/frontend/modules/support/hooks/useSupport";
-import { useSupportSettingsEditor } from "@m5kdev/frontend/modules/support/hooks/useSupportSettingsEditor";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
+import { SettingsConflict, type SettingsFormProps, SettingsRevision } from "../SettingsRevision";
 import { SupportCalendarSettings } from "./SupportCalendarSettings";
 
 type State = ReturnType<typeof useSupport>;
@@ -20,50 +20,11 @@ const limits = [
   "timeoutMs",
 ] as const;
 export function SupportSettings({ state }: { state: State }) {
-  const [reset, setReset] = useState<{
-    generation: number;
-    snapshot?: NonNullable<State["settings"]>;
-    draft?: NonNullable<State["settings"]>;
-  }>({ generation: 0 });
-  return (
-    <SupportSettingsForm
-      key={reset.generation}
-      state={state}
-      initialSettings={reset.snapshot}
-      initialDraft={reset.draft}
-      onDiscard={(snapshot, draft) =>
-        setReset((current) => ({ generation: current.generation + 1, snapshot, draft }))
-      }
-    />
-  );
+  return <SettingsRevision state={state} form={SupportSettingsForm} />;
 }
 
-function SupportSettingsForm({
-  state,
-  initialSettings,
-  initialDraft,
-  onDiscard,
-}: {
-  state: State;
-  initialSettings?: NonNullable<State["settings"]>;
-  initialDraft?: NonNullable<State["settings"]>;
-  onDiscard: (
-    snapshot: NonNullable<State["settings"]>,
-    draft?: NonNullable<State["settings"]>
-  ) => void;
-}) {
+function SupportSettingsForm({ state, editor, onReset }: SettingsFormProps) {
   const { t } = useTranslation("web-ui");
-  const editor = useSupportSettingsEditor(
-    initialSettings
-      ? {
-          ...initialSettings,
-          workingLocale: state.settings?.workingLocale ?? initialSettings.workingLocale,
-        }
-      : state.settings,
-    state.saveSettings,
-    state.refreshSettings,
-    initialDraft
-  );
   const settings = editor.draftSettings;
   if (!settings)
     return state.isSettingsLoading ? (
@@ -96,13 +57,11 @@ function SupportSettingsForm({
   };
   const submit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    const data = new FormData(event.currentTarget);
-
-    try {
-      await editor.saveGeneral(readGeneral(data));
-    } catch {
-      /* The query hook exposes the mutation error. */
-    }
+    await editor.saveGeneral(readGeneral(new FormData(event.currentTarget)));
+  };
+  const edit = (event: React.SyntheticEvent<HTMLDivElement>) => {
+    const form = event.currentTarget.querySelector("form");
+    if (form) editor.editGeneral(readGeneral(new FormData(form)));
   };
   return (
     <section className="rounded-2xl border border-border bg-surface p-4">
@@ -110,16 +69,7 @@ function SupportSettingsForm({
       <p className="my-2 text-xs text-muted">
         {t("support.settings.appLocales", { locales: settings.locales.join(", ") })}
       </p>
-      <div
-        onInput={(event) => {
-          const form = event.currentTarget.querySelector("form");
-          if (form) editor.editGeneral(readGeneral(new FormData(form)));
-        }}
-        onChange={(event) => {
-          const form = event.currentTarget.querySelector("form");
-          if (form) editor.editGeneral(readGeneral(new FormData(form)));
-        }}
-      >
+      <div onInput={edit} onChange={edit}>
         <Form onSubmit={submit} className="grid gap-3">
           <fieldset disabled={editor.reconciliation !== "editing"} className="contents">
             <fieldset>
@@ -225,6 +175,7 @@ function SupportSettingsForm({
         <label className="grid gap-1 text-sm font-medium">
           {t("support.settings.working")}
           <select
+            key={settings.workingLocale}
             className="rounded-lg border border-border bg-surface p-2"
             name="locale"
             defaultValue={settings.workingLocale}
@@ -238,43 +189,9 @@ function SupportSettingsForm({
           {t("support.save")}
         </Button>
       </Form>
-      {editor.error && <p role="alert">{editor.error}</p>}
-      {editor.reconciliation === "conflict" && (
-        <section className="my-3 grid gap-2" role="status">
-          <p>{t("support.settings.conflict")}</p>
-          <Button
-            isDisabled={editor.isSaving}
-            isPending={editor.isSaving}
-            onPress={() => {
-              void editor.refresh();
-            }}
-          >
-            {t("support.settings.loadCurrent")}
-          </Button>
-        </section>
-      )}
-      {editor.reconciliation === "review" && (
-        <section className="my-3 grid gap-2">
-          <p>{t("support.settings.review")}</p>
-          <SupportSavedSettings settings={editor.accepted ?? settings} />
-          <div className="flex gap-2">
-            <Button
-              onPress={() => {
-                if (editor.accepted) onDiscard(editor.accepted, editor.getDraftSettings());
-              }}
-            >
-              {t("support.settings.keepEdits")}
-            </Button>
-            <Button
-              onPress={() => {
-                if (editor.accepted) onDiscard(editor.accepted);
-              }}
-            >
-              {t("support.settings.discardEdits")}
-            </Button>
-          </div>
-        </section>
-      )}
+      <SettingsConflict editor={editor} onReset={onReset}>
+        <SupportSavedSettings settings={editor.accepted ?? settings} />
+      </SettingsConflict>
       <SupportCalendarSettings state={state} editor={editor} />
       <section className="mt-3 grid gap-2" aria-label={t("support.documentation.title")}>
         <TextField name="manifest">

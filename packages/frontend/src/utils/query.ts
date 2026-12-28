@@ -10,15 +10,12 @@ class QueryCache {
       const target = accessor ? (data as any)[accessor] : (data as T[]);
       if (!Array.isArray(target)) return data;
       const modified = target.map((item: T) => {
-        const isMatch = Array.isArray(element)
-          ? element.findIndex((el) => el[key] === item[key]) > -1
-          : element[key] === item[key];
-        return isMatch
-          ? {
-              ...item,
-              ...(Array.isArray(element) ? element.find((el) => el[key] === item[key]) : element),
-            }
-          : item;
+        const patch = Array.isArray(element)
+          ? element.find((el) => el[key] === item[key])
+          : element[key] === item[key]
+            ? element
+            : undefined;
+        return patch === undefined ? item : { ...item, ...patch };
       });
 
       return accessor ? ({ ...data, [accessor]: modified } as D) : (modified as unknown as D);

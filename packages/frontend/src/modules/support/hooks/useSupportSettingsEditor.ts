@@ -30,6 +30,21 @@ export function useSupportSettingsEditor(
   // Background refetches must not advance the revision underneath native form
   // values. Only an accepted save or explicit reconciliation advances it.
 
+  const rebaseDrafts = (previous: Settings, saved: Settings) => {
+    if (drafts.current.general)
+      drafts.current.general = rebaseGeneral(
+        generalSettings(previous),
+        drafts.current.general,
+        generalSettings(saved)
+      );
+    if (drafts.current.calendar !== undefined)
+      drafts.current.calendar = rebaseCalendar(
+        previous.calendar,
+        drafts.current.calendar,
+        saved.calendar
+      );
+  };
+
   const submit = async (patch: General | { calendar: Input["calendar"] }) => {
     const current = accepted.current;
     if (!current || busy.current || reconciliation !== "editing") return false;
@@ -45,18 +60,7 @@ export function useSupportSettingsEditor(
         drafts.current.calendar = undefined;
       if (!("calendar" in patch) && drafts.current.general === patch)
         drafts.current.general = undefined;
-      if (drafts.current.general)
-        drafts.current.general = rebaseGeneral(
-          generalSettings(current),
-          drafts.current.general,
-          generalSettings(saved)
-        );
-      if (drafts.current.calendar !== undefined)
-        drafts.current.calendar = rebaseCalendar(
-          current.calendar,
-          drafts.current.calendar,
-          saved.calendar
-        );
+      rebaseDrafts(current, saved);
       return true;
     } catch (failure) {
       if (
@@ -105,18 +109,7 @@ export function useSupportSettingsEditor(
         const latest = await refresh();
         if (!latest) return false;
         const previous = accepted.current;
-        if (previous && drafts.current.general)
-          drafts.current.general = rebaseGeneral(
-            generalSettings(previous),
-            drafts.current.general,
-            generalSettings(latest)
-          );
-        if (previous && drafts.current.calendar !== undefined)
-          drafts.current.calendar = rebaseCalendar(
-            previous.calendar,
-            drafts.current.calendar,
-            latest.calendar
-          );
+        if (previous) rebaseDrafts(previous, latest);
         accepted.current = latest;
         setReconciliation("review");
         return true;

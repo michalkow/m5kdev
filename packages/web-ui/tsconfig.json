@@ -10,7 +10,7 @@
     "noEmit": false,
     "allowImportingTsExtensions": false
   },
-  "include": ["src", ".storybook"],
+  "include": ["src", ".storybook/**/*.ts", ".storybook/**/*.tsx", "translations/**/*.json"],
   "exclude": [
     "out-tsc",
     "dist",

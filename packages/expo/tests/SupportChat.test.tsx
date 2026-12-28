@@ -1,51 +1,8 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { SupportChat } from "../src/modules/support/components/SupportChat";
+import { message, now, record, session, transcript } from "./support.fixtures";
 
-const now = "2026-12-01T10:00:00.000Z";
-const record = {
-  id: "case-one",
-  userId: null,
-  guestId: "guest-one",
-  requesterName: "Sam",
-  requesterEmail: "sam@example.test",
-  experienceId: "nospoilers",
-  subject: "",
-  uiLocale: "en",
-  supportLocale: null,
-  detectedLocale: null,
-  status: "open",
-  handling: "human",
-  waitingOn: "support",
-  version: 1,
-  cycle: 1,
-  lastSequence: 1,
-  unreadCount: 0,
-  createdAt: now,
-  updatedAt: now,
-};
-const message = {
-  id: "msg-one",
-  caseId: "case-one",
-  sequence: 1,
-  authorKind: "user",
-  body: "Inventory help",
-  publishedBody: null,
-  publishedAt: now,
-  redactedAt: null,
-  attachmentIds: [],
-  citations: [],
-  source: "mobile",
-  acceptedAt: now,
-};
-const transcript = {
-  case: record,
-  messages: [message],
-  cursor: "cursor-one",
-  hasOlder: false,
-  feedback: { eligible: false, cycle: 1, score: null, handledBy: null },
-};
-const session = { token: "private-token", expiresAt: "2099-12-01T10:00:00.000Z" };
 let root: Root;
 let element: HTMLDivElement;
 beforeEach(() => {
@@ -343,10 +300,12 @@ test("recovers published replies and redactions through changes and acknowledges
         : path.includes("/changes?")
           ? {
               case: { ...record, lastSequence: 2, unreadCount: 1 },
-              messages: [reply],
+              messages: path.includes("cursor=cursor-two")
+                ? [{ ...reply, redactedAt: now, body: "" }]
+                : [reply],
               changes: [],
               hasMore: false,
-              cursor: "cursor-two",
+              cursor: path.includes("cursor=cursor-two") ? "cursor-three" : "cursor-two",
             }
           : path.endsWith("/read")
             ? { sequence: 2 }
@@ -364,6 +323,9 @@ test("recovers published replies and redactions through changes and acknowledges
   ).toEqual({ throughSequence: 2, messageIds: ["reply-one"] });
   await act(async () => showMessages(["reply-one"]));
   expect(h.calls.filter((value) => value.path.endsWith("/read"))).toHaveLength(1);
+  await act(async () => jest.advanceTimersByTime(5000));
+  expect(element.textContent).not.toContain("Choose your warehouse");
+  expect(element.textContent).toContain("Message removed");
 });
 
 test("opens safe guide links and originals, shows tombstones, and rates a resolved exchange", async () => {
@@ -403,11 +365,19 @@ test("opens safe guide links and originals, shows tombstones, and rates a resolv
   await click("Inventory help");
   expect(element.textContent).not.toContain("Never display removed text");
   expect(element.textContent).toContain("Message removed");
+  const guides = () =>
+    [...element.querySelectorAll("button")].filter((value) => value.textContent === "Read guide");
+  expect(guides()).toHaveLength(0);
   await click("Counting guide");
   expect(Linking.openURL).toHaveBeenCalledWith("https://help.test/nospoilers/counting/");
   await click("Show original");
   expect(element.textContent).toContain("Original wording");
-  expect(element.textContent).not.toContain("javascript:");
+  expect(guides()).toHaveLength(1);
+  await click("Read guide");
+  expect(Linking.openURL).toHaveBeenCalledTimes(2);
+  expect(Linking.openURL).toHaveBeenLastCalledWith("https://help.test/nospoilers/counting/");
+  await click("Show translation");
+  expect(guides()).toHaveLength(0);
   await act(async () => {
     element.querySelector<HTMLButtonElement>('[aria-label="Happy"]')?.click();
   });
@@ -832,9 +802,11 @@ test("explicit new history discards receipts left by an expired read and acknowl
   const { showMessages } = await import("./native");
   await act(async () => showMessages(["old-acknowledged"]));
   await act(async () => showMessages(["old-pending"]));
+  expect(element.querySelector('[role="alert"]')?.textContent).toContain("Chat access has expired");
   expect(element.textContent).toContain("Start a new history");
   expect(h.calls.filter((call) => call.path.endsWith("/read"))).toHaveLength(2);
   await click("Start a new history");
+  expect(element.querySelector('[role="alert"]')).toBeNull();
   await type("New question");
   await click("Send");
   expect(element.textContent).toContain("New support reply");
@@ -890,6 +862,24 @@ test("keeps a bare URL citation tappable and synchronizes AppState after subscri
 });
 
 test("keeps human requests disabled for restored human Cases", async () => {
+  const h = harness({
+    stored: session,
+    respond: (path) =>
+      path.startsWith("/cases?")
+        ? { items: [{ ...record, preview: "Inventory help" }], cursor: null }
+        : undefined,
+  });
+  await act(async () => root.render(<SupportChat {...h.props} />));
+  await click("Inventory help");
+  expect(h.calls.map(({ path }) => path)).toEqual([
+    "/cases?limit=30",
+    "/availability",
+    "/cases/case-one",
+  ]);
+  expect(button("Talk to a person").disabled).toBe(true);
+});
+
+test("keeps human requests disabled for newly created human Cases", async () => {
   const h = harness();
   await act(async () => root.render(<SupportChat {...h.props} />));
   await type("Inventory help");

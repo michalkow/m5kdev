@@ -1,10 +1,12 @@
 import { useSession } from "@m5kdev/frontend/modules/auth/hooks/useSession";
 import { useUserOrganizations } from "@m5kdev/frontend/modules/auth/hooks/useUserOrganizations";
 import { BillingProvider } from "@m5kdev/frontend/modules/billing/components/BillingProvider";
+import { fromPartial } from "@total-typescript/shoehorn";
 import type { ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router";
 import { BillingPaywallProvider } from "../components/BillingPaywallProvider";
+import { EntitlementGate } from "../components/EntitlementGate";
 
 jest.mock("react-i18next", () => ({
   useTranslation: () => ({
@@ -15,30 +17,51 @@ jest.mock("react-i18next", () => ({
 jest.mock(
   "@m5kdev/frontend/modules/billing/components/BillingProvider",
   () => ({
-    BillingProvider: jest.fn(
-      ({
-        planPage,
-        children,
-        skipPlanCheck,
-      }: {
-        planPage: ReactNode;
-        children: ReactNode;
-        skipPlanCheck?: boolean;
-      }) => (skipPlanCheck ? children : planPage)
-    ),
+    BillingProvider: jest.fn(),
   }),
   { virtual: true }
 );
 
-jest.mock(
-  "@m5kdev/frontend/modules/billing/components/EntitlementProvider",
-  () => ({
-    EntitlementProvider: ({ children }: { children: ReactNode }) => (
-      <div data-entitlement-provider="true">{children}</div>
-    ),
+const mockStartPortal = jest.fn();
+let mockPressPortal: (() => void) | undefined;
+
+jest.mock("../hooks/useBillingActions", () => ({
+  useBillingActions: () => ({
+    canStart: true,
+    isPortalPending: false,
+    startPortal: mockStartPortal,
   }),
-  { virtual: true }
-);
+}));
+
+jest.mock("@m5kdev/frontend/modules/billing/components/EntitlementProvider", () => {
+  const { entitlementProviderContext: Context } = jest.requireActual<
+    typeof import("@m5kdev/frontend/modules/billing/components/EntitlementProvider")
+  >("@m5kdev/frontend/modules/billing/components/EntitlementProvider");
+  return {
+    EntitlementProvider: ({ children }: { children: ReactNode }) => (
+      <Context.Provider
+        value={{
+          organizationId: "org-unpaid",
+          isError: false,
+          isPending: false,
+          snapshot: {
+            organizationId: "org-unpaid",
+            allowed: [],
+            capabilities: {
+              "apps.knowledge": {
+                capability: "apps.knowledge",
+                allowed: false,
+                reason: "missing_capability",
+              },
+            },
+          },
+        }}
+      >
+        <div data-entitlement-provider="true">{children}</div>
+      </Context.Provider>
+    ),
+  };
+});
 
 jest.mock("@m5kdev/frontend/modules/auth/hooks/useSession", () => ({
   useSession: jest.fn(),
@@ -78,7 +101,8 @@ jest.mock(
     }
     Avatar.Image = () => null;
     Avatar.Fallback = ({ children }: { children?: ReactNode }) => <span>{children}</span>;
-    function Button({ children }: { children?: ReactNode }) {
+    function Button({ children, onPress }: { children?: ReactNode; onPress?: () => void }) {
+      if (children === "web-ui:billing.portal.addPaymentMethodCta") mockPressPortal = onPress;
       return <button type="button">{children}</button>;
     }
     return {
@@ -95,13 +119,13 @@ jest.mock(
   { virtual: true }
 );
 
-const mockedUseSession = useSession as unknown as jest.Mock;
-const mockedUseUserOrganizations = useUserOrganizations as unknown as jest.Mock;
-const mockedBillingProvider = BillingProvider as unknown as jest.Mock;
+const mockedBillingProvider = jest.mocked(BillingProvider);
 
 function stubSession(options: { role?: string; impersonatedBy?: string | null }): void {
-  mockedUseSession.mockReturnValue({
-    data: {
+  jest.mocked(useSession).mockReturnValue({
+    signOut: jest.fn(),
+    registerSession: jest.fn(),
+    data: fromPartial<NonNullable<ReturnType<typeof useSession>["data"]>>({
       user: {
         name: "Ada",
         email: "ada@example.com",
@@ -112,7 +136,7 @@ function stubSession(options: { role?: string; impersonatedBy?: string | null })
         activeOrganizationId: "org-unpaid",
         impersonatedBy: options.impersonatedBy ?? null,
       },
-    },
+    }),
     isLoading: false,
   });
 }
@@ -122,10 +146,12 @@ function stubOrganizations(count: 1 | 2): void {
     { id: "org-unpaid", name: "Unpaid Co", type: "workspace", logo: null },
     { id: "org-paid", name: "Paid Co", type: "workspace", logo: null },
   ].slice(0, count);
-  mockedUseUserOrganizations.mockReturnValue({
-    data: organizations,
-    isLoading: false,
-  });
+  jest.mocked(useUserOrganizations).mockReturnValue(
+    fromPartial<ReturnType<typeof useUserOrganizations>>({
+      data: organizations,
+      isLoading: false,
+    })
+  );
 }
 
 function renderPaywall(options?: { skipPlanCheck?: boolean }): string {
@@ -136,6 +162,9 @@ function renderPaywall(options?: { skipPlanCheck?: boolean }): string {
         planPage={<div>Plan page</div>}
       >
         <div>App shell</div>
+        <EntitlementGate capabilities={["apps.knowledge"]} denied={<div>Denied</div>}>
+          <div>Allowed despite skipPlanCheck</div>
+        </EntitlementGate>
       </BillingPaywallProvider>
     </MemoryRouter>
   );
@@ -143,18 +172,13 @@ function renderPaywall(options?: { skipPlanCheck?: boolean }): string {
 
 describe("BillingPaywallProvider", () => {
   beforeEach(() => {
-    mockedBillingProvider.mockImplementation(
-      ({
-        planPage,
-        children,
-        skipPlanCheck,
-      }: {
-        planPage: ReactNode;
-        children: ReactNode;
-        skipPlanCheck?: boolean;
-        paymentMethodPage?: ReactNode;
-      }) => (skipPlanCheck ? children : planPage)
-    );
+    mockStartPortal.mockClear();
+    mockPressPortal = undefined;
+    mockedBillingProvider
+      .mockReset()
+      .mockImplementation(({ planPage, children, skipPlanCheck }) =>
+        skipPlanCheck ? children : planPage
+      );
     stubSession({ role: "user" });
     stubOrganizations(2);
   });
@@ -165,15 +189,16 @@ describe("BillingPaywallProvider", () => {
     expect(markup).toContain("Unpaid Co");
     expect(markup).toContain("Paid Co");
     expect(markup).not.toContain("App shell");
+    expect(markup).not.toContain("data-entitlement-provider");
   });
 
   it("passes a Billing Portal payment-method page into BillingProvider", () => {
-    renderPaywall();
-    expect(mockedBillingProvider.mock.calls[0]?.[0]).toEqual(
-      expect.objectContaining({
-        paymentMethodPage: expect.anything(),
-      })
-    );
+    mockedBillingProvider.mockImplementationOnce(({ paymentMethodPage }) => paymentMethodPage);
+    const markup = renderPaywall();
+    expect(markup).toContain("web-ui:billing.portal.addPaymentMethodCta");
+    mockPressPortal?.();
+    expect(mockStartPortal).toHaveBeenCalledTimes(1);
+    expect(markup).not.toContain("Plan page");
   });
 
   it("hides Organization Select when the User has one Membership", () => {
@@ -189,22 +214,13 @@ describe("BillingPaywallProvider", () => {
     expect(markup).not.toContain("Plan page");
     expect(markup).not.toContain("Unpaid Co");
     expect(markup).not.toContain("/admin");
-  });
-
-  it("still wraps children in EntitlementProvider when skipPlanCheck is set", () => {
-    const markup = renderPaywall({ skipPlanCheck: true });
     expect(markup).toContain("data-entitlement-provider");
-    expect(markup).toContain("App shell");
-  });
-
-  it("does not mount EntitlementProvider on the unpaid Plan page", () => {
-    const markup = renderPaywall();
-    expect(markup).not.toContain("data-entitlement-provider");
-    expect(markup).toContain("Plan page");
+    expect(markup).toContain("Denied");
+    expect(markup).not.toContain("Allowed despite skipPlanCheck");
   });
 
   it("renders children without Plan-page chrome when BillingProvider would show the app", () => {
-    mockedBillingProvider.mockImplementation(({ children }: { children: ReactNode }) => children);
+    mockedBillingProvider.mockImplementation(({ children }) => children);
     stubSession({ role: "admin" });
     const markup = renderPaywall();
     expect(markup).toContain("App shell");

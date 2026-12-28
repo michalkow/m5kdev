@@ -1,48 +1,19 @@
 import { Button, Card, Input, Label, Modal, Spinner, Table } from "@heroui/react";
 import type { BackendTRPCRouter } from "@m5kdev/backend/types";
-import { useAppRoles } from "@m5kdev/frontend/modules/app/hooks/useAppRoles";
 import { useAppTRPC } from "@m5kdev/frontend/modules/app/hooks/useAppTrpc";
 import { useAuthClient } from "@m5kdev/frontend/modules/auth/hooks/useAuthClient";
+import { useOrganizationAccess } from "@m5kdev/frontend/modules/auth/hooks/useOrganizationAccess";
 import { useSession } from "@m5kdev/frontend/modules/auth/hooks/useSession";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowRightLeft, Plus, Settings2 } from "lucide-react";
-import { useCallback, useEffect, useId, useMemo, useState } from "react";
+import { useCallback, useEffect, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
-
-interface ChildOrganization {
-  id: string;
-  name: string;
-  slug: string | null;
-  parentId: string | null;
-  type: string | null;
-  logo: string | null;
-  metadata: Record<string, unknown> | null;
-  createdAt: Date | string;
-}
+import { OrganizationStateCard } from "../internal/OrganizationStateCard";
 
 export interface AuthOrganizationChildOrganizationsRouteProps {
   managerRoles?: string[];
   onInvalidateScopedQueries?: () => void | Promise<void>;
-}
-
-function OrganizationStateCard({ title, message }: { title: string; message: string }) {
-  return (
-    <div className="p-6">
-      <Card>
-        <Card.Header className="text-lg font-semibold">{title}</Card.Header>
-        <Card.Content>{message}</Card.Content>
-      </Card>
-    </div>
-  );
-}
-
-function safeStringify(value: unknown) {
-  try {
-    return JSON.stringify(value ?? {}, null, 2);
-  } catch {
-    return "{}";
-  }
 }
 
 function useChildOrganizationAccess({
@@ -51,19 +22,11 @@ function useChildOrganizationAccess({
 }: AuthOrganizationChildOrganizationsRouteProps) {
   const { data: session, registerSession } = useSession();
   const queryClient = useQueryClient();
-  const organizationRoles = useAppRoles("organization");
-
-  const activeOrganizationId = session?.session.activeOrganizationId ?? "";
-  const activeOrganizationRole =
-    (session?.session as { activeOrganizationRole?: string } | undefined)?.activeOrganizationRole ??
-    "";
+  const { activeOrganizationId, canManageOrganization } = useOrganizationAccess({ managerRoles });
   const activeOrganizationType =
     (session?.session as { activeOrganizationType?: string } | undefined)?.activeOrganizationType ??
     "";
 
-  const resolvedManagerRoles = managerRoles ?? organizationRoles.managerRoles;
-  const managerRoleSet = useMemo(() => new Set(resolvedManagerRoles), [resolvedManagerRoles]);
-  const canManageOrganization = managerRoleSet.has(activeOrganizationRole);
   const canUseChildOrganizations =
     Boolean(activeOrganizationId) && ["enterprise", "agency"].includes(activeOrganizationType);
 
@@ -78,8 +41,6 @@ function useChildOrganizationAccess({
 
   return {
     activeOrganizationId,
-    activeOrganizationRole,
-    activeOrganizationType,
     canManageOrganization,
     canUseChildOrganizations,
     refreshOrganizationQueries,
@@ -112,6 +73,8 @@ export function AuthOrganizationChildOrganizationsRoute({
     )
   );
 
+  type ChildOrganization = NonNullable<typeof childOrganizationsQuery.data>[number];
+
   const createNameInputId = useId();
   const editNameInputId = useId();
   const editSlugInputId = useId();
@@ -124,7 +87,13 @@ export function AuthOrganizationChildOrganizationsRoute({
   const [editingOrganizationId, setEditingOrganizationId] = useState<string | null>(null);
   const [editingName, setEditingName] = useState("");
   const [editingSlug, setEditingSlug] = useState("");
-  const [, setEditingMetadata] = useState("{}");
+
+  const refreshChildren = useCallback(async () => {
+    await Promise.allSettled([
+      queryClient.invalidateQueries({ queryKey: trpc.auth.listChildOrganizations.queryKey() }),
+      refreshOrganizationQueries(),
+    ]);
+  }, [queryClient, refreshOrganizationQueries, trpc.auth.listChildOrganizations]);
 
   const { mutate: createOrganization, isPending: isCreating } = useMutation(
     trpc.auth.createOrganization.mutationOptions({
@@ -132,12 +101,7 @@ export function AuthOrganizationChildOrganizationsRoute({
         toast.success(t("web-ui:organization.childOrgs.createSuccess"));
         setNewOrganizationName("");
         setIsCreateOpen(false);
-        await Promise.allSettled([
-          queryClient.invalidateQueries({
-            queryKey: trpc.auth.listChildOrganizations.queryKey(),
-          }),
-          refreshOrganizationQueries(),
-        ]);
+        await refreshChildren();
       },
       onError: (error: unknown) => {
         toast.error(
@@ -153,12 +117,7 @@ export function AuthOrganizationChildOrganizationsRoute({
         toast.success(t("web-ui:organization.childOrgs.updateSuccess"));
         setIsEditOpen(false);
         setEditingOrganizationId(null);
-        await Promise.allSettled([
-          queryClient.invalidateQueries({
-            queryKey: trpc.auth.listChildOrganizations.queryKey(),
-          }),
-          refreshOrganizationQueries(),
-        ]);
+        await refreshChildren();
       },
       onError: (error: unknown) => {
         toast.error(
@@ -172,7 +131,6 @@ export function AuthOrganizationChildOrganizationsRoute({
     setEditingOrganizationId(org.id);
     setEditingName(org.name ?? "");
     setEditingSlug(org.slug ?? "");
-    setEditingMetadata(safeStringify(org.metadata ?? {}));
     setIsEditOpen(true);
   }, []);
 
@@ -197,12 +155,7 @@ export function AuthOrganizationChildOrganizationsRoute({
           );
         }
 
-        await Promise.allSettled([
-          queryClient.invalidateQueries({
-            queryKey: trpc.auth.listChildOrganizations.queryKey(),
-          }),
-          refreshOrganizationQueries(),
-        ]);
+        await refreshChildren();
         toast.success(t("web-ui:organization.switcher.organizationSwitched"));
       } catch (error) {
         toast.error(
@@ -214,14 +167,7 @@ export function AuthOrganizationChildOrganizationsRoute({
         setSwitchingOrganizationId(null);
       }
     },
-    [
-      activeOrganizationId,
-      queryClient,
-      refreshOrganizationQueries,
-      switchingOrganizationId,
-      t,
-      trpc.auth.listChildOrganizations,
-    ]
+    [activeOrganizationId, authClient, refreshChildren, switchingOrganizationId, t]
   );
 
   const onSubmitCreate = useCallback(() => {
@@ -252,7 +198,6 @@ export function AuthOrganizationChildOrganizationsRoute({
       setEditingOrganizationId(null);
       setEditingName("");
       setEditingSlug("");
-      setEditingMetadata("{}");
     }
   }, [isEditOpen]);
 
@@ -304,7 +249,7 @@ export function AuthOrganizationChildOrganizationsRoute({
     );
   }
 
-  const childOrganizations = (childOrganizationsQuery.data ?? []) as ChildOrganization[];
+  const childOrganizations = childOrganizationsQuery.data ?? [];
 
   return (
     <div className="p-6">

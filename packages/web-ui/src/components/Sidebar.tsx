@@ -50,9 +50,6 @@ function cloneAsChild(
   child: React.ReactElement,
   props: Record<string, unknown> & { className?: string; ref?: React.Ref<unknown> }
 ): React.ReactElement {
-  if (!React.isValidElement(child)) {
-    throw new Error("asChild expects a single valid React element child.");
-  }
   const childProps = child.props as Record<string, unknown> & { className?: string };
   const mergedClassName = cn(
     typeof props.className === "string" ? props.className : undefined,

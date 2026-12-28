@@ -5,6 +5,7 @@ import type {
 } from "@m5kdev/commons/modules/notification/notification.constants";
 import { useSession } from "@m5kdev/frontend/modules/auth/hooks/useSession";
 import { useNotificationPreferences } from "@m5kdev/frontend/modules/notification/hooks/useNotificationPreferences";
+import type { NotificationPreferences as Preferences } from "@m5kdev/frontend/modules/notification/hooks/useNotificationTrpc";
 import { useTranslation } from "react-i18next";
 
 export interface NotificationPreferencesProps {
@@ -28,13 +29,7 @@ function channelsForKind(params: {
 }
 
 function isChannelEnabled(params: {
-  readonly preferences: readonly {
-    readonly kind: string;
-    readonly channels: readonly {
-      readonly channel: NotificationChannel;
-      readonly enabled: boolean;
-    }[];
-  }[];
+  readonly preferences: Preferences;
   readonly kindId: string;
   readonly channel: NotificationChannel;
 }): boolean {

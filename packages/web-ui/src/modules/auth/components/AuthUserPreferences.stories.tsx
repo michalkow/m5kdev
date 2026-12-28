@@ -1,11 +1,8 @@
-import { AppConfigProvider } from "@m5kdev/frontend/modules/app/components/AppConfigProvider";
-import { AppTrpcQueryProvider } from "@m5kdev/frontend/modules/app/components/AppTrpcQueryProvider";
 import type { Meta, StoryObj } from "@storybook/react";
 import type { ReactElement } from "react";
-import { Toaster } from "sonner";
+import { useTranslation } from "react-i18next";
 import { z } from "zod";
-import { AuthUserPreferences } from "./AuthUserPreferences";
-import type { ControlsFor } from "./AuthUtilityPreferencesEditor";
+import { AuthUtilityPreferencesEditor, type ControlsFor } from "./AuthUtilityPreferencesEditor";
 
 const preferencesSchema = z.object({
   emailNotifications: z.boolean(),
@@ -38,21 +35,33 @@ const preferencesControls: ControlsFor<PreferencesValues> = {
   },
 };
 
-function AuthUserPreferencesStory(): ReactElement {
+function AuthUserPreferencesStory({
+  isLoading,
+  isPending,
+  initialPreferences,
+}: {
+  isLoading: boolean;
+  isPending: boolean;
+  initialPreferences: PreferencesValues;
+}): ReactElement {
+  const { t } = useTranslation("web-ui");
   return (
     <div className="bg-background text-foreground">
-      <Toaster richColors />
-      <AppConfigProvider
-        config={{
-          appUrl: "http://localhost:6006",
-          serverUrl: "http://localhost:3000",
-          appName: "Storybook",
+      <AuthUtilityPreferencesEditor
+        schema={preferencesSchema}
+        controls={preferencesControls}
+        values={initialPreferences}
+        isLoading={isLoading}
+        isPending={isPending}
+        labels={{
+          title: t("web-ui:preferences.title"),
+          submit: t("web-ui:preferences.submit"),
+          updated: t("web-ui:preferences.updated"),
+          updateError: t("web-ui:preferences.updateError"),
+          loading: t("web-ui:preferences.loading"),
         }}
-      >
-        <AppTrpcQueryProvider>
-          <AuthUserPreferences schema={preferencesSchema} controls={preferencesControls} />
-        </AppTrpcQueryProvider>
-      </AppConfigProvider>
+        updateValues={(_, options) => options.onSuccess?.()}
+      />
     </div>
   );
 }
