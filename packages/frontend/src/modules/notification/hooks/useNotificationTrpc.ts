@@ -16,7 +16,7 @@ export type NotificationSetPreferenceInput = z.infer<typeof notificationSetPrefe
 export interface NotificationTrpc {
   listMyInbox: {
     queryOptions: (
-      input?: undefined,
+      input?: { organizationId: string },
       opts?: { enabled?: boolean }
     ) => UseQueryOptions<NotificationInbox>;
   };
@@ -27,7 +27,7 @@ export interface NotificationTrpc {
   };
   getMyPreferences: {
     queryOptions: (
-      input?: undefined,
+      input?: { organizationId: string },
       opts?: { enabled?: boolean }
     ) => UseQueryOptions<NotificationPreferences>;
   };

@@ -4,14 +4,14 @@ import { TestHarnessModule } from "./test-harness.module";
 
 function routes(environment: string, profile?: string) {
   const paths: string[] = [];
-  const register = (path: string) => paths.push(path);
+  const register = (method: string) => (path: string) => paths.push(`${method} ${path}`);
   const harness = new TestHarnessModule();
   harness.express({
     appConfig: { environment },
     env: { AUTH_E2E_PROFILE: profile },
-    infra: { express: { get: register, post: register } },
+    infra: { express: { get: register("GET"), post: register("POST") } },
   } as unknown as Parameters<TestHarnessModule["express"]>[0]);
-  return paths;
+  return paths.sort();
 }
 
 test("ordinary local and deployed servers omit the test harness", () => {
@@ -25,9 +25,9 @@ test("ordinary local and deployed servers omit the test harness", () => {
 test("both local Playwright profiles mount the harness", () => {
   for (const profile of ["standard", "waitlist"]) {
     assert.deepEqual(routes("local", profile), [
-      "/__auth-e2e/user.json",
-      "/__auth-e2e/provisioned-claim-user",
-      "/__auth-e2e/organizations",
+      "GET /__auth-e2e/user.json",
+      "POST /__auth-e2e/organizations",
+      "POST /__auth-e2e/provisioned-claim-user",
     ]);
   }
 });

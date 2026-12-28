@@ -1,8 +1,10 @@
 import { drizzle } from "drizzle-orm/node-postgres";
+import { err } from "neverthrow";
 import type { Pool } from "pg";
 import { prepareExperienceTables } from "../../../test/experience.fixtures";
 import { createTestPool } from "../../../test/postgresql";
 import { parseCallbackUrl } from "../../../test/webhook";
+import { ServerError } from "../../../utils/errors";
 import { webhook } from "../webhook.db";
 import { WebhookRepository } from "../webhook.repository";
 import { WebhookService, type WebhookServiceConfig } from "../webhook.service";
@@ -53,6 +55,33 @@ describe("WebhookService.waitForRequest mint", () => {
         await new Promise((resolve) => setTimeout(resolve, 5));
       }, 0);
       expect(result._unsafeUnwrap()).toEqual({ accepted: true });
+    }
+  );
+
+  it("returns a delivery committed between the WAITING read and timeout write", async () => {
+    const service = createService(client);
+    const repository = service.repository.webhook;
+    const timeout = repository.timeout.bind(repository);
+    const attempt = jest.spyOn(repository, "timeout").mockImplementationOnce(async (id) => {
+      (await service.completed(id, { accepted: true }))._unsafeUnwrap();
+      return timeout(id);
+    });
+
+    const result = await service.waitForRequest(() => undefined, 0);
+    expect(attempt).toHaveBeenCalledTimes(1);
+    expect(result._unsafeUnwrap()).toEqual({ accepted: true });
+  });
+
+  it.each(["findById", "timeout", "registerError"] as const)(
+    "reports a storage failure in %s to the waiter",
+    async (operation) => {
+      const service = createService(client);
+      const failure = new ServerError({ code: "INTERNAL_SERVER_ERROR", message: "Storage failed" });
+      jest.spyOn(service.repository.webhook, operation).mockResolvedValueOnce(err(failure));
+      const result = await service.waitForRequest(() => {
+        if (operation === "registerError") throw new Error("Provider failed");
+      }, 0);
+      expect(result._unsafeUnwrapErr()).toBe(failure);
     }
   );
 
@@ -126,12 +155,13 @@ describe("WebhookService.waitForRequest mint", () => {
   it("mints an untyped callback URL from Kernel api URL with WEBHOOK_SECRET as token", async () => {
     const service = createService(client);
     let callbackUrl = "";
+    let accepted = false;
     const result = await service.waitForRequest<{ ok: boolean }>(async (url) => {
       callbackUrl = url;
       const { id } = parseCallbackUrl(url);
-      const completed = await service.completed(id, { ok: true });
-      expect(completed.isOk()).toBe(true);
+      accepted = (await service.completed(id, { ok: true })).isOk();
     });
+    expect(accepted).toBe(true);
     expect(result.isOk()).toBe(true);
     if (result.isOk()) {
       expect(result.value).toEqual({ ok: true });
@@ -219,6 +249,8 @@ describe("WebhookService.waitForRequest mint", () => {
 
   it("rejects WEBHOOK_SECRET for a named wait", async () => {
     const service = createService(client);
+    let denial: string | undefined;
+    let accepted = false;
     const result = await service.waitForRequest(
       async (url) => {
         const { id } = parseCallbackUrl(url);
@@ -227,21 +259,20 @@ describe("WebhookService.waitForRequest mint", () => {
           token: PROCESS_SECRET,
           payload: { hacked: true },
         });
-        expect(unauthorized.isErr()).toBe(true);
-        if (unauthorized.isErr()) {
-          expect(unauthorized.error.code).toBe("UNAUTHORIZED");
-        }
+        if (unauthorized.isErr()) denial = unauthorized.error.code;
         const authorized = await service.receive({
           id,
           token: "clay-secret",
           payload: { ok: true },
         });
-        expect(authorized.isOk()).toBe(true);
+        accepted = authorized.isOk();
       },
       60,
       { name: "clay" }
     );
-    expect(result.isOk()).toBe(true);
+    expect(denial).toBe("UNAUTHORIZED");
+    expect(accepted).toBe(true);
+    expect(result._unsafeUnwrap()).toEqual({ ok: true });
   });
 
   it("returns GATEWAY_TIMEOUT as a Result when the wait expires", async () => {

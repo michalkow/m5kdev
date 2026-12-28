@@ -49,9 +49,10 @@ help. Select individual modules in the interactive prompt:
 Install [optional backend packages](./index.md#optional-backend-modules) separately.
 
 When you upgrade a Landing-only project with `update --platform web` or
-`update --platform expo`, the CLI generates a fresh local `BETTER_AUTH_SECRET`
-unless you already supplied one. The secret stays in `apps/shared/.env` and
-is excluded from managed state.
+`update --platform expo`, the CLI keeps a nonempty `BETTER_AUTH_SECRET` from
+`apps/shared/.env`. If that value is missing or blank, it uses the one from
+`apps/landing/.env` or generates a fresh secret if both are empty. The secret
+stays in `apps/shared/.env` and is excluded from managed state.
 
 ### Check module filenames
 

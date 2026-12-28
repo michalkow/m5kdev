@@ -43,13 +43,17 @@ export function invalidateNotificationPreferences(
 
 type NotificationQuery<TQuery> = {
   organizationId: string | null | undefined;
-  listOptions: TQuery;
-};
+} & ({ listOptions: TQuery } | { queryOptions: (input?: { organizationId: string }) => TQuery });
 
 function scopedQuery<TQuery extends object>(
-  { organizationId, listOptions }: NotificationQuery<TQuery>,
+  input: NotificationQuery<TQuery>,
   key: typeof notificationInboxQueryKey
 ) {
+  const { organizationId } = input;
+  const listOptions =
+    "queryOptions" in input
+      ? input.queryOptions(organizationId ? { organizationId } : undefined)
+      : input.listOptions;
   const options = {
     ...listOptions,
     queryKey: key(organizationId),

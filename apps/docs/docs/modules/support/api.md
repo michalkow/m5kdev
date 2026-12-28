@@ -77,6 +77,10 @@ Visibility defaults to `"public"` and `preview` defaults to `false`.
 For a public staff reply, `preview: true` holds the text and attachments until
 staff choose `publish-preview` or `send-original`. When translation is off or
 the languages match, the original text is ready for review immediately.
+A preview of a private note or a requester message returns `FORBIDDEN`.
+An administrator replying to their own Case as the requester also gets
+`FORBIDDEN`. An attachment-only preview returns `BAD_REQUEST`. Add message
+text or omit `preview` to send the attachments directly.
 
 | tRPC procedure | HTTP equivalent | Input and result |
 | --- | --- | --- |

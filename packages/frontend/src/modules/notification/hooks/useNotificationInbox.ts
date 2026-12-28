@@ -30,11 +30,10 @@ export function useNotificationInbox(): {
     },
   });
 
-  const listOptions = notification.listMyInbox.queryOptions();
   const inboxQuery = useQuery(
     createNotificationInboxQuery({
       organizationId,
-      listOptions,
+      queryOptions: notification.listMyInbox.queryOptions,
     })
   );
 

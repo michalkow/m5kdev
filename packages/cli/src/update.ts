@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import fs from "node:fs/promises";
 import path from "node:path";
-import { promisify } from "node:util";
+import { parseEnv, promisify } from "node:util";
 import semver from "semver";
 import type { ChangeSet, PlannedChange, PlannedConflict } from "./changes";
 import {
@@ -166,19 +166,33 @@ async function resolvePlatformUpgrade(options: {
   };
 }
 
-function overlayEnv(base: string, overlay: string): string {
-  if (!overlay.trim()) return base;
-  let next = base;
-  for (const line of overlay.split("\n")) {
-    const match = line.match(/^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/);
-    if (!match) continue;
-    const [, key, value] = match;
-    const assignment = `${key}=${value}`;
-    const pattern = new RegExp(`^${key}=.*$`, "m");
-    if (pattern.test(next)) next = next.replace(pattern, () => assignment);
-    else next = `${next}${next.endsWith("\n") || next.length === 0 ? "" : "\n"}${assignment}\n`;
+function mergeLandingEnv(shared: string, landing: string, template: string, freshSecret: string) {
+  // Keep the original assignments so quotes, multiline values and dollars survive.
+  const assignment =
+    /^[ \t]*(?:export[ \t]+)?([A-Za-z_][A-Za-z0-9_]*)[ \t]*=[ \t]*(?:"[^"]*"|'[^']*'|`[^`]*`)?[^\r\n]*/gm;
+  const updates = new Map(
+    Array.from(landing.matchAll(assignment), ([line, key]) => [key, line] as const)
+  );
+  if (parseEnv(shared).BETTER_AUTH_SECRET?.trim()) {
+    updates.delete("BETTER_AUTH_SECRET");
+  } else if (!parseEnv(landing).BETTER_AUTH_SECRET?.trim()) {
+    updates.set("BETTER_AUTH_SECRET", `BETTER_AUTH_SECRET=${freshSecret}`);
   }
-  return next;
+
+  let content = shared || template;
+  // Only the last assignment takes effect. Work backwards to keep offsets stable.
+  for (const match of [...content.matchAll(assignment)].reverse()) {
+    const [line, key] = match;
+    const replacement = updates.get(key);
+    if (!replacement) continue;
+    content =
+      content.slice(0, match.index) + replacement + content.slice(match.index + line.length);
+    updates.delete(key);
+  }
+  if (!updates.size) return content;
+  const newline = content.includes("\r\n") ? "\r\n" : "\n";
+  const separator = !content || content.endsWith("\n") ? "" : newline;
+  return content + separator + [...updates.values()].join(newline) + newline;
 }
 
 /**
@@ -265,7 +279,8 @@ async function planDeploymentEnvironmentKeys(options: {
       ["APP_ENV", file.environment],
       ["APP_SLUG", options.state.template.context.appSlug],
     ];
-    const missing = wanted.filter(([key]) => !new RegExp(`^${key}=`, "m").test(current));
+    const env = parseEnv(current);
+    const missing = wanted.filter(([key]) => env[key] === undefined);
     if (missing.length === 0) continue;
     const lines = missing.map(([key, value]) => `${key}=${value}`).join("\n");
     const separator = current.length === 0 || current.endsWith("\n") ? "" : "\n";
@@ -370,11 +385,12 @@ async function planLandingEnvMigration(options: {
     { enabledFeatures: withImpliedFeatures(new Set(options.state.template.features)) }
   );
   const sharedEnv = files.find((file) => file.relativePath === sharedEnvRelative);
-  const base = existing?.toString("utf8") || sharedEnv?.content.toString("utf8") || "";
-  let content = overlayEnv(base, landingEnv);
-  if (!/^BETTER_AUTH_SECRET=.+$/m.test(content)) {
-    content = overlayEnv(content, `BETTER_AUTH_SECRET=${betterAuthSecret}`);
-  }
+  const content = mergeLandingEnv(
+    existing?.toString("utf8") ?? "",
+    landingEnv,
+    sharedEnv?.content.toString("utf8") ?? "",
+    betterAuthSecret
+  );
   if (content && content !== existing?.toString("utf8")) {
     options.changes.addChange({
       kind: existing ? "modify" : "add",

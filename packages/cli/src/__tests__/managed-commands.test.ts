@@ -1,6 +1,7 @@
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { parseEnv } from "node:util";
 import { scaffoldProject } from "../create";
 import { diagnoseManagedRepo } from "../doctor";
 import { initializeManagedRepo } from "../init";
@@ -503,8 +504,8 @@ describe("landing-only managed repository commands", () => {
     });
     expect(result.applied).toBe(true);
     const env = await fs.readFile(path.join(root, "apps/shared/.env"), "utf8");
-    const secret = env.match(/^BETTER_AUTH_SECRET=(.+)$/m)?.[1];
-    expect(secret).toBeDefined();
+    const { BETTER_AUTH_SECRET: secret } = parseEnv(env);
+    expect(secret).toBeTruthy();
     expect(await fs.readFile(path.join(root, ".m5kdev.json"), "utf8")).not.toContain(secret);
     return secret;
   }
@@ -515,14 +516,46 @@ describe("landing-only managed repository commands", () => {
     expect(await upgrade(await createLanding("another"))).not.toBe(first);
   });
 
-  it("preserves an existing shared credential on Landing upgrades", async () => {
+  async function writeSharedEnv(content: string) {
     await fs.mkdir(path.join(repoRoot, "apps/shared"), { recursive: true });
+    await fs.writeFile(path.join(repoRoot, "apps/shared/.env"), content);
+  }
+
+  it("keeps the effective shared credential and copies CRLF fields on Landing upgrades", async () => {
+    const shared = 'BETTER_AUTH_SECRET=old\nexport BETTER_AUTH_SECRET = "shared # $&"\n';
+    const custom = 'CUSTOM="keep\nCONTACT=inside"\n';
+    await writeSharedEnv(`${shared}CONTACT=old\n${custom}`);
     await fs.writeFile(
-      path.join(repoRoot, "apps/shared/.env"),
-      "BETTER_AUTH_SECRET=local-fixture\n"
+      path.join(repoRoot, "apps/landing/.env"),
+      "BETTER_AUTH_SECRET=landing\r\nCONTACT=new$&$$\r\nexport APP_SLUG = custom-slug\r\n"
     );
-    expect(await upgrade(repoRoot)).toBe("local-fixture");
+    expect(await upgrade(repoRoot)).toBe("shared # $&");
+    const env = await fs.readFile(path.join(repoRoot, "apps/shared/.env"), "utf8");
+    expect(env).toContain(shared);
+    expect(env).toContain(custom);
+    expect(parseEnv(env)).toMatchObject({ CONTACT: "new$&$$", APP_SLUG: "custom-slug" });
   });
+
+  it.each([undefined, "BETTER_AUTH_SECRET= # unused\n"])(
+    "copies the Landing credential over a missing or empty shared credential on Landing upgrades (%s)",
+    async (shared) => {
+      if (shared) await writeSharedEnv(shared);
+      await fs.writeFile(
+        path.join(repoRoot, "apps/landing/.env"),
+        "export BETTER_AUTH_SECRET = 'landing # $&'\r\n"
+      );
+      expect(await upgrade(repoRoot)).toBe("landing # $&");
+    }
+  );
+
+  it.each(["", "   ", "''", '""', " # unused"])(
+    "generates a usable credential for an empty assignment on Landing upgrades (%s)",
+    async (empty) => {
+      await writeSharedEnv(`BETTER_AUTH_SECRET=old\nBETTER_AUTH_SECRET=${empty}\n`);
+      await fs.writeFile(path.join(repoRoot, "apps/landing/.env"), 'BETTER_AUTH_SECRET=""\n');
+      expect(await upgrade(repoRoot)).toMatch(/^[a-zA-Z0-9_-]{32}$/);
+    }
+  );
 
   it("checks a landing-only source baseline without inventing a database", async () => {
     const report = await diagnoseManagedRepo({ repoRoot, checkInstallation: false });

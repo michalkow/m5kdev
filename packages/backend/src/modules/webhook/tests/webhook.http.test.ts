@@ -48,28 +48,29 @@ describe("Inbound callback HTTP", () => {
     const service = built.modules.webhook.services.webhook as WebhookService;
 
     await withServer(built.express.app, async (baseUrl) => {
+      let callbackUrl = "";
+      const statuses: number[] = [];
       const result = await service.waitForRequest<{ ping: string }>(async (url) => {
-        expect(url.startsWith(`${API_URL}/hooks/`)).toBe(true);
+        callbackUrl = url;
         const { id, token } = parseCallbackUrl(url);
-        expect(token).toBe(PROCESS_SECRET);
         const posted = await fetch(`${baseUrl}/hooks/${id}?token=${token}`, {
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({ ping: "pong" }),
         });
-        expect(posted.status).toBe(200);
+        statuses.push(posted.status);
 
         const replay = await fetch(`${baseUrl}/hooks/${id}?token=${token}`, {
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({ ping: "again" }),
         });
-        expect(replay.status).toBe(409);
+        statuses.push(replay.status);
       });
-      expect(result.isOk()).toBe(true);
-      if (result.isOk()) {
-        expect(result.value).toEqual({ ping: "pong" });
-      }
+      expect(callbackUrl.startsWith(`${API_URL}/hooks/`)).toBe(true);
+      expect(parseCallbackUrl(callbackUrl).token).toBe(PROCESS_SECRET);
+      expect(statuses).toEqual([200, 409]);
+      expect(result._unsafeUnwrap()).toEqual({ ping: "pong" });
     });
   });
 
@@ -86,6 +87,7 @@ describe("Inbound callback HTTP", () => {
     const service = built.modules.webhook.services.webhook as WebhookService;
 
     await withServer(built.express.app, async (baseUrl) => {
+      const statuses: number[] = [];
       const result = await service.waitForRequest(async (url) => {
         const { id, token } = parseCallbackUrl(url);
         const denied = await fetch(`${baseUrl}/webhook/${id}?token=${token}`, {
@@ -96,7 +98,7 @@ describe("Inbound callback HTTP", () => {
           },
           body: JSON.stringify({ ping: "no" }),
         });
-        expect(denied.status).toBe(401);
+        statuses.push(denied.status);
 
         const posted = await fetch(`${baseUrl}/webhook/${id}?token=wrong`, {
           method: "POST",
@@ -106,9 +108,10 @@ describe("Inbound callback HTTP", () => {
           },
           body: JSON.stringify({ ping: "yes" }),
         });
-        expect(posted.status).toBe(200);
+        statuses.push(posted.status);
       });
-      expect(result.isOk()).toBe(true);
+      expect(statuses).toEqual([401, 200]);
+      expect(result._unsafeUnwrap()).toEqual({ ping: "yes" });
     });
   });
 
@@ -125,6 +128,7 @@ describe("Inbound callback HTTP", () => {
     const service = built.modules.webhook.services.webhook as WebhookService;
 
     await withServer(built.express.app, async (baseUrl) => {
+      const statuses: number[] = [];
       const result = await service.waitForRequest(async (url) => {
         const { id, token } = parseCallbackUrl(url);
         const posted = await fetch(`${baseUrl}/webhook/${id}?token=${token}`, {
@@ -135,9 +139,10 @@ describe("Inbound callback HTTP", () => {
           },
           body: JSON.stringify({ ping: "yes" }),
         });
-        expect(posted.status).toBe(200);
+        statuses.push(posted.status);
       });
-      expect(result.isOk()).toBe(true);
+      expect(statuses).toEqual([200]);
+      expect(result._unsafeUnwrap()).toEqual({ ping: "yes" });
     });
   });
 

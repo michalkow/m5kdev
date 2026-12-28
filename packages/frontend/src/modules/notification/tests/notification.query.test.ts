@@ -1,6 +1,7 @@
 import { QueryClient, type QueryFunctionContext } from "@tanstack/react-query";
 import { initTRPC } from "@trpc/server";
 import { createTRPCOptionsProxy } from "@trpc/tanstack-react-query";
+import { z } from "zod";
 import {
   createNotificationInboxQuery,
   createNotificationPreferencesQuery,
@@ -53,19 +54,24 @@ describe("notification query keys", () => {
     async (name, build, invalidate) => {
       const queryClient = new QueryClient();
       const t = initTRPC.create();
+      const procedure = t.procedure.input(z.object({ organizationId: z.string() }).optional());
       const router = t.router({
         notification: t.router({
-          listMyInbox: t.procedure.query(() => "listMyInbox"),
-          getMyPreferences: t.procedure.query(() => "getMyPreferences"),
+          listMyInbox: procedure.query(({ input }) => `listMyInbox:${input?.organizationId}`),
+          getMyPreferences: procedure.query(
+            ({ input }) => `getMyPreferences:${input?.organizationId}`
+          ),
         }),
       });
       const trpc = createTRPCOptionsProxy({ router, ctx: {}, queryClient });
-      const listOptions = trpc.notification[name].queryOptions();
-      const a = build({ organizationId: "org-a", listOptions });
-      const b = build({ organizationId: "org-b", listOptions });
-      expect(build({ organizationId: null, listOptions }).enabled).toBe(false);
-      await expect(queryClient.fetchQuery(a)).resolves.toBe(name);
-      await expect(queryClient.fetchQuery(b)).resolves.toBe(name);
+      const { queryOptions } = trpc.notification[name];
+      const a = build({ organizationId: "org-a", queryOptions });
+      const b = build({ organizationId: "org-b", queryOptions });
+      expect(build({ organizationId: null, queryOptions }).enabled).toBe(false);
+      await queryClient.fetchQuery(a);
+      await queryClient.fetchQuery(b);
+      expect(queryClient.getQueryData(a.queryKey)).toBe(`${name}:org-a`);
+      expect(queryClient.getQueryData(b.queryKey)).toBe(`${name}:org-b`);
       invalidate(queryClient, "org-a");
       expect(queryClient.getQueryState(a.queryKey)?.isInvalidated).toBe(true);
       expect(queryClient.getQueryState(b.queryKey)?.isInvalidated).toBe(false);
