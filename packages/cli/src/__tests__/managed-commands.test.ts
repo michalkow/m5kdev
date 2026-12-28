@@ -466,9 +466,13 @@ describe("landing-only managed repository commands", () => {
     initialCwd = process.cwd();
     tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), "m5kdev-landing-managed-"));
     process.chdir(tempRoot);
-    repoRoot = (
+    repoRoot = await createLanding("fixture");
+  });
+
+  async function createLanding(targetDirectory: string) {
+    return (
       await scaffoldProject({
-        targetDirectory: "fixture",
+        targetDirectory,
         appName: "Landing Fixture",
         appDescription: "Landing-only managed fixture.",
         platform: "landing",
@@ -478,11 +482,46 @@ describe("landing-only managed repository commands", () => {
         skipGit: true,
       })
     ).targetDirectory;
-  });
+  }
 
   afterEach(async () => {
     process.chdir(initialCwd);
     await fs.rm(tempRoot, { recursive: true, force: true });
+  });
+
+  async function upgrade(root: string) {
+    const result = await updateManagedRepo({
+      repoRoot: root,
+      platform: "web",
+      yes: true,
+      dryRun: false,
+      skipInstall: true,
+      assertClean: async () => undefined,
+      baseProvider: {
+        getTemplateRoot: async () => ({ root: getTemplateRoot(), cleanup: async () => undefined }),
+      },
+    });
+    expect(result.applied).toBe(true);
+    const env = await fs.readFile(path.join(root, "apps/shared/.env"), "utf8");
+    const secret = env.match(/^BETTER_AUTH_SECRET=(.+)$/m)?.[1];
+    expect(secret).toBeDefined();
+    expect(await fs.readFile(path.join(root, ".m5kdev.json"), "utf8")).not.toContain(secret);
+    return secret;
+  }
+
+  it("generates independent credentials on Landing upgrades", async () => {
+    const first = await upgrade(repoRoot);
+    expect(first).toMatch(/^[a-zA-Z0-9_-]{32}$/);
+    expect(await upgrade(await createLanding("another"))).not.toBe(first);
+  });
+
+  it("preserves an existing shared credential on Landing upgrades", async () => {
+    await fs.mkdir(path.join(repoRoot, "apps/shared"), { recursive: true });
+    await fs.writeFile(
+      path.join(repoRoot, "apps/shared/.env"),
+      "BETTER_AUTH_SECRET=local-fixture\n"
+    );
+    expect(await upgrade(repoRoot)).toBe("local-fixture");
   });
 
   it("checks a landing-only source baseline without inventing a database", async () => {

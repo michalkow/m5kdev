@@ -21,6 +21,7 @@ import { getTemplateRoot } from "./paths";
 import { resolveHarnessAndModuleOptions } from "./prompts";
 import { type BaseTemplateProvider, reconcileTemplates } from "./reconcile";
 import { getCliVersion, type ManagedState, readManagedState, STATE_FILE_NAME } from "./state";
+import { createBetterAuthSecret } from "./strings";
 import {
   enabledEnvironments,
   environmentFeature,
@@ -174,7 +175,7 @@ function overlayEnv(base: string, overlay: string): string {
     const [, key, value] = match;
     const assignment = `${key}=${value}`;
     const pattern = new RegExp(`^${key}=.*$`, "m");
-    if (pattern.test(next)) next = next.replace(pattern, assignment);
+    if (pattern.test(next)) next = next.replace(pattern, () => assignment);
     else next = `${next}${next.endsWith("\n") || next.length === 0 ? "" : "\n"}${assignment}\n`;
   }
   return next;
@@ -362,28 +363,25 @@ async function planLandingEnvMigration(options: {
     .readFile(path.join(options.repoRoot, landingEnvRelative), "utf8")
     .catch(() => "");
   const existing = await options.changes.read(sharedEnvRelative);
+  const betterAuthSecret = createBetterAuthSecret();
   const files = await collectTemplateFiles(
     options.templateRoot,
-    {
-      ...options.state.template.context,
-      betterAuthSecret: "ignored-by-managed-state",
-    },
-    {
-      enabledFeatures: withImpliedFeatures(new Set(options.state.template.features)),
-    }
+    { ...options.state.template.context, betterAuthSecret },
+    { enabledFeatures: withImpliedFeatures(new Set(options.state.template.features)) }
   );
   const sharedEnv = files.find((file) => file.relativePath === sharedEnvRelative);
   const base = existing?.toString("utf8") || sharedEnv?.content.toString("utf8") || "";
-  if (base.length > 0) {
-    const content = overlayEnv(base, landingEnv);
-    if (!existing || content !== existing.toString("utf8")) {
-      options.changes.addChange({
-        kind: existing ? "modify" : "add",
-        path: sharedEnvRelative,
-        content: Buffer.from(content),
-        reason: "Copy Landing env into Deploy home",
-      });
-    }
+  let content = overlayEnv(base, landingEnv);
+  if (!/^BETTER_AUTH_SECRET=.+$/m.test(content)) {
+    content = overlayEnv(content, `BETTER_AUTH_SECRET=${betterAuthSecret}`);
+  }
+  if (content && content !== existing?.toString("utf8")) {
+    options.changes.addChange({
+      kind: existing ? "modify" : "add",
+      path: sharedEnvRelative,
+      content: Buffer.from(content),
+      reason: "Copy Landing env into Deploy home",
+    });
   }
   for (const relativePath of [landingEnvRelative, landingExampleRelative]) {
     const present = await fs

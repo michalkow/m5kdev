@@ -1055,190 +1055,32 @@ describe("scaffoldProject", () => {
     ]);
   });
 
-  it("keeps the Workflow Playwright spec only when Workflows and the test harness are both on", async () => {
-    const withBoth = await scaffoldProject({
-      targetDirectory: "workflow-harness-desk",
-      appName: "Workflow Harness Desk",
-      appDescription: "Workflows plus test harness fixture.",
-      yes: true,
-      testHarness: true,
-      modules: ["workflows"],
-      force: false,
-      skipInstall: true,
-      skipGit: true,
-    });
-
-    await expect(
-      fs.stat(path.join(withBoth.targetDirectory, "apps/e2e/tests/workflow.spec.ts"))
-    ).resolves.toBeTruthy();
-    const withBothConfig = await fs.readFile(
-      path.join(withBoth.targetDirectory, "apps/e2e/playwright.config.ts"),
-      "utf8"
-    );
-    expect(withBothConfig).toContain("workflow.spec.ts");
-    expect(withBothConfig).not.toContain("m5k:");
-
-    const harnessOnly = await scaffoldProject({
-      targetDirectory: "harness-no-workflow-desk",
-      appName: "Harness No Workflow Desk",
-      appDescription: "Test harness without Workflows fixture.",
-      yes: true,
-      testHarness: true,
-      force: false,
-      skipInstall: true,
-      skipGit: true,
-    });
-
-    await expect(
-      fs.stat(path.join(harnessOnly.targetDirectory, "apps/e2e/tests/workflow.spec.ts"))
-    ).rejects.toMatchObject({ code: "ENOENT" });
-    const harnessOnlyConfig = await fs.readFile(
-      path.join(harnessOnly.targetDirectory, "apps/e2e/playwright.config.ts"),
-      "utf8"
-    );
-    expect(harnessOnlyConfig).not.toContain("workflow.spec.ts");
-    expect(harnessOnlyConfig).not.toContain("m5k:");
-  });
-
-  it("keeps the Files Playwright spec only when Files and the test harness are both on", async () => {
-    const withBoth = await scaffoldProject({
-      targetDirectory: "files-harness-desk",
-      appName: "Files Harness Desk",
-      appDescription: "Files plus test harness fixture.",
-      yes: true,
-      testHarness: true,
-      modules: ["files"],
-      force: false,
-      skipInstall: true,
-      skipGit: true,
-    });
-
-    await expect(
-      fs.stat(path.join(withBoth.targetDirectory, "apps/e2e/tests/files.spec.ts"))
-    ).resolves.toBeTruthy();
-    const withBothConfig = await fs.readFile(
-      path.join(withBoth.targetDirectory, "apps/e2e/playwright.config.ts"),
-      "utf8"
-    );
-    expect(withBothConfig).toContain("files.spec.ts");
-    expect(withBothConfig).not.toContain("m5k:");
-
-    const harnessOnly = await scaffoldProject({
-      targetDirectory: "harness-no-files-desk",
-      appName: "Harness No Files Desk",
-      appDescription: "Test harness without Files fixture.",
-      yes: true,
-      testHarness: true,
-      force: false,
-      skipInstall: true,
-      skipGit: true,
-    });
-
-    await expect(
-      fs.stat(path.join(harnessOnly.targetDirectory, "apps/e2e/tests/files.spec.ts"))
-    ).rejects.toMatchObject({ code: "ENOENT" });
-    const harnessOnlyConfig = await fs.readFile(
-      path.join(harnessOnly.targetDirectory, "apps/e2e/playwright.config.ts"),
-      "utf8"
-    );
-    expect(harnessOnlyConfig).not.toContain("files.spec.ts");
-    expect(harnessOnlyConfig).not.toContain("m5k:");
-  });
-
-  it("keeps the Conversation Playwright spec only when AI and the test harness are both on", async () => {
-    const withBoth = await scaffoldProject({
-      targetDirectory: "ai-harness-desk",
-      appName: "AI Harness Desk",
-      appDescription: "AI plus test harness fixture.",
-      yes: true,
-      testHarness: true,
-      modules: ["ai"],
-      force: false,
-      skipInstall: true,
-      skipGit: true,
-    });
-
-    await expect(
-      fs.stat(path.join(withBoth.targetDirectory, "apps/e2e/tests/conversation.spec.ts"))
-    ).resolves.toBeTruthy();
-    const withBothConfig = await fs.readFile(
-      path.join(withBoth.targetDirectory, "apps/e2e/playwright.config.ts"),
-      "utf8"
-    );
-    expect(withBothConfig).toContain("conversation.spec.ts");
-    expect(withBothConfig).not.toContain("m5k:");
-
-    const harnessOnly = await scaffoldProject({
-      targetDirectory: "harness-no-ai-desk",
-      appName: "Harness No AI Desk",
-      appDescription: "Test harness without AI fixture.",
-      yes: true,
-      testHarness: true,
-      force: false,
-      skipInstall: true,
-      skipGit: true,
-    });
-
-    await expect(
-      fs.stat(path.join(harnessOnly.targetDirectory, "apps/e2e/tests/conversation.spec.ts"))
-    ).rejects.toMatchObject({ code: "ENOENT" });
-    const harnessOnlyConfig = await fs.readFile(
-      path.join(harnessOnly.targetDirectory, "apps/e2e/playwright.config.ts"),
-      "utf8"
-    );
-    expect(harnessOnlyConfig).not.toContain("conversation.spec.ts");
-    expect(harnessOnlyConfig).not.toContain("m5k:");
-  });
-
-  it("keeps the MCP Playwright spec only when MCP and the test harness are both on", async () => {
-    const withBoth = await scaffoldProject({
-      targetDirectory: "mcp-harness-desk",
-      appName: "MCP Harness Desk",
-      appDescription: "MCP plus test harness fixture.",
-      yes: true,
-      testHarness: true,
-      modules: ["mcp"],
-      force: false,
-      skipInstall: true,
-      skipGit: true,
-    });
-
-    await expect(
-      fs.stat(path.join(withBoth.targetDirectory, "apps/e2e/tests/mcp.spec.ts"))
-    ).resolves.toBeTruthy();
-    await expect(
-      fs.stat(path.join(withBoth.targetDirectory, "apps/e2e/tests/mcp-helpers.ts"))
-    ).resolves.toBeTruthy();
-    const withBothConfig = await fs.readFile(
-      path.join(withBoth.targetDirectory, "apps/e2e/playwright.config.ts"),
-      "utf8"
-    );
-    expect(withBothConfig).toContain("mcp.spec.ts");
-    expect(withBothConfig).not.toContain("m5k:");
-
-    const harnessOnly = await scaffoldProject({
-      targetDirectory: "harness-no-mcp-desk",
-      appName: "Harness No MCP Desk",
-      appDescription: "Test harness without MCP fixture.",
-      yes: true,
-      testHarness: true,
-      force: false,
-      skipInstall: true,
-      skipGit: true,
-    });
-
-    await expect(
-      fs.stat(path.join(harnessOnly.targetDirectory, "apps/e2e/tests/mcp.spec.ts"))
-    ).rejects.toMatchObject({ code: "ENOENT" });
-    await expect(
-      fs.stat(path.join(harnessOnly.targetDirectory, "apps/e2e/tests/mcp-helpers.ts"))
-    ).rejects.toMatchObject({ code: "ENOENT" });
-    const harnessOnlyConfig = await fs.readFile(
-      path.join(harnessOnly.targetDirectory, "apps/e2e/playwright.config.ts"),
-      "utf8"
-    );
-    expect(harnessOnlyConfig).not.toContain("mcp.spec.ts");
-    expect(harnessOnlyConfig).not.toContain("m5k:");
+  it.each([
+    ["workflows", "workflow.spec.ts"],
+    ["files", "files.spec.ts"],
+    ["ai", "conversation.spec.ts"],
+    ["mcp", "mcp.spec.ts"],
+  ] as const)("includes the %s Playwright spec only with its module", async (feature, spec) => {
+    for (const enabled of [true, false]) {
+      const { targetDirectory } = await scaffoldProject({
+        targetDirectory: enabled ? "with-module" : "harness-only",
+        appName: "Harness Desk",
+        appDescription: "Harness fixture.",
+        yes: true,
+        testHarness: true,
+        modules: enabled ? [feature] : [],
+        force: false,
+        skipInstall: true,
+        skipGit: true,
+      });
+      const e2e = path.join(targetDirectory, "apps/e2e");
+      const tests = await fs.readdir(path.join(e2e, "tests"));
+      expect(tests.includes(spec)).toBe(enabled);
+      if (feature === "mcp") expect(tests.includes("mcp-helpers.ts")).toBe(enabled);
+      const config = await fs.readFile(path.join(e2e, "playwright.config.ts"), "utf8");
+      expect(config.includes(spec)).toBe(enabled);
+      expect(config).not.toContain("m5k:");
+    }
   });
 
   it.each([
