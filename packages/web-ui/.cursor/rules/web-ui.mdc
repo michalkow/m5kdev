@@ -99,7 +99,6 @@ Located in `src/hooks/`.
 - `@radix-ui/*`: Various Radix UI primitives
 - `class-variance-authority`: Component variants
 - `clsx` & `tailwind-merge`: Class name utilities
-- `tailwindcss-animate`: Animation utilities
 - `lucide-react` & `@tabler/icons-react`: Icon library
 - `motion`: Animation library
 
