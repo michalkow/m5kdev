@@ -9,19 +9,6 @@ import { MemoryRouter, Route, Routes, useNavigate } from "react-router";
 import { initBrowserPosthog, syncBrowserPosthogIdentity } from "../../../utils/posthog.utils";
 import { AppErrorBoundary } from "../components/AppErrorBoundary";
 
-jest.mock("better-auth/react", () => ({ createAuthClient: () => ({}) }), { virtual: true });
-jest.mock(
-  "better-auth/client/plugins",
-  () => ({
-    adminClient: () => ({}),
-    inferAdditionalFields: () => ({}),
-    inferOrgAdditionalFields: () => ({}),
-    lastLoginMethodClient: () => ({}),
-    organizationClient: () => ({}),
-  }),
-  { virtual: true }
-);
-
 jest.mock(
   "@heroui/react",
   () => ({
