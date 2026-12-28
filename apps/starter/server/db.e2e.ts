@@ -1,8 +1,3 @@
-/**
- * E2E fixture seed — used only by the e2e package's prepare scripts, never by
- * generated apps (the CLI excludes this file). The user-facing demo seed lives
- * in ./db.ts.
- */
 import { type RunDbSeedContext, runDb } from "@m5kdev/backend/db";
 import { hashPassword } from "better-auth/crypto";
 import { eq } from "drizzle-orm";

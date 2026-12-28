@@ -23,6 +23,10 @@ This creates the default web app and installs dependencies. Use the
 | `--skip-install`, `--skip-git` | Generate source before installing dependencies or initializing Git. |
 | `--force` | Explicitly allow a nonempty destination. |
 
+The Playwright servers set `APP_ENV=local` and `AUTH_E2E_PROFILE=standard`
+or `waitlist`. Only these local runs mount the test harness routes. Leave
+`AUTH_E2E_PROFILE` unset for everyday development.
+
 ### Choose features
 
 Interactive creation offers feature IDs. Web and Expo already include Auth,
