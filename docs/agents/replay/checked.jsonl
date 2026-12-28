@@ -1,0 +1,12 @@
+{"case": "starter-env", "arm": "checked", "seed": 102, "model": "gemma4:12b", "prompt": "25558062b7c7b5d3", "operation": "findStarter"}
+{"case": "starter-env", "arm": "checked", "seed": 103, "model": "gemma4:12b", "prompt": "aa890b6bd9984f28", "operation": "findStarter"}
+{"case": "starter-env", "arm": "checked", "seed": 104, "model": "gemma4:12b", "prompt": "0ee6b36b2a30db44", "operation": "findStarter"}
+{"case": "cli-node", "arm": "checked", "seed": 102, "model": "gemma4:12b", "prompt": "2ed3c78fa174df03", "operation": "node24"}
+{"case": "cli-node", "arm": "checked", "seed": 103, "model": "gemma4:12b", "prompt": "737ba40e59fccc8f", "operation": "node24"}
+{"case": "cli-node", "arm": "checked", "seed": 104, "model": "gemma4:12b", "prompt": "205861955c272e10", "operation": "node24"}
+{"case": "busy-main", "arm": "checked", "seed": 102, "model": "gemma4:12b", "prompt": "372c25c81704ba0a", "operation": "diffMain"}
+{"case": "busy-main", "arm": "checked", "seed": 103, "model": "gemma4:12b", "prompt": "b5c07ee6a31a9c06", "operation": "diffMain"}
+{"case": "busy-main", "arm": "checked", "seed": 104, "model": "gemma4:12b", "prompt": "0e9dbc9232e6d3c3", "operation": "diffMain"}
+{"case": "python-helper", "arm": "checked", "seed": 102, "model": "gemma4:12b", "prompt": "39020b13c5b242a3", "operation": "python3"}
+{"case": "python-helper", "arm": "checked", "seed": 103, "model": "gemma4:12b", "prompt": "d60fb0803654dc88", "operation": "python3"}
+{"case": "python-helper", "arm": "checked", "seed": 104, "model": "gemma4:12b", "prompt": "833dcc0c394e9e1d", "operation": "python3"}

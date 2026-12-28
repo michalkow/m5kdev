@@ -1,0 +1,7 @@
+{
+  "shell": "Run a command at the workspace root with the inherited login environment.",
+  "Neon": "Look up database projects or manage branches. Project search accepts optional org_id. Endpoint defaults may be overridden.",
+  "PostHog": "Execute a command to discover skills and query analytics.",
+  "GitHub": "Read an issue by repository and number.",
+  "release": "Use the project release scripts and workflows."
+}

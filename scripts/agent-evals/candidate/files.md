@@ -1,0 +1,1 @@
+A missing input makes the entire command fail, even if it also prints useful lines. Check optional documents for existence separately and read required documents regardless. Use configuration from the active checkout. A .env.example is a template and cannot supply runtime settings. Choose a command that can complete using files marked present.
