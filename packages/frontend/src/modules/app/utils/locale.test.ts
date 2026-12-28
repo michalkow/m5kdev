@@ -17,6 +17,15 @@ async function ensureI18n(): Promise<void> {
   await i18n.changeLanguage("en");
 }
 
+it("refreshes the session in apps that have not initialized i18next", async () => {
+  await jest.isolateModulesAsync(async () => {
+    const { syncAuthenticatedLocale } = await import("./locale");
+    const refresh = jest.fn(async () => undefined);
+    await syncAuthenticatedLocale("en_GB", refresh);
+    expect(refresh).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("syncI18nLocale", () => {
   beforeEach(async () => {
     await ensureI18n();

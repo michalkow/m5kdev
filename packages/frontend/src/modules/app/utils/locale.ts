@@ -13,6 +13,7 @@ export function getBrowserLocale(config: AuthLocaleConfig): string {
 }
 
 export async function syncI18nLocale(locale: string): Promise<void> {
+  if (!i18n.isInitialized) return;
   const languageTag = toI18nLanguageTag(locale);
   if (i18n.language === languageTag) return;
   await i18n.changeLanguage(languageTag);
