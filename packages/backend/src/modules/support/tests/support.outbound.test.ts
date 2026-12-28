@@ -14,7 +14,7 @@ const ctx = (userId: string, userRole = "user") => ({
 });
 const user = ctx("user");
 const staff = ctx("staff", "admin");
-async function fixture(translation: NonNullable<SupportConfig["translation"]>) {
+async function fixture(translation: NonNullable<SupportConfig["translation"]>, enabled = true) {
   const pool = createTestPool();
   const schema = { users, tags, taggings, ...tables };
   await prepareExperienceTables(pool, schema);
@@ -35,7 +35,7 @@ async function fixture(translation: NonNullable<SupportConfig["translation"]>) {
       nativeLocales: ["en", "pl", "de"],
       fallbackLocale: "en",
       translation: {
-        enabled: true,
+        enabled,
         budget: {
           monthlyCalls: 8,
           dailyUserCalls: 8,
@@ -53,6 +53,54 @@ async function fixture(translation: NonNullable<SupportConfig["translation"]>) {
   if (settings.isErr()) throw settings.error;
   return { support, pool };
 }
+
+it.each([
+  { enabled: true, locale: "en" },
+  { enabled: false, locale: "pl" },
+])(
+  "holds previews without translation ($enabled, $locale) until approved",
+  async ({ enabled, locale }) => {
+    const { support, pool } = await fixture(
+      {
+        id: "local-preview",
+        languages: ["en", "pl", "de"],
+        translate: async () => ({ text: "Unexpected translation" }),
+      },
+      enabled
+    );
+    try {
+      const { id } = (
+        await support.createCase(
+          { clientId: "question", subject: "Help", body: "Question", uiLocale: "en" },
+          user
+        )
+      )._unsafeUnwrap();
+      const reply = { id, clientId: "reply", body: "Answer", locale, preview: true };
+      const held = (await support.sendMessage(reply, staff))._unsafeUnwrap();
+      expect(held.publishedAt).toBeNull();
+      expect(held.publishedBody).toBe("Answer");
+      const before = (await support.getCase({ id }, user))._unsafeUnwrap();
+      expect(before.messages.map((message) => message.body)).toEqual(["Question"]);
+      (
+        await support.controlMessage({ id, messageId: held.id, action: "publish-preview" }, staff)
+      )._unsafeUnwrap();
+      (
+        await support.sendMessage(
+          { ...reply, clientId: "normal", body: "Sent", preview: false },
+          staff
+        )
+      )._unsafeUnwrap();
+      const after = (await support.getCase({ id }, user))._unsafeUnwrap();
+      expect(after.messages.map((message) => message.publishedBody)).toEqual([
+        "Question",
+        "Answer",
+        "Sent",
+      ]);
+    } finally {
+      await pool.end();
+    }
+  }
+);
 
 it("publishes a held reply in the detected language when detection completes before its claim", async () => {
   const translated: string[] = [];

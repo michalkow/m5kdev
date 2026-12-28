@@ -600,6 +600,13 @@ export class SupportService extends BasePermissionService<
               .error;
           return existing;
         }
+        const authorKind =
+          state.identity.userRole === "admin" &&
+          (state.identity.userId !== current.userId || input.visibility === "internal")
+            ? "admin"
+            : "user";
+        if (input.preview && (authorKind !== "admin" || input.visibility !== "public"))
+          throw this.error("FORBIDDEN", "Only public staff replies can be previewed").error;
         if (input.attachmentIds.length > (this.config.maxAttachments ?? 5))
           throw this.error("BAD_REQUEST", "Too many attachments").error;
         const attachments = await this.repository.support.attachments(
@@ -632,11 +639,6 @@ export class SupportService extends BasePermissionService<
           if (sealed.isErr()) throw sealed.error;
         }
         const now = new Date();
-        const authorKind =
-          state.identity.userRole === "admin" &&
-          (state.identity.userId !== current.userId || input.visibility === "internal")
-            ? "admin"
-            : "user";
         const sourceLocale =
           input.locale?.replaceAll("_", "-") ??
           (authorKind === "admin"
@@ -650,6 +652,7 @@ export class SupportService extends BasePermissionService<
           input.visibility === "public" &&
           settings.value.translation.enabled &&
           sourceLocale !== targetLocale;
+        const held = translating || input.preview;
         const epoch =
           current.handlingEpoch +
           (authorKind === "admin" && input.visibility === "public" && current.handling === "ai"
@@ -686,11 +689,11 @@ export class SupportService extends BasePermissionService<
             targetLocale,
             preview: input.preview,
             publishedBody: translating ? null : input.body,
-            translationState: translating ? "pending" : "none",
+            translationState: translating ? "pending" : input.preview ? "ready" : "none",
             clientId: input.clientId,
             requestHash,
             acceptedAt: now,
-            publishedAt: translating ? null : now,
+            publishedAt: held ? null : now,
           },
           {
             caseId: input.id,
@@ -698,7 +701,7 @@ export class SupportService extends BasePermissionService<
             type:
               input.visibility === "internal"
                 ? "note.created"
-                : translating
+                : held
                   ? "message.accepted"
                   : "message.published",
             actorUserId: state.identity.userId,
@@ -707,7 +710,7 @@ export class SupportService extends BasePermissionService<
             occurredAt: now,
             data: {
               messageSequence: current.lastSequence + 1,
-              visibility: translating ? "internal" : input.visibility,
+              visibility: held ? "internal" : input.visibility,
               cycle:
                 current.status === "resolved" && authorKind === "user"
                   ? current.cycle + 1
@@ -717,7 +720,7 @@ export class SupportService extends BasePermissionService<
           },
           tx
         );
-        if (input.visibility === "public" && !translating) {
+        if (input.visibility === "public" && !held) {
           const updated = await this.repository.support.patchCase(
             input.id,
             authorKind === "user"

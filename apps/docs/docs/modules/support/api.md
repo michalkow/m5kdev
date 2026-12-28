@@ -74,6 +74,9 @@ staff state change, send the current `expectedVersion` and reload the Case on
 a conflict. Desk metrics and publication settings have their own permissions.
 Staff can set `visibility: "internal"` on `sendMessage` for a private note.
 Visibility defaults to `"public"` and `preview` defaults to `false`.
+For a public staff reply, `preview: true` holds the text and attachments until
+staff choose `publish-preview` or `send-original`. When translation is off or
+the languages match, the original text is ready for review immediately.
 
 | tRPC procedure | HTTP equivalent | Input and result |
 | --- | --- | --- |
