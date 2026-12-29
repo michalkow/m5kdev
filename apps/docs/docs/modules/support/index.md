@@ -183,7 +183,7 @@ access only: they expire, and email cannot recover or merge history.
 
 ## Add translation or a documentation assistant {#optional-automation}
 
-Configure translation, documentation answers or both. The assistant can hand off to a human when it cannot support an answer from the product guides. [Configure models and handoff](./assistant.md#optional-automation)
+Configure translation, documentation answers or both. The assistant can hand off to a human when it cannot support an answer from the product guides. [Configure models and handoff](./assistant.md#optional-automation) or [customize the assistant's instructions](./api.md#assistant-instructions).
 
 ## Publish documentation for the assistant {#documentation-releases}
 

@@ -15,6 +15,23 @@ For tRPC, include the Case `id` in the input wherever the route shows
 create or send command and reuse it when retrying that same command.
 [Handle conflicts and upload failures](./standalone-clients.md#other-operations-and-errors)
 
+## Assistant instructions
+
+Set `models.assistant.instructions` in `new SupportModule(...)` on the server.
+It affects only the built-in documentation assistant.
+[Configure the assistant](./assistant.md#optional-automation)
+
+| Value | System instructions |
+| --- | --- |
+| Omitted | Use the built-in prompt unchanged. |
+| `string` | Append the text as a separate paragraph after the built-in prompt. |
+| `{ override: string }` | Use only the supplied text. [Override example](./assistant.md#assistant-instructions) |
+
+The module rejects empty or whitespace-only instructions at startup in either mode.
+Custom text counts toward `maxInputCharacters`. Support records the mode and a
+hash of that text in the answer's prompt version, keeping the instructions out
+of the Case history.
+
 ## Web widget {#widget-trigger}
 
 [`SupportWidget`](./index.md#widget-trigger) renders a floating button and a

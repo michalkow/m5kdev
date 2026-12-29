@@ -92,6 +92,8 @@ export interface SupportDocumentationTools {
 }
 export interface SupportAssistantProvider {
   readonly id: string;
+  /** Account for app instructions without storing their text on a Case. */
+  readonly instructionMetadata?: { readonly version: string; readonly characters: number };
   /** Return Markdown text with public documentation links from scoped tools and matching citations; Support owns retries and publication. */
   answer(input: {
     userId: string | null;

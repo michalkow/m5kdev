@@ -20,7 +20,11 @@ import { AIAllowanceExceededError } from "../ai/ai.allowances";
 import type { AuthService } from "../auth/auth.service";
 import type { FileService } from "../file/file.service";
 import { supportOpenNow } from "./support.calendar";
-import { getSupportGuestProduct, supportConfigSchema } from "./support.config";
+import {
+  getSupportGuestProduct,
+  supportAnswerVersion,
+  supportConfigSchema,
+} from "./support.config";
 import { supportSchemas } from "./support.dto";
 import { defaultSupportGrants } from "./support.grants";
 import { supportCaseMetrics, supportDistribution } from "./support.metrics";
@@ -2307,7 +2311,8 @@ export class SupportService extends BasePermissionService<
       })),
       locale,
     };
-    const inputCharacters = JSON.stringify(payload).length + 1000;
+    const inputCharacters =
+      JSON.stringify(payload).length + 1000 + (provider?.instructionMetadata?.characters ?? 0);
     const claimed = await this.repository.support.transaction(async (tx) => {
       await this.repository.support.lockRequest("support:ai-budget", tx);
       const work = await this.repository.support.lockWork(candidate.id, tx);
@@ -2654,7 +2659,7 @@ export class SupportService extends BasePermissionService<
           citations,
           aiProvenance: {
             provider: provider.id,
-            promptVersion: "support-answer-v3",
+            promptVersion: provider.instructionMetadata?.version ?? supportAnswerVersion,
             resolutionOfferEpoch: current.handlingEpoch,
             corpusVersion: corpus.corpus.version,
             sourceHashes: [...usedSources.values()]
