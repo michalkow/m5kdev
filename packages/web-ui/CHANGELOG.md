@@ -1,5 +1,12 @@
 # @m5kdev/web-ui
 
+## 0.51.7
+
+### Patch Changes
+
+- @m5kdev/frontend@0.51.7
+- @m5kdev/commons@0.51.7
+
 ## 0.51.6
 
 ### Patch Changes
