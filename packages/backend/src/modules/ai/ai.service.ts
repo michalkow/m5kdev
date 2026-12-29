@@ -54,19 +54,26 @@ export type AIServiceGenerateImageParams = Omit<
   Parameters<typeof generateImage>[0],
   "model" | "maxRetries"
 > & { model: string };
-export type AIServiceGenerateTextParams = Omit<
+type GenerationSettings = Omit<
   GenerateTextParams,
-  "prompt" | "messages" | "model" | "output" | "maxRetries" | "prepareStep"
+  "prompt" | "messages" | "model" | "output" | "maxRetries" | "prepareStep" | "abortSignal"
 > &
-  GenerateTextInput &
-  ModelSelection & { removeMDash?: boolean };
+  ModelSelection;
 
-export type AIServiceGenerateObjectParams<T extends ZodType> = Omit<
-  AIServiceGenerateTextParams,
-  "removeMDash" | "messages" | "prompt"
-> &
+export type AIServiceGenerateTextParams = GenerationSettings &
+  GenerateTextInput & { abortSignal?: AbortSignal; removeMDash?: boolean };
+
+export type AIServiceGenerateObjectParams<T extends ZodType> = GenerationSettings &
   GenerateTextInput &
-  OutputPolicy<T>;
+  OutputPolicy<T> & { abortSignal?: AbortSignal };
+
+export type AIServiceGenerateExtractedObjectParams<T extends ZodType> = {
+  main: GenerationSettings & GenerateTextInput & { removeMDash?: boolean; abortSignal?: never };
+  extractor: GenerationSettings &
+    OutputPolicy<T> & { system: string; prompt?: never; messages?: never; abortSignal?: never };
+  abortSignal?: AbortSignal;
+};
+
 export type AIServiceOptions = RuntimeOptions & { allowances?: AllowanceDefaults };
 
 function readAgentMemory(agent: unknown): unknown | Promise<unknown> | undefined {
@@ -473,6 +480,38 @@ export class AIService<MastraInstance extends Mastra> extends BaseService<
           maxRetries: 0,
         });
         return removeMDash ? result.text.replaceAll("—", "-") : result.text;
+      })
+    );
+  }
+
+  async generateExtractedObject<T extends ZodType>(
+    params: AIServiceGenerateExtractedObjectParams<ZodType> & { extractor: { strictSchema: T } },
+    attribution: AIAttribution
+  ): ServerResultAsync<z.output<T>>;
+  async generateExtractedObject<T extends ZodType>(
+    params: AIServiceGenerateExtractedObjectParams<T>,
+    attribution: AIAttribution
+  ): ServerResultAsync<z.output<T>>;
+  async generateExtractedObject<T extends ZodType>(
+    { main, extractor, abortSignal }: AIServiceGenerateExtractedObjectParams<T>,
+    attribution: AIAttribution
+  ): ServerResultAsync<z.output<T>> {
+    return this.throwableAsync(() =>
+      this.models.operation(attribution, "generateExtractedObject", async () => {
+        // Reject unusable extraction settings before paying for the main answer.
+        this.models.resolveSelection(extractor);
+        if (repairBudget(extractor.repairBudget) && extractor.repairModels) {
+          this.models.resolveSelection({ ...extractor, models: extractor.repairModels });
+        }
+        const report = await this.generateText(
+          { removeMDash: false, ...main, abortSignal },
+          attribution
+        );
+        if (report.isErr()) return err(report.error);
+        return this.generateObject<T>(
+          { ...extractor, prompt: report.value, abortSignal },
+          attribution
+        );
       })
     );
   }

@@ -31,12 +31,21 @@ For direct generation, pass the configured OpenRouter provider in
 | --- | --- | --- |
 | `generateText(params, attribution)` | A prompt or messages with a task. Set `removeMDash: false` to keep em dashes in the answer. | String. |
 | `generateObject(params, attribution)` | A prompt with `safeSchema` and optional local `strictSchema`. | Parsed value typed from the strict schema when present, otherwise the safe schema. |
+| `generateExtractedObject(params, attribution)` | [Research and extract](./index.md#research-first-then-extract) with one prompt factory. | Parsed value typed from the extractor’s strict schema when present, otherwise its safe schema. |
 | `agentGenerate(id, input, attribution, options?)` | A registered Agent with instructions and optional tools or Memory. | Native generation result, including `.text`. |
 | `agentStream(id, input, attribution, options?)` | Consume a registered Agent's stream on the server. | Native Mastra stream result. For a browser, use the [chat routes](./agents.md#connect-a-chat-screen). |
 | `agentObject(target, input, attribution, policy, options?)` | A registered id or a managed Agent instance with a structured output policy. | Parsed value. |
 | `generateImage(params, attribution)` | An image model and image prompt. | AI SDK image generation result. |
 | `generateReplicate(model, options)` / `generateTranscript(fileUrl)` | An app with a Replicate client. Transcription takes a readable media URL. | Provider output object or `{ text, metadata }` for a transcript. |
 | `generateIdeogram(input)` | An app with the Ideogram service enabled and configured. | Ideogram V3 generation output. |
+
+Use `createExtractedObjectPromptParams` from `@m5kdev/backend/modules/ai/ai.prompt`
+to define both stages. `main` takes a task and a prompt or messages, with optional
+system instructions. The answer is preserved verbatim by default. `extractor`
+takes its own task, required `system` instructions and structured output policy.
+The service supplies the answer as the extractor's prompt. Pass `abortSignal`
+at the top level to cancel both stages. Main errors stop extraction. Extraction
+uses the same validation errors and repair policy as `generateObject`.
 
 ### Prompt options
 
@@ -45,7 +54,9 @@ For direct generation, pass the configured OpenRouter provider in
 | `task` | Required model list selector: `chat`, `structured` or `research`. |
 | `models` | Ordered model ids for this call. Overrides the app's `options.taskModels[task]`, which overrides framework defaults. |
 | `primaryRetries`, `adjustForHealth` | Primary transient retries default to one. Each fallback has one attempt. Set health adjustment to false to retain your model order. |
-| `safeSchema` / `strictSchema` | For structured output, give the provider a permissive schema and enforce essential additional invariants locally. |
+| `safeSchema` | Required for `generateObject`, `agentObject` and the `extractor` in `generateExtractedObject`. Describes the provider-facing shape using permissive field types. |
+| `strictSchema` | Optional local validation of the safe result. Use only for constraints the consumer depends on. |
+| `maxOutputTokens` | Optional output ceiling for direct generation. [Review production traces](./index.md#review-production-traces) before setting a normal limit. |
 | `repairBudget`, `repairModels` | Local strict validation can trigger this many repair attempts (default zero). Optionally choose an ordered model list for repair. |
 
 An exhausted structured validation failure returns `BAD_GATEWAY`. The error

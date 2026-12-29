@@ -109,7 +109,15 @@ describe("scaffoldProject", () => {
     expect(spawnSync("pnpm", ["check:modules"], { cwd: app.targetDirectory }).status).toBe(0);
     expect(await read("apps/server/src/schema.ts")).toContain("aiAllowanceOverrides");
     expect(await read("apps/server/src/schema.ts")).toContain("billingTestPlanAssignments");
-    expect(await read("AGENTS.md")).toContain("strictSchema");
+    const guidance = await read("AGENTS.md");
+    expect(guidance).toContain("createExtractedObjectPromptParams");
+    expect(guidance).toContain("generateExtractedObject");
+    expect(guidance).toContain('task: "research"');
+    expect(guidance).toContain('task: "structured"');
+    expect(guidance).toContain("safeSchema");
+    expect(guidance).toContain("strictSchema");
+    expect(guidance).toContain("Leave `maxOutputTokens` unset");
+    expect(await read("apps/server/AGENTS.md")).toContain("generateExtractedObject");
     expect(
       JSON.parse(await read("apps/server/package.json")).scripts["ai:extract-links"]
     ).toContain("src/extract-links.ts");
@@ -208,6 +216,8 @@ describe("scaffoldProject", () => {
       expect(agents).toMatch(/concrete user need/);
       expect(agents).toMatch(/complete user journey/);
       expect(agents).toMatch(/measure the path the user waits for/);
+      expect(agents).toContain("generous finite timeout");
+      expect(agents).toMatch(/successful production traces/i);
       expect(agents).toContain("doctor --full");
       expect(agents).toContain("Configured but untested");
       expect(agents).toContain("before making changes");
