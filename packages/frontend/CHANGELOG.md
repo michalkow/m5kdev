@@ -1,5 +1,25 @@
 # @m5kdev/frontend
 
+## 0.51.6
+
+### Patch Changes
+
+- d3af5b6: Permission checks now share one decision path for single records, filtered collections and paginated results.
+  Waitlist signup verifies the proof against the validated invitation and respects custom repository denials.
+  Apps such as Starter Expo can refresh sessions without initializing i18next or triggering a translation error.
+  Clay now reports a failed outbound delivery immediately and preserves the upstream cause instead of waiting for a callback timeout.
+  Generated Playwright tests check the MCP tools available for the selected modules.
+  Shared client controls, schema helpers, email templates and media adapters reuse common implementations.
+  The reference app reuses its validated startup configuration without requesting it a second time.
+- d3af5b6: Landing upgrades preserve existing credentials and generate a fresh secret for each app that needs one.
+  Generated apps pass formatting checks when optional routes and Workflow handlers are omitted.
+  Starter mounts test routes only for explicit local Playwright profiles.
+  Notification inbox and preference reads use the active organization for both requests and cached results.
+  Support holds public staff reply previews until publication even when translation is skipped.
+  Inbound callbacks keep the first recorded outcome when a delivery races a timeout or provider failure.
+- Updated dependencies [d3af5b6]
+  - @m5kdev/commons@0.51.6
+
 ## 0.51.5
 
 ### Patch Changes
