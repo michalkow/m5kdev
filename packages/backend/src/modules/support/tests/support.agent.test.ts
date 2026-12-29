@@ -35,6 +35,7 @@ it.each([
     text: "Otwórz Pracownicy i wybierz Dodaj pracownika.",
     daily: 5,
     invalidCitation: false,
+    instructionMetadata: { version: "fixture-override", characters: 4000 },
   },
   {
     question: "Jak mogę dodać kategorię w kosztach zmiennych?",
@@ -74,12 +75,15 @@ it.each([
     const searched: string[] = [];
     let caseId = "";
     const toolFailure = "toolFailure" in scenario && scenario.toolFailure;
+    const instructionMetadata =
+      "instructionMetadata" in scenario ? scenario.instructionMetadata : undefined;
     const invalidate = "invalidate" in scenario ? scenario.invalidate : undefined;
     const initialSearchSizes: number[] = [];
     const reads: string[] = [];
     let firstReservationError: unknown;
     const reservations: string[] = [];
     let returnedAnswer = false;
+    let payloadCharacters = 0;
     const support: SupportService = new SupportService(
       { support: new SupportRepository({ orm, schema }) },
       {},
@@ -102,7 +106,9 @@ it.each([
         },
         assistant: {
           id: "synthetic-agent",
-          answer: async ({ question, documentation, reserveStep }) => {
+          instructionMetadata,
+          answer: async ({ question, history, locale, documentation, reserveStep }) => {
+            payloadCharacters = JSON.stringify({ question, history, locale }).length;
             initialSearchSizes.push((await documentation.search(question)).length);
             try {
               await reserveStep();
@@ -257,6 +263,13 @@ it.each([
           authorKind: "ai",
           citations: ["https://help.local/team"],
         });
+        const messages = await orm.select().from(tables.supportMessages);
+        expect(
+          messages.find((message) => message.authorKind === "ai")?.aiProvenance?.promptVersion
+        ).toBe(instructionMetadata?.version ?? "support-answer-v3");
+        const usage = await orm.select().from(tables.supportUsage);
+        const expected = payloadCharacters + 1000 + (instructionMetadata?.characters ?? 0);
+        expect(usage.map((step) => step.inputCharacters)).toEqual([expected, expected]);
       }
       expect(searched).toEqual(
         scenario.daily === 1 ? [scenario.question] : [scenario.question, scenario.query]

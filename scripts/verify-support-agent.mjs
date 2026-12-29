@@ -9,6 +9,7 @@ const { PgVector } = await import(require.resolve("@mastra/pg"));
 let requests = 0;
 let reservations = 0;
 const tools = [];
+const guidance = "Start each procedure with the screen the customer needs to open.";
 const provider = createOpenRouter({
   apiKey: "synthetic",
   fetch: async (_url, init) => {
@@ -19,6 +20,10 @@ const provider = createOpenRouter({
       .join("\n");
     assert.match(instructions, /Markdown/);
     assert.match(instructions, /\[label\]\(url\)/);
+    assert.ok(instructions.includes(guidance));
+    for (const message of request.messages) {
+      if (message.role !== "system") assert.ok(!JSON.stringify(message).includes(guidance));
+    }
     const step = requests++;
     const delta =
       step === 0
@@ -110,6 +115,7 @@ try {
     models: {
       assistant: {
         model: "synthetic/test",
+        instructions: guidance,
         search: { embeddingModel: "synthetic", indexName: "mastra_support_docs", maxNewChunks: 10 },
       },
     },
@@ -151,6 +157,8 @@ try {
       },
     },
   };
+  assert.equal(assistant.instructionMetadata.characters, guidance.length);
+  assert.match(assistant.instructionMetadata.version, /^support-answer-v3\+append:[a-f0-9]{64}$/);
   const answer = await assistant.answer(input);
   assert.deepEqual(answer, {
     supported: true,

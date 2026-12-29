@@ -1,5 +1,15 @@
 import { z } from "zod";
 import type { SupportGuestConfig } from "./support.types";
+
+export const supportAnswerVersion = "support-answer-v3";
+
+const instructionText = z.string().regex(/\S/, "Support instructions must contain text");
+export const supportInstructionsSchema = z.union([
+  instructionText,
+  z.strictObject({ override: instructionText }),
+]);
+export type SupportInstructions = z.infer<typeof supportInstructionsSchema>;
+
 /** Configuration boundary; provider secrets remain in the owning AI/app composition. */
 export const supportConfigSchema = z.object({
   guest: z
@@ -36,7 +46,13 @@ export const supportConfigSchema = z.object({
     })
     .optional(),
   assistant: z
-    .object({ id: z.string().min(1), answer: z.custom((value) => typeof value === "function") })
+    .object({
+      id: z.string().min(1),
+      instructionMetadata: z
+        .object({ version: z.string().min(1), characters: z.number().int().positive() })
+        .optional(),
+      answer: z.custom((value) => typeof value === "function"),
+    })
     .optional(),
   documentation: z
     .object({
@@ -65,6 +81,7 @@ export const supportConfigSchema = z.object({
       assistant: z
         .object({
           model: z.string().trim().min(1),
+          instructions: supportInstructionsSchema.optional(),
           maxSteps: z.number().int().min(2).max(10).optional(),
           search: z.object({
             embeddingModel: z.string().trim().min(1),
