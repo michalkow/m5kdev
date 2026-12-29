@@ -205,16 +205,21 @@ export class ManagedModels {
     }
   }
 
+  resolveSelection(selection: ModelSelection) {
+    const baseline = resolveTaskModels(selection, this.options.taskModels);
+    const primaryRetries = selection.primaryRetries ?? 1;
+    if (!Number.isSafeInteger(primaryRetries) || primaryRetries < 0)
+      throw new Error("Invalid primary retry count");
+    return { baseline, primaryRetries };
+  }
+
   language(
     selection: ModelSelection,
     config: ModelOptions = {},
     bound?: AIOperation,
     feature?: string
   ): Language {
-    const baseline = resolveTaskModels(selection, this.options.taskModels);
-    const primaryRetries = selection.primaryRetries ?? 1;
-    if (!Number.isSafeInteger(primaryRetries) || primaryRetries < 0)
-      throw new Error("Invalid primary retry count");
+    const { baseline, primaryRetries } = this.resolveSelection(selection);
     const execute = async <T>(
       signal: AbortSignal | undefined,
       structured: boolean,

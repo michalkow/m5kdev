@@ -13,7 +13,8 @@ alwaysApply: false
 - Keep orchestration/business logic in service; repositories handle persistence only.
 - Implement service methods as **procedures** using `this.procedure("name")` builder chains.
 - Propagate `ServerResultAsync` consistently and use `err(...)`/`ok(...)` composition.
-- Prefer helper methods for repeated workflows (prompt prep, query assembly, enrichment).
+- Prefer helper methods for repeated workflows such as enrichment.
+- Before adding any LLM call, follow “Route AI work before choosing files” in the root `AGENTS.md`. Keep prompts and schemas in prompt factories. The service orchestrates research and extraction through the injected `AIService`.
 
 ## Avoid Trivial Service Delegation
 

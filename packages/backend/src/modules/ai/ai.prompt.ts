@@ -1,6 +1,8 @@
 import mustache from "mustache";
-
+import type { ZodType } from "zod";
 import type { ModelSelection } from "./ai.models";
+import type { AIServiceGenerateExtractedObjectParams } from "./ai.service";
+
 export type PromptSettings = {
   name?: string;
   type?: "text" | "chat";
@@ -43,9 +45,18 @@ export function createGeneratePromptParams<Args extends unknown[], Params extend
   return factory;
 }
 
+/** Keep the main instructions and the structured extractor in a single prompt factory. */
+export function createExtractedObjectPromptParams<
+  Args extends unknown[],
+  Params extends AIServiceGenerateExtractedObjectParams<ZodType>,
+>(factory: (...args: Args) => Params): (...args: Args) => Params {
+  return factory;
+}
+
 /** Keeps the Agent instructions and model policy together in an app-owned prompt file. */
-export function defineAgentPrompt<Args extends unknown[], P extends ModelSelection & { instructions: string }>(
-  factory: (...args: Args) => P
-): (...args: Args) => P {
+export function defineAgentPrompt<
+  Args extends unknown[],
+  P extends ModelSelection & { instructions: string },
+>(factory: (...args: Args) => P): (...args: Args) => P {
   return factory;
 }

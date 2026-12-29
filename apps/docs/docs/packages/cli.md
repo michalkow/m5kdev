@@ -118,6 +118,10 @@ a `PROJECT.md`, agents use it for the product's purpose and priorities.
 Public-facing changes begin with the reader's task and example and include the
 affected docs. This applies to direct implementation too.
 
+All templates cover timeouts for long operations. Server templates also explain
+[how to choose a generation method](../modules/ai/index.md#choose-a-generation-method),
+validate structured output and use production traces to set output limits.
+
 ## Changesets
 
 Run `pnpm cs:add` to record the affected packages, bump and summary in a

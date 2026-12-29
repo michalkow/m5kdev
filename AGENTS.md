@@ -27,6 +27,18 @@ in the same change. For an internal-only change, check that existing examples
 still hold. Verify public examples against exports and working callers, then
 build the docs. Follow the [framework writing guide](apps/docs/docs/guides/module-documentation.md).
 
+## Timeouts for long-running operations
+
+Start with a generous finite timeout in testing and on first release. Budget
+for the whole operation, including slow inputs, retries, fallbacks and any
+model extraction or repair steps. Respect existing hard deadlines and cancellation.
+Comment the provisional value where defined, for example
+`// Review successful production traces before reducing this timeout.`
+
+Tighten only after reviewing representative successful production traces for
+that operation. Leave headroom for slow valid runs. Never size a production
+timeout from local tests, CI timings or a single fast response.
+
 ## Architecture Intent
 
 - Treat `@m5kdev/backend` as a composable backend stack, not a closed framework.
@@ -72,19 +84,45 @@ use the owning layer's skill. Follow these rules even if skills are missing
 or their examples target an older API.
 
 - Register `AIModule` in the app root. Execute through the injected `AIService`
-  (`generateText`, `generateObject`, `agentGenerate`, `agentObject`, `agentStream`).
+  (`generateText`, `generateObject`, `generateExtractedObject`, `agentGenerate`,
+  `agentObject`, `agentStream`).
   Never embed prompt text in a service or call a provider SDK to bypass AIService.
   Supply trusted attribution separately at execution.
 - Put one synchronous `create<UseCase>Prompt` factory per file in the module's
   `prompts/` folder, e.g. `posts/prompts/posts.summary.prompt.ts`. Use
-  `createGeneratePromptParams` for direct generation and `defineAgentPrompt`
+  `createGeneratePromptParams` for single-stage generation and `defineAgentPrompt`
   for Agent instructions. Keep wording, Memory additions, task or ordered models,
   settings, schemas and repair budget together. Only prompt factories import
   shared wording from `prompts/<module>.prompt.utils.ts`.
-- For structured output, pass an explicit permissive `safeSchema` to generation.
-  Add a local `strictSchema` only for an essential downstream invariant, e.g.
-  `z.string()` on the wire and `z.url()` before using a link. Provider support for
-  length and format constraints varies. Keep repairs opt-in.
+
+Choose the generation method before writing the prompt.
+
+- **Research or reasoning followed by typed output** — prefer
+  `generateExtractedObject`. Use `createExtractedObjectPromptParams` to keep
+  both stages in one prompt file. Give `main` a capable model with
+  `task: "research"`, instructions and the input. Give `extractor` a smaller,
+  cheaper model with `task: "structured"`, its own `system` instructions and
+  the schemas. Tell it to treat the main answer as data and extract only
+  supported facts. AIService passes the answer and admits both stages once.
+- **Prose is the result** — use `generateText` for summaries, drafts or explanations.
+- **The input already contains the facts** — use `generateObject` directly for
+  classification or field extraction. Avoid asking for JSON in prose and parsing it.
+
+For `generateObject`, `agentObject` and the `generateExtractedObject` extractor,
+supply an explicit `safeSchema` with the provider-facing shape and permissive
+types. Keep format, length and custom refinements out of it. Add a local
+`strictSchema` only for an essential downstream invariant, e.g. `z.string()`
+on the wire and `z.url()` before using a link. Omit it when the safe shape
+suffices. Keep repairs opt-in (`repairBudget` defaults to zero).
+
+Leave `maxOutputTokens` unset for new prompts, including extraction. If user
+input could trigger extreme output, comment on the risk in the prompt factory.
+Only if a safeguard is necessary, set a provisional ceiling far above any
+normal complete answer and comment that it needs production review.
+Set or lower a normal cap only after reviewing complete,
+successful production traces for that prompt and model. Allow headroom above
+long normal answers. Never infer a cap from tests or truncated output. Preserve
+existing provider limits and spending controls.
 
 Use the applicable skills by task before editing. For table changes use
 `rule-module-db`, API validation `rule-module-dto`, shared contracts
