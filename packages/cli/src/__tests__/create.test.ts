@@ -98,6 +98,43 @@ describe("scaffoldProject", () => {
       skipGit: true,
     });
     const read = (file: string) => fs.readFile(path.join(app.targetDirectory, file), "utf8");
+    expect(JSON.parse(await read("package.json")).scripts["check:ai"]).toBe(
+      "node apps/server/check-ai.mjs"
+    );
+    expect(await read(".github/workflows/check.yml")).toContain("pnpm check:ai");
+    await fs.mkdir(path.join(app.targetDirectory, "node_modules"), { recursive: true });
+    await fs.symlink(
+      path.dirname(require.resolve("typescript/package.json")),
+      path.join(app.targetDirectory, "node_modules/typescript"),
+      "dir"
+    );
+    const run = () =>
+      spawnSync(process.execPath, ["apps/server/check-ai.mjs"], {
+        cwd: app.targetDirectory,
+        encoding: "utf8",
+      });
+    expect(run().status).toBe(0);
+    const file = path.join(app.targetDirectory, "apps/server/src/bypass.ts");
+    await fs.writeFile(
+      file,
+      'import type { LanguageModel } from "ai"; import { generateText as ask } from "ai"; ask({});'
+    );
+    const invalid = run();
+    expect(invalid.status).toBe(1);
+    expect(invalid.stderr).toContain("bypass.ts:1");
+    await fs.writeFile(file, 'import * as sdk from "ai"; sdk.streamText({});');
+    expect(run().status).toBe(1);
+    await fs.writeFile(
+      file,
+      'const agent=mastra.getAgent("editor"); agent.generate("input");\nconst m = router.chat("test"); m.doGenerate({});\nm.doStream({});'
+    );
+    const bypass = run();
+    for (const line of [1, 2, 3]) expect(bypass.stderr).toContain(`bypass.ts:${line}`);
+    await fs.writeFile(
+      file,
+      'import type { LanguageModel } from "ai"; const service = { generateText() {} }; service.generateText();'
+    );
+    expect(run().status).toBe(0);
     const conversation = "apps/server/src/modules/conversation";
     expect(await read(`${conversation}/prompts/conversation.prompt.ts`)).toContain(
       "defineAgentPrompt"
@@ -1233,7 +1270,7 @@ describe("scaffoldProject", () => {
         };
       };
     };
-    expect(workflow.on).toEqual({ push: { branches: ["**"] } });
+    expect(workflow.on).toEqual({ pull_request: null, push: { branches: ["main"] } });
     const steps = workflow.jobs.check.steps;
     const baseExpression = workflow.jobs.check.env.BASE_REF;
     // This expression uses the JavaScript-compatible boolean/string subset of Actions syntax.
@@ -1263,13 +1300,15 @@ describe("scaffoldProject", () => {
       await fs.readFile(path.join(web.targetDirectory, "package.json"), "utf8")
     ) as { scripts: Record<string, string> };
     expect(rootPackage.scripts.test).toBe("turbo run test");
+    expect(rootPackage.scripts["check:ai"]).toBeUndefined();
+    expect(runs).not.toContain("check:ai");
 
     const landing = await scaffold("migration-checks-landing", "landing");
     const landingWorkflow = await fs.readFile(
       path.join(landing.targetDirectory, ".github/workflows/check.yml"),
       "utf8"
     );
-    expect(parse(landingWorkflow).on).toEqual({ push: { branches: ["**"] } });
+    expect(parse(landingWorkflow).on).toEqual({ pull_request: null, push: { branches: ["main"] } });
     expect(landingWorkflow).not.toContain("drizzle");
     expect(landingWorkflow).not.toContain("check:modules");
     expect(landingWorkflow).not.toContain("m5k:");

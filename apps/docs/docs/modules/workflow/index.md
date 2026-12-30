@@ -10,6 +10,8 @@ Use [Jobs, retries and schedules](./jobs.md) for awaitable results, repeat
 delivery and cron setup. The [Workflow API reference](./api.md) lists builder
 methods, queue options and the client status queries.
 
+For multi-stage jobs, [trace and resume paid work](./recovery.md).
+
 ## Register a queue {#registration}
 
 Configure Redis at the app root. In an app with Auth and Email, add Workflow

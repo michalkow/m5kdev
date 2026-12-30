@@ -6,7 +6,7 @@ import { promisify } from "node:util";
 import { mergeManagedCatalog } from "./catalog";
 import { ChangeSet, findRepositorySymlink } from "./changes";
 import { collectTemplateFiles } from "./fs";
-import { createManagedState, type ManagedState, sha256 } from "./state";
+import { createManagedState, exclusionPath, type ManagedState, sha256 } from "./state";
 import {
   getExcludedFeaturePaths,
   getTemplateFilePolicy,
@@ -96,6 +96,7 @@ async function mergeText(base: Buffer, local: Buffer, target: Buffer): Promise<s
 export interface ReconcileResult {
   changes: ChangeSet;
   targetState: ManagedState;
+  excludedChanges: string[];
   dependenciesChanged: boolean;
 }
 
@@ -117,6 +118,19 @@ export async function reconcileTemplates(options: {
     manifest: target.manifest,
     appliedMigrations: options.state.appliedMigrations,
   });
+  const excludedChanges: string[] = [];
+  const excluded = [...(options.state.excludedPaths ?? [])];
+  const matchesExclusion = (file: string) =>
+    excluded.some((p) => (p.endsWith("/") ? file.startsWith(p) : file === p));
+  const optional = (file: string) =>
+    (targetState.files[file]?.policy ?? options.state.files[file]?.policy) === "merge" &&
+    !target.manifest.requiredPaths.includes(file);
+  // Excluded paths no longer have a managed baseline. Detect upstream removals
+  // from their hashes without reading app files that the user opted out of.
+  for (const file of Object.keys(options.state.excludedHashes ?? {})) {
+    if (matchesExclusion(file) && !targetState.files[file]) excludedChanges.push(file);
+  }
+  if (excluded.length) targetState.excludedPaths = excluded;
   const targetFiles = new Map(target.files.map((file) => [file.relativePath, file]));
   const mergeCandidates: Array<{
     path: string;
@@ -165,6 +179,28 @@ export async function reconcileTemplates(options: {
   for (const rename of target.manifest.sync.renames ?? []) {
     const baseline = options.state.files[rename.from];
     const targetFile = targetFiles.get(rename.to);
+    // Route previously excluded files through ordinary addition handling so
+    // removing an exclusion also restores a file after a template rename.
+    if (
+      targetFile &&
+      (options.state.excludedHashes?.[rename.from] || (baseline && matchesExclusion(rename.from)))
+    ) {
+      if (
+        matchesExclusion(rename.from) &&
+        !matchesExclusion(rename.to) &&
+        optional(rename.to) &&
+        exclusionPath.safeParse(rename.to).success
+      ) {
+        excluded.push(rename.to);
+      }
+      continue;
+    }
+    if (
+      !baseline &&
+      targetFile &&
+      (options.state.excludedHashes?.[rename.to] || options.state.files[rename.to])
+    )
+      continue;
     if (!baseline || !targetFile) {
       changes.addConflict({
         path: rename.from,
@@ -249,6 +285,16 @@ export async function reconcileTemplates(options: {
         path: relativePath,
         reason: `Managed path contains symbolic link ${symlink}.`,
       });
+      continue;
+    }
+    if (optional(relativePath) && matchesExclusion(relativePath)) {
+      const hash = targetState.files[relativePath]?.sha256;
+      if (hash) {
+        targetState.excludedHashes ??= {};
+        targetState.excludedHashes[relativePath] = hash;
+      }
+      if (hash !== options.state.excludedHashes?.[relativePath]) excludedChanges.push(relativePath);
+      delete targetState.files[relativePath];
       continue;
     }
     const localStat = await fs.lstat(localPath).catch(() => null);
@@ -392,5 +438,5 @@ export async function reconcileTemplates(options: {
     }
   }
 
-  return { changes, targetState, dependenciesChanged };
+  return { changes, targetState, dependenciesChanged, excludedChanges };
 }

@@ -128,3 +128,32 @@ Run `pnpm cs:add` to record the affected packages, bump and summary in a
 Changeset. Commit it with the change. To prepare a release, run
 `pnpm cs:version` and `pnpm install`, then review versions, changelogs and
 the lockfile together. Generated app packages remain private.
+
+## Keep removed Starter files out of upgrades
+
+After removing an example module, add a top-level `excludedPaths` array to
+`.m5kdev.json` and commit it with the removal. For example, use
+`["apps/server/src/modules/posts/"]` to skip that directory and future files
+beneath it. Use an exact filename to skip a single file. Preview with
+`update --dry-run`. The CLI reports changes to skipped paths and preserves
+the list on update. Remove an entry after applying the exclusion and preview
+again to restore the current template files.
+
+Use paths relative to the app root under server, shared, webapp or Expo
+`src/modules/`, under `apps/e2e/tests/`, or the exact
+`.github/workflows/check.yml` path if you replaced that workflow. Leave
+`excludedHashes` to the CLI. Exclusions skip merge-managed paths. They do
+not remove files or update references, suppress migrations, or override
+required and ensured files. When an excluded file moves to another optional
+path, the CLI carries that exclusion to the new path. Review the old and new
+paths in the preview. Upstream removals are reported once.
+
+For apps using GitHub Actions, `doctor` warns when it cannot identify PR
+steps running pnpm lint, type checks, tests and applicable module and AI
+checks. It examines run commands in any PR workflow. Wrappers and reusable
+workflows may need manual review. This check cannot prove the jobs ran.
+
+Generated GitHub Actions checks run on pull requests and pushes to main.
+AI apps also run [the managed generation check](../modules/ai/testing.md).
+Keep provider replays in the ordinary test suite. Live evaluations require
+a separate, explicitly enabled test environment.

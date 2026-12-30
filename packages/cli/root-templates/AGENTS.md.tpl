@@ -67,6 +67,15 @@ guide steps, then run `doctor --full` and verify the affected paths explicitly.
 Report **Verified**, **Configured but untested**, or **Blocked** with scoped
 evidence and next steps; distinguish configured files from actual execution.
 
+## Design recoverable workflows
+
+Before building a long or paid workflow, read [Resume paid work](https://github.com/michalkow/m5kdev/blob/main/apps/docs/docs/modules/workflow/recovery.md).
+Map the stages through persisted output. Save paid results atomically before
+dependent work, reuse compatible checkpoints on resume and handle uncertain
+dispatches explicitly. Trace each stage with a stable run ID and metadata-only
+OpenTelemetry spans. Test interruption after each paid stage and assert dispatch
+counts. Keep technical failures separate from negative business outcomes.
+
 ## Timeouts for long-running operations
 
 Start with a generous finite timeout in testing and on first release. Budget
@@ -78,6 +87,18 @@ Comment the provisional value where defined, for example
 Tighten only after reviewing representative successful production traces for
 that operation. Leave headroom for slow valid runs. Never size a production
 timeout from local tests, CI timings or a single fast response.
+
+// m5k:ai:start
+Run `pnpm check:ai` after server changes. Keep generation behind the injected AIService.
+// m5k:ai:end
+
+## Testing AI integrations
+
+Use [offline provider replay](https://github.com/michalkow/m5kdev/blob/main/apps/docs/docs/modules/ai/testing.md)
+in CI. For a live test use the dedicated test key and one stable task ID
+across commands, retries and workers. Share a maximum of USD 0.10 per agent
+task. Ask the user before raising it. Never reset the ID or budget directory
+to bypass the limit. Stop and reconcile unknown charges before more calls.
 
 ## Hosted service usage
 

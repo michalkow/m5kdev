@@ -40,6 +40,20 @@ describe("managed repository commands", () => {
     await fs.rm(tempRoot, { recursive: true, force: true });
   });
 
+  it("warns about missing PR validation and recognizes an alternate workflow", async () => {
+    const folder = path.join(repoRoot, ".github/workflows");
+    await fs.unlink(path.join(folder, "check.yml"));
+    const codes = async () =>
+      (await diagnoseManagedRepo({ repoRoot, checkInstallation: false })).diagnostics.map(
+        (d) => d.code
+      );
+    expect(await codes()).toContain("PR_CHECKS_MISSING");
+    await fs.writeFile(
+      path.join(folder, "custom.yml"),
+      "on: [pull_request]\njobs:\n  verify:\n    steps:\n      - run: pnpm lint && pnpm check-types && pnpm test && pnpm check:modules\n"
+    );
+    expect(await codes()).not.toContain("PR_CHECKS_MISSING");
+  });
   it("reports missing installation without confusing it with source compatibility", async () => {
     const report = await diagnoseManagedRepo({ repoRoot });
     expect(report.ok).toBe(false);

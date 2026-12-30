@@ -1,5 +1,6 @@
 import { createOpenRouter } from "@openrouter/ai-sdk-provider";
 import { generateText } from "ai";
+import { z } from "zod";
 import { type AttemptJournal, ManagedModels } from "../ai.runtime";
 
 it.each([
@@ -326,3 +327,39 @@ it.each(["authentication", "abort", "cycle"])(
     expect(fetch).toHaveBeenCalledTimes(1);
   }
 );
+
+it("retains safe-schema fallback for malformed length-limited objects", async () => {
+  const calls: string[] = [];
+  const provider = createOpenRouter({
+    apiKey: "test",
+    fetch: async (_url, init) => {
+      const { model } = JSON.parse(String(init?.body));
+      calls.push(model);
+      return Response.json({
+        model,
+        choices: [
+          {
+            message: {
+              role: "assistant",
+              content: model === "primary" ? '{"partial":' : '{"answer":"ok"}',
+            },
+            finish_reason: model === "primary" ? "length" : "stop",
+          },
+        ],
+      });
+    },
+  });
+  const runtime = new ManagedModels(provider, { async start() {}, async finish() {} });
+  const result = await runtime.operation({ kind: "platform" }, "generateObject", () =>
+    generateText({
+      model: runtime.language(
+        { task: "structured", models: ["primary", "backup"] },
+        { safeSchema: z.object({ answer: z.string() }) }
+      ),
+      prompt: "answer",
+      maxRetries: 0,
+    })
+  );
+  expect(result.text).toBe('{"answer":"ok"}');
+  expect(calls).toEqual(["primary", "backup"]);
+});

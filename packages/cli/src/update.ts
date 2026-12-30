@@ -509,6 +509,14 @@ export async function updateManagedRepo(options: UpdateCommandOptions): Promise<
     targetVersion,
     baseProvider: options.baseProvider,
   });
+  for (const path of reconciliation.excludedChanges) {
+    preflight.diagnostics.push({
+      code: "EXCLUDED_TEMPLATE_CHANGE",
+      severity: "info",
+      path,
+      message: "Skipped an excluded Starter path. Review upstream changes before restoring it.",
+    });
+  }
   if (options.platform) {
     await planLandingEnvMigration({
       repoRoot: options.repoRoot,

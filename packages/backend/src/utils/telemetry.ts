@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { IncomingMessage } from "node:http";
 import { type Span, SpanStatusCode, type Tracer, trace } from "@opentelemetry/api";
-import { annotateSpanWithError } from "./errors";
+import { annotateSpanWithError, metadataOnlySpans } from "./errors";
 import { getPosthog } from "./posthog";
 import { isServerResult } from "./result";
 
@@ -183,6 +183,8 @@ function finalizeSpanResult<T>(span: Span, result: T): T {
 export async function withSpan<T>(
   options: {
     name: string;
+    /** Set false to record status without result or exception content. */
+    captureContent?: boolean;
     attributes?: Record<string, string | number | boolean>;
   },
   fn: (span: Span) => Promise<T> | T
@@ -193,11 +195,17 @@ export async function withSpan<T>(
     ...options.attributes,
   };
   return tracer.startActiveSpan(options.name, { attributes }, async (span) => {
+    if (options.captureContent === false) metadataOnlySpans.add(span);
     try {
       const result = await fn(span);
-      return finalizeSpanResult(span, result);
+      if (options.captureContent !== false) return finalizeSpanResult(span, result);
+      const failed = isServerResult(result) && result.isErr();
+      span.setStatus({ code: failed ? SpanStatusCode.ERROR : SpanStatusCode.OK });
+      span.end();
+      return result;
     } catch (error) {
-      annotateSpanWithError(span, error);
+      if (options.captureContent === false) span.setStatus({ code: SpanStatusCode.ERROR });
+      else annotateSpanWithError(span, error);
       span.end();
       throw error;
     }

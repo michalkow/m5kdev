@@ -31,7 +31,7 @@ For direct generation, pass the configured OpenRouter provider in
 | --- | --- | --- |
 | `generateText(params, attribution)` | A prompt or messages with a task. Set `removeMDash: false` to keep em dashes in the answer. | String. |
 | `generateObject(params, attribution)` | A prompt with `safeSchema` and optional local `strictSchema`. | Parsed value typed from the strict schema when present, otherwise the safe schema. |
-| `generateExtractedObject(params, attribution)` | [Research and extract](./index.md#research-first-then-extract) with one prompt factory. | Parsed value typed from the extractor’s strict schema when present, otherwise its safe schema. |
+| `generateExtractedObject(params, attribution, hooks?)` | [Research and extract](./index.md#research-first-then-extract) with one prompt factory. | Parsed value typed from the extractor’s strict schema when present, otherwise its safe schema. |
 | `agentGenerate(id, input, attribution, options?)` | A registered Agent with instructions and optional tools or Memory. | Native generation result, including `.text`. |
 | `agentStream(id, input, attribution, options?)` | Consume a registered Agent's stream on the server. | Native Mastra stream result. For a browser, use the [chat routes](./agents.md#connect-a-chat-screen). |
 | `agentObject(target, input, attribution, policy, options?)` | A registered id or a managed Agent instance with a structured output policy. | Parsed value. |
@@ -46,6 +46,41 @@ takes its own task, required `system` instructions and structured output policy.
 The service supplies the answer as the extractor's prompt. Pass `abortSignal`
 at the top level to cancel both stages. Main errors stop extraction. Extraction
 uses the same validation errors and repair policy as `generateObject`.
+
+### Save stage results and handle failures
+
+Pass optional `onTextGenerated({ text, metadata })` and
+`onObjectGenerated({ object, metadata })` callbacks at execution. Each runs once
+on successful completion of its stage. The object has passed any strict validation
+and transformations. Both callbacks are awaited. Throwing, rejecting or returning
+a failed ServerResult stops the operation without retrying the callback. A saved
+answer remains available even if extraction fails. See [Resume paid work](../workflow/recovery.md).
+
+Metadata contains `operationId` and the stage's `attempts`, including retries and
+repairs. Each carries its ID, execution ID, requested model and status, plus
+reported model, provider, finish reason, token counts and USD cost when available.
+Treat missing costs as unknown.
+
+```ts
+import { classifyAIFailure } from "@m5kdev/backend/modules/ai/ai.failure";
+
+if (result.isErr()) {
+  const kind = classifyAIFailure(result.error);
+  return store.recordFailure(runId, kind);
+}
+```
+
+The helper walks the cause chain of an AI error and preserves the original
+ServerError. Possible kinds are `timeout`, `cancelled`, `transport`, `provider`,
+`authentication`, `rate_limit`, `model_unavailable`, `allowance_exceeded`,
+`output_truncated`, `content_filtered`, `safe_validation`, `strict_validation` and `unknown`.
+A provider finish reason of length or content filtering fails the attempt,
+even if partial text parses. Neither the checkpoint callback for that stage
+nor subsequent extraction runs on incomplete output. A truncated structured
+response can still use the next configured model. Content filtering is terminal. Inspect
+`ai.failure.kind` on failed AI spans without recording the answer.
+Only classify failed operations. A valid negative finding belongs in the
+application's result. The kind does not grant another retry budget.
 
 ### Prompt options
 

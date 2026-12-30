@@ -24,6 +24,7 @@ import { err, ok } from "neverthrow";
 import type Replicate from "replicate";
 import { type ZodType, z } from "zod";
 import { ServerError } from "../../utils/errors";
+import { isServerResult } from "../../utils/result";
 import type { RequiredServiceActor } from "../base/base.actor";
 import type { ServerResult, ServerResultAsync } from "../base/base.dto";
 import { BaseService } from "../base/base.service";
@@ -36,6 +37,7 @@ import {
   ManagedModels,
   type RuntimeOptions,
   SafeOutputError,
+  type StageMetadata,
 } from "./ai.runtime";
 import {
   type OutputPolicy,
@@ -72,6 +74,11 @@ export type AIServiceGenerateExtractedObjectParams<T extends ZodType> = {
   extractor: GenerationSettings &
     OutputPolicy<T> & { system: string; prompt?: never; messages?: never; abortSignal?: never };
   abortSignal?: AbortSignal;
+};
+
+export type ExtractionHooks<T> = {
+  onTextGenerated?: (stage: { text: string; metadata: StageMetadata }) => unknown;
+  onObjectGenerated?: (stage: { object: T; metadata: StageMetadata }) => unknown;
 };
 
 export type AIServiceOptions = RuntimeOptions & { allowances?: AllowanceDefaults };
@@ -486,15 +493,18 @@ export class AIService<MastraInstance extends Mastra> extends BaseService<
 
   async generateExtractedObject<T extends ZodType>(
     params: AIServiceGenerateExtractedObjectParams<ZodType> & { extractor: { strictSchema: T } },
-    attribution: AIAttribution
+    attribution: AIAttribution,
+    hooks?: ExtractionHooks<z.output<T>>
   ): ServerResultAsync<z.output<T>>;
   async generateExtractedObject<T extends ZodType>(
     params: AIServiceGenerateExtractedObjectParams<T>,
-    attribution: AIAttribution
+    attribution: AIAttribution,
+    hooks?: ExtractionHooks<z.output<T>>
   ): ServerResultAsync<z.output<T>>;
   async generateExtractedObject<T extends ZodType>(
     { main, extractor, abortSignal }: AIServiceGenerateExtractedObjectParams<T>,
-    attribution: AIAttribution
+    attribution: AIAttribution,
+    hooks?: ExtractionHooks<z.output<T>>
   ): ServerResultAsync<z.output<T>> {
     return this.throwableAsync(() =>
       this.models.operation(attribution, "generateExtractedObject", async () => {
@@ -503,15 +513,19 @@ export class AIService<MastraInstance extends Mastra> extends BaseService<
         if (repairBudget(extractor.repairBudget) && extractor.repairModels) {
           this.models.resolveSelection({ ...extractor, models: extractor.repairModels });
         }
-        const report = await this.generateText(
-          { removeMDash: false, ...main, abortSignal },
-          attribution
+        const { result: report, metadata: research } = await this.models.stage(() =>
+          this.generateText({ removeMDash: false, ...main, abortSignal }, attribution)
         );
         if (report.isErr()) return err(report.error);
-        return this.generateObject<T>(
-          { ...extractor, prompt: report.value, abortSignal },
-          attribution
+        const saved = await hooks?.onTextGenerated?.({ text: report.value, metadata: research });
+        if (isServerResult(saved) && saved.isErr()) return err(saved.error);
+        const { result, metadata } = await this.models.stage(() =>
+          this.generateObject<T>({ ...extractor, prompt: report.value, abortSignal }, attribution)
         );
+        if (result.isErr()) return result;
+        const completed = await hooks?.onObjectGenerated?.({ object: result.value, metadata });
+        if (isServerResult(completed) && completed.isErr()) return err(completed.error);
+        return result;
       })
     );
   }

@@ -29,6 +29,9 @@
     // m5k:local-deploy:end
     // m5k:docs-server:end
     // m5k:server:start
+    // m5k:ai:start
+    "check:ai": "node apps/server/check-ai.mjs",
+    // m5k:ai:end
     "check:modules": "node apps/server/check-module-files.mjs",
     // m5k:local-deploy:start
     "app:release": "node scripts/app-release.mjs",

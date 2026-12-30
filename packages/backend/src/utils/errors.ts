@@ -208,11 +208,18 @@ function rootErrorCause(error: Error, maxDepth = 5): Error {
   return current;
 }
 
+// Server errors can be captured before the enclosing withSpan callback returns.
+export const metadataOnlySpans = new WeakSet<object>();
+
 /** Annotate the active OTel span with ServerError fields + underlying cause (for SigNoz). */
 export function annotateSpanWithError(
   span: NonNullable<ReturnType<typeof trace.getActiveSpan>>,
   err: ServerError | Error | unknown
 ): void {
+  if (metadataOnlySpans.has(span)) {
+    span.setStatus({ code: SpanStatusCode.ERROR });
+    return;
+  }
   if (err instanceof Error) {
     const causeChain = formatErrorCauseChain(err);
     const statusMessage = causeChain ? `${err.message}: ${causeChain}` : err.message;

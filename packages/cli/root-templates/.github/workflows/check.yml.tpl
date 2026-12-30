@@ -1,8 +1,9 @@
 name: check
 
 on:
+  pull_request:
   push:
-    branches: ['**']
+    branches: [main]
 
 permissions:
   contents: read
@@ -12,7 +13,7 @@ jobs:
     runs-on: ubuntu-latest
     # m5k:server:start
     env:
-      BASE_REF: ${{ github.ref == 'refs/heads/main' && !github.event.created && github.event.before || 'origin/main' }}
+      BASE_REF: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.ref == 'refs/heads/main' && !github.event.created && github.event.before || 'origin/main' }}
     # m5k:server:end
     steps:
       - uses: actions/checkout@v4
@@ -36,6 +37,9 @@ jobs:
             pnpm check:modules --base "$BASE_REF"
           fi
       # m5k:server:end
+      # m5k:ai:start
+      - run: pnpm check:ai
+      # m5k:ai:end
       - run: pnpm lint
       - run: pnpm check-types
       - run: pnpm test

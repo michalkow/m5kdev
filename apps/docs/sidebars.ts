@@ -62,13 +62,13 @@ const sidebars: SidebarsConfig = {
           label: "Data and integrations",
           items: [
             moduleSection("file", "Files", "flow", "frontend", "backend", "shared"),
-            moduleSection("ai", "AI", "agents", "embeddings"),
+            moduleSection("ai", "AI", "agents", "embeddings", "testing"),
             moduleSection("connect", "Connections"),
             moduleSection("mcp", "MCP tools"),
             moduleSection("recurrence", "Recurrence"),
             moduleSection("tag", "Tags"),
             moduleSection("webhook", "Inbound callbacks"),
-            moduleSection("workflow", "Workflow", "jobs"),
+            moduleSection("workflow", "Workflow", "jobs", "recovery"),
           ],
         },
         {

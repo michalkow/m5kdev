@@ -29,6 +29,17 @@ const stateFileSchema = z.object({
     .optional(),
 });
 
+export const exclusionPath = z
+  .string()
+  .refine(
+    (value) =>
+      (!value.split("/").some((part) => part === "." || part === "..") &&
+        /^(?:apps\/(?:server|shared|webapp|expo)\/src\/modules\/|apps\/e2e\/tests\/)[a-zA-Z0-9_-][a-zA-Z0-9_./-]*$/.test(
+          value
+        )) ||
+      value === ".github/workflows/check.yml",
+    "Only Starter module paths, E2E tests or the check workflow can be excluded"
+  );
 export const managedStateSchema = z.object({
   schemaVersion: z.literal(STATE_SCHEMA_VERSION),
   template: z.object({
@@ -44,6 +55,8 @@ export const managedStateSchema = z.object({
   }),
   catalog: z.record(z.string(), z.string()),
   files: z.record(z.string(), stateFileSchema),
+  excludedPaths: z.array(exclusionPath).optional(),
+  excludedHashes: z.record(z.string(), z.string()).optional(),
   appliedMigrations: z.array(z.string()),
 });
 
