@@ -22,7 +22,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm check:modules && pnpm check:ai
       - run: pnpm --filter @m5kdev/backend... --filter create-m5kdev build
-      - run: pnpm --filter @m5kdev/backend --filter create-m5kdev lint
+      - run: pnpm exec biome lint packages/backend packages/cli/src packages/cli/scripts apps/starter/server/check-ai.mjs
       - run: pnpm --filter @m5kdev/backend --filter create-m5kdev check-types
       - run: docker compose -f apps/starter/shared/compose.yaml up --wait
       - run: psql postgresql://m5kdev:m5kdev@127.0.0.1:5432/m5kdev -c "CREATE EXTENSION IF NOT EXISTS vector"
