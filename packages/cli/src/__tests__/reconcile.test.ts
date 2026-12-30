@@ -93,6 +93,31 @@ describe("three-way template reconciliation", () => {
     await fs.rm(tempRoot, { recursive: true, force: true });
   });
 
+  it("retains intentional deletions across releases and restores them on opt in", async () => {
+    const folder = "apps/server/src/modules/example/";
+    const file = folder + "example.service.ts";
+    const fixture = await baselineRepo(tempRoot, { [file]: "old" });
+    await fs.unlink(path.join(fixture.repoRoot, file));
+    const root = path.join(tempRoot, "target");
+    await makeTemplate(root, { [file]: "new", [folder + "other.ts"]: "extra" });
+    const reconcile = (state: ManagedState) =>
+      reconcileTemplates({
+        repoRoot: fixture.repoRoot,
+        state,
+        targetTemplateRoot: root,
+        targetVersion: "0.32.0",
+      });
+    const first = await reconcile({ ...fixture.state, excludedPaths: [folder] });
+    expect(first.changes.conflicts).toEqual([]);
+    expect(first.changes.changes.size).toBe(0);
+    expect(first.excludedChanges).toContain(file);
+    expect(first.targetState.excludedPaths).toEqual([folder]);
+    const next = await reconcile(first.targetState);
+    expect(next.excludedChanges).toEqual([]);
+    const restore = await reconcile({ ...next.targetState, excludedPaths: [] });
+    expect(restore.changes.changes.get(file)?.content?.toString()).toBe("new");
+  });
+
   it("handles unchanged, local-only, and target-only files", async () => {
     const fixture = await baselineRepo(tempRoot, {
       "unchanged.txt": "same\n",

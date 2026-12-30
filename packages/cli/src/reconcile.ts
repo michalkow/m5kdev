@@ -96,6 +96,7 @@ async function mergeText(base: Buffer, local: Buffer, target: Buffer): Promise<s
 export interface ReconcileResult {
   changes: ChangeSet;
   targetState: ManagedState;
+  excludedChanges: string[];
   dependenciesChanged: boolean;
 }
 
@@ -117,6 +118,9 @@ export async function reconcileTemplates(options: {
     manifest: target.manifest,
     appliedMigrations: options.state.appliedMigrations,
   });
+  const excludedChanges: string[] = [];
+  const excluded = options.state.excludedPaths ?? [];
+  if (excluded.length) targetState.excludedPaths = excluded;
   const targetFiles = new Map(target.files.map((file) => [file.relativePath, file]));
   const mergeCandidates: Array<{
     path: string;
@@ -249,6 +253,20 @@ export async function reconcileTemplates(options: {
         path: relativePath,
         reason: `Managed path contains symbolic link ${symlink}.`,
       });
+      continue;
+    }
+    if (
+      policy === "merge" &&
+      !target.manifest.requiredPaths.includes(relativePath) &&
+      excluded.some((p) => (p.endsWith("/") ? relativePath.startsWith(p) : relativePath === p))
+    ) {
+      const hash = targetState.files[relativePath]?.sha256;
+      if (hash) {
+        targetState.excludedHashes ??= {};
+        targetState.excludedHashes[relativePath] = hash;
+      }
+      if (hash !== options.state.excludedHashes?.[relativePath]) excludedChanges.push(relativePath);
+      delete targetState.files[relativePath];
       continue;
     }
     const localStat = await fs.lstat(localPath).catch(() => null);
@@ -392,5 +410,5 @@ export async function reconcileTemplates(options: {
     }
   }
 
-  return { changes, targetState, dependenciesChanged };
+  return { changes, targetState, dependenciesChanged, excludedChanges };
 }

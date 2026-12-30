@@ -3,6 +3,8 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
 import semver from "semver";
+import { parse } from "yaml";
+import { z } from "zod";
 import {
   collectCatalogProtocolDependencies,
   MANAGED_CATALOG_SPECIFIER,
@@ -46,6 +48,47 @@ async function exists(filePath: string): Promise<boolean> {
     .access(filePath)
     .then(() => true)
     .catch(() => false);
+}
+
+const workflowSchema = z.object({
+  on: z.union([
+    z.literal("pull_request"),
+    z.array(z.string()).refine((events) => events.includes("pull_request")),
+    z.record(z.string(), z.unknown()).refine((events) => "pull_request" in events),
+  ]),
+  jobs: z.record(
+    z.string(),
+    z.object({ steps: z.array(z.object({ run: z.string().optional() })).optional() })
+  ),
+});
+
+async function missingChecks(repoRoot: string, features: string[]) {
+  const required = new Set(["lint", "check-types", "test"]);
+  if (hasProductStack(features)) required.add("check:modules");
+  if (features.includes("ai")) required.add("check:ai");
+  const directory = ".github/workflows";
+  if (await findRepositorySymlink(repoRoot, directory)) return [...required];
+  const entries = await fs
+    .readdir(path.join(repoRoot, directory), { withFileTypes: true })
+    .catch(() => []);
+  for (const entry of entries) {
+    if (!entry.isFile() || !/[.]ya?ml$/.test(entry.name)) continue;
+    try {
+      const source = await fs.readFile(path.join(repoRoot, directory, entry.name), "utf8");
+      const workflow = workflowSchema.parse(parse(source));
+      for (const job of Object.values(workflow.jobs)) {
+        for (const step of job.steps ?? []) {
+          for (const command of step.run?.matchAll(
+            /(?:^|&&|;|\n)\s*pnpm\s+(?:run\s+)?([\w:-]+)/g
+          ) ?? [])
+            required.delete(command[1]);
+        }
+      }
+    } catch {
+      // Unreadable and non-PR workflows do not establish coverage.
+    }
+  }
+  return [...required];
 }
 
 export async function diagnoseManagedRepo(options: DoctorOptions): Promise<DiagnosticReport> {
@@ -118,6 +161,16 @@ export async function diagnoseManagedRepo(options: DoctorOptions): Promise<Diagn
       });
     }
     seenFeatures.add(feature);
+  }
+  if (!state.template.features.includes("local-deploy")) {
+    const missing = await missingChecks(options.repoRoot, state.template.features);
+    if (missing.length)
+      diagnostics.push({
+        code: "PR_CHECKS_MISSING",
+        severity: "warning",
+        path: ".github/workflows",
+        message: `Could not verify pull request commands: ${missing.join(", ")}. Review custom CI or restore the check workflow.`,
+      });
   }
   const requiredPaths = new Set(manifest.requiredPaths);
   if (hasProductStack(state.template.features)) {
