@@ -54,7 +54,7 @@ export type RuntimeOptions = {
 type ModelOptions = {
   safeSchema?: ZodType;
   /** Returns the strict validation error if this dispatch consumes the last repair attempt. */
-  spendRepairAttempt?: () => Error | undefined;
+  spendRepairAttempt?: (model: string) => Error | undefined;
 };
 type ModelState = { failures: number; nextProbe: number };
 export class SafeOutputError extends Error {
@@ -92,17 +92,27 @@ function modelUnavailable(error: unknown) {
   return (statusCode ?? status ?? code) === 404;
 }
 function retryable(error: unknown, signal?: AbortSignal) {
-  if (signal?.aborted || (error instanceof Error && error.name === "AbortError")) return false;
-  const object = record(error);
-  const status = object.statusCode ?? object.status ?? object.code;
-  return (
-    status === 408 ||
-    status === 429 ||
-    (typeof status === "number" && status >= 500) ||
-    object.isRetryable === true ||
-    (error instanceof TypeError && /network|fetch|socket/i.test(error.message)) ||
-    ["ECONNRESET", "ETIMEDOUT", "EAI_AGAIN"].includes(String(status))
-  );
+  if (signal?.aborted || error instanceof SafeOutputError) return false;
+  // A reset while reading a 200 response can sit below both the SDK and fetch errors.
+  const seen = new Set<object>();
+  let transient = false;
+  let current = error;
+  while (typeof current === "object" && current !== null && !seen.has(current)) {
+    seen.add(current);
+    if ("name" in current && current.name === "AbortError") return false;
+    const object = record(current);
+    const status = object.statusCode ?? object.status ?? object.code;
+    if (status === 401 || status === 403) return false;
+    const retryStatus = status === 408 || status === 429 || object.isRetryable === true;
+    if (typeof status === "number" && status >= 400 && status < 500 && !retryStatus) return false;
+    transient ||=
+      retryStatus ||
+      (typeof status === "number" && status >= 500) ||
+      (current instanceof TypeError && /network|fetch|socket/i.test(current.message)) ||
+      ["ECONNRESET", "ETIMEDOUT", "EAI_AGAIN", "UND_ERR_SOCKET"].includes(String(status));
+    current = "cause" in current ? current.cause : undefined;
+  }
+  return transient;
 }
 function safeText(schema: ZodType | undefined, text: string) {
   if (!schema) return;
@@ -257,7 +267,7 @@ export class ManagedModels {
         const limit = index === 0 ? primaryRetries : 0;
         for (let retry = 0; retry <= limit; retry++) {
           signal?.throwIfAborted();
-          const lastRepairFailure = config.spendRepairAttempt?.();
+          const lastRepairFailure = config.spendRepairAttempt?.(model);
           const prepared = this.provider.chat(model, { usage: { include: true } });
           const id = await this.start(scope, executionId, model, feature ?? scope.feature);
           let finalized = false;

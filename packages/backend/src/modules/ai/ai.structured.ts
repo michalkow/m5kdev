@@ -34,6 +34,7 @@ export async function validateOutput<T extends ZodType>(
 ): Promise<z.output<T>> {
   let remaining = repairBudget(policy.repairBudget);
   let value = initial;
+  let repairOrder: Set<string> | undefined;
   for (;;) {
     if (safeOnly<T>(policy)) {
       try {
@@ -48,10 +49,14 @@ export async function validateOutput<T extends ZodType>(
     if (strict.success) return strict.data;
     const failure = new StrictOutputError(strict.error.issues);
     if (!remaining) throw failure;
+    repairOrder ??= new Set(
+      runtime.resolveSelection({ ...policy, models: policy.repairModels ?? policy.models }).baseline
+    );
+    const models = repairOrder;
     const prompt = createRepairPrompt({
       selection: {
         task: policy.task,
-        models: policy.repairModels ?? policy.models,
+        models: [...models],
         primaryRetries: policy.primaryRetries,
         adjustForHealth: policy.adjustForHealth,
       },
@@ -65,7 +70,10 @@ export async function validateOutput<T extends ZodType>(
           prompt,
           {
             safeSchema: policy.safeSchema,
-            spendRepairAttempt() {
+            spendRepairAttempt(model) {
+              // Keep transport retries and fallbacks in this dispatch. Rotate only the next prompt.
+              models.delete(model);
+              models.add(model);
               remaining--;
               return remaining === 0 ? failure : undefined;
             },

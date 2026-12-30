@@ -3,6 +3,7 @@ import { generateText } from "ai";
 import { type AttemptJournal, ManagedModels } from "../ai.runtime";
 
 it.each([
+  { status: 409, expectedCalls: ["primary", "primary", "fallback"] },
   { status: 429, expectedCalls: ["primary", "primary", "fallback"] },
   { status: 404, expectedCalls: ["primary", "fallback"] },
 ])("meters each dispatch and falls back after HTTP $status", async ({ status, expectedCalls }) => {
