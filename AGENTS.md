@@ -299,6 +299,14 @@ versioned packages, bump, and a summary, then commit it with the code. Use the
 `changeset-add` skill. Keep the equivalent generated-app instruction in
 `packages/cli/root-templates/AGENTS.md.tpl` aligned.
 
+## Testing AI integrations
+
+Use [offline provider replay](https://github.com/michalkow/m5kdev/blob/main/apps/docs/docs/modules/ai/testing.md)
+in CI. For a live test use the dedicated test key and one stable task ID
+across commands, retries and workers. Share a maximum of USD 0.10 per agent
+task. Ask the user before raising it. Never reset the ID or budget directory
+to bypass the limit. Stop and reconcile unknown charges before more calls.
+
 ## Hosted service usage
 
 Preserve shared service allowances and live application availability when using

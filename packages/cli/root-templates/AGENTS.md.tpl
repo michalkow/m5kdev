@@ -88,6 +88,14 @@ Tighten only after reviewing representative successful production traces for
 that operation. Leave headroom for slow valid runs. Never size a production
 timeout from local tests, CI timings or a single fast response.
 
+## Testing AI integrations
+
+Use [offline provider replay](https://github.com/michalkow/m5kdev/blob/main/apps/docs/docs/modules/ai/testing.md)
+in CI. For a live test use the dedicated test key and one stable task ID
+across commands, retries and workers. Share a maximum of USD 0.10 per agent
+task. Ask the user before raising it. Never reset the ID or budget directory
+to bypass the limit. Stop and reconcile unknown charges before more calls.
+
 ## Hosted service usage
 
 Preserve shared service allowances and live application availability when using

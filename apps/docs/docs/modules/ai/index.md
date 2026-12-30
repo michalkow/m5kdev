@@ -16,6 +16,8 @@ Use AIService for direct OpenRouter requests. Choose a native Mastra Agent when 
 | Index a document for search | [Embed a document](./embeddings.md) |
 | Look up a method, option or usage query | [AI API reference](./api.md) |
 
+[Test dispatch with local responses or a budgeted live provider](./testing.md).
+
 ## Choose a generation method
 
 Choose based on what the caller needs and whether the facts are already available.
