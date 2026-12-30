@@ -10,6 +10,7 @@ Use AIService for direct OpenRouter requests. Choose a native Mastra Agent when 
 | --- | --- |
 | Choose between prose, direct extraction and research | [Choose a generation method](#choose-a-generation-method) |
 | Validate a typed result | [Write a prompt](#write-a-prompt) |
+| Retry a failed request or repair invalid output | [Choose a retry policy](#model-selection-and-retries) |
 | Set timeouts and output limits | [Review production traces](#review-production-traces) |
 | Give an Agent instructions, tools or history | [Agents and conversations](./agents.md) |
 | Index a document for search | [Embed a document](./embeddings.md) |
@@ -142,10 +143,24 @@ answers per stage. Test timings and truncated responses cannot establish those l
 
 Set `options.taskModels` for the app's ordered `chat`, `structured` and
 `research` lists. Override `models` on an individual prompt when necessary.
-The primary gets one retry on transient errors by default. Each fallback gets
-one attempt. Set `primaryRetries` to adjust the budget or
+The primary gets one retry on transient errors by default, including a
+connection reset while reading a successful HTTP response. Each fallback gets
+one attempt. A live stream never restarts after delivering output. Set `primaryRetries` to adjust the budget or
 `adjustForHealth: false` to preserve a pinned order. Embeddings use a separate
 model. Text and structure failures have separate health histories.
+
+To give the [links prompt](#write-a-prompt) two chances to correct an invalid
+URL, add these options inside its prompt factory.
+
+```ts
+repairBudget: 2,
+repairModels: ["deepseek/deepseek-v4.1-flash-1017", "z-ai/glm-5.3-flash"],
+```
+
+With both models healthy, DeepSeek tries the first correction. If its links
+still fail the URL check, GLM gets the latest value and validation issues.
+A transport retry or fallback during repair also spends one attempt. A valid
+result stops the operation immediately.
 
 ## Use native Agents and Memory {#native-agents-memory-and-workflows}
 

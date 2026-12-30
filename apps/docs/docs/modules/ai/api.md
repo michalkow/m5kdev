@@ -57,7 +57,7 @@ uses the same validation errors and repair policy as `generateObject`.
 | `safeSchema` | Required for `generateObject`, `agentObject` and the `extractor` in `generateExtractedObject`. Describes the provider-facing shape using permissive field types. |
 | `strictSchema` | Optional local validation of the safe result. Use only for constraints the consumer depends on. |
 | `maxOutputTokens` | Optional output ceiling for direct generation. [Review production traces](./index.md#review-production-traces) before setting a normal limit. |
-| `repairBudget`, `repairModels` | Local strict validation can trigger this many repair attempts (default zero). Optionally choose an ordered model list for repair. |
+| `repairBudget`, `repairModels` | Strict validation allows this many repair requests (default zero), including retries and fallbacks. Repairs use `repairModels` or the original model list. Each model used moves to the end of the repair order for this result. Health adjustment still applies. [Repair example](./index.md#model-selection-and-retries) |
 
 An exhausted structured validation failure returns `BAD_GATEWAY`. The error
 context's `stage` distinguishes malformed safe output (`safe`) from a value
