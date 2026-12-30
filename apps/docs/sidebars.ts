@@ -68,7 +68,7 @@ const sidebars: SidebarsConfig = {
             moduleSection("recurrence", "Recurrence"),
             moduleSection("tag", "Tags"),
             moduleSection("webhook", "Inbound callbacks"),
-            moduleSection("workflow", "Workflow", "jobs"),
+            moduleSection("workflow", "Workflow", "jobs", "recovery"),
           ],
         },
         {

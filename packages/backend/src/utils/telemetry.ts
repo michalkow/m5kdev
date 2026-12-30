@@ -183,6 +183,8 @@ function finalizeSpanResult<T>(span: Span, result: T): T {
 export async function withSpan<T>(
   options: {
     name: string;
+    /** Set false to record status without result or exception content. */
+    captureContent?: boolean;
     attributes?: Record<string, string | number | boolean>;
   },
   fn: (span: Span) => Promise<T> | T
@@ -195,9 +197,14 @@ export async function withSpan<T>(
   return tracer.startActiveSpan(options.name, { attributes }, async (span) => {
     try {
       const result = await fn(span);
-      return finalizeSpanResult(span, result);
+      if (options.captureContent !== false) return finalizeSpanResult(span, result);
+      const failed = isServerResult(result) && result.isErr();
+      span.setStatus({ code: failed ? SpanStatusCode.ERROR : SpanStatusCode.OK });
+      span.end();
+      return result;
     } catch (error) {
-      annotateSpanWithError(span, error);
+      if (options.captureContent === false) span.setStatus({ code: SpanStatusCode.ERROR });
+      else annotateSpanWithError(span, error);
       span.end();
       throw error;
     }

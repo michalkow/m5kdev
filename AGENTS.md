@@ -27,6 +27,15 @@ in the same change. For an internal-only change, check that existing examples
 still hold. Verify public examples against exports and working callers, then
 build the docs. Follow the [framework writing guide](apps/docs/docs/guides/module-documentation.md).
 
+## Design recoverable workflows
+
+Before building a long or paid workflow, read [Resume paid work](https://github.com/michalkow/m5kdev/blob/main/apps/docs/docs/modules/workflow/recovery.md).
+Map the stages through persisted output. Save paid results atomically before
+dependent work, reuse compatible checkpoints on resume and handle uncertain
+dispatches explicitly. Trace each stage with a stable run ID and metadata-only
+OpenTelemetry spans. Test interruption after each paid stage and assert dispatch
+counts. Keep technical failures separate from negative business outcomes.
+
 ## Timeouts for long-running operations
 
 Start with a generous finite timeout in testing and on first release. Budget

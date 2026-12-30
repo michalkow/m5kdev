@@ -2,8 +2,10 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import type { MastraMemory } from "@mastra/core/memory";
 import type { OpenRouterProvider } from "@openrouter/ai-sdk-provider";
+import { SpanStatusCode } from "@opentelemetry/api";
 import type { EmbeddingModel, ImageModel, LanguageModel } from "ai";
 import type { ZodType } from "zod";
+import { getTracer, withSpan } from "../../utils/telemetry";
 import { type ModelSelection, resolveTaskModels, type TaskModelLists } from "./ai.models";
 
 type Language = Extract<LanguageModel, { specificationVersion: "v4" }>;
@@ -176,10 +178,16 @@ export class ManagedModels {
     feature: string,
     run: () => Promise<T>
   ): Promise<T> {
-    if (this.inheritedOperation(attribution)) return run();
-    const scope = createOperation(attribution, feature);
-    await this.admit?.(scope.attribution);
-    return this.scope.run(scope, run);
+    const parent = this.inheritedOperation(attribution);
+    const scope = parent ?? createOperation(attribution, feature);
+    return withSpan(
+      { name: `ai.${feature}`, captureContent: false, attributes: { "ai.operation.id": scope.id } },
+      async () => {
+        if (parent) return run();
+        await this.admit?.(scope.attribution);
+        return this.scope.run(scope, run);
+      }
+    );
   }
   saveMemoryMessages(
     attribution: AIAttribution,
@@ -235,7 +243,7 @@ export class ManagedModels {
       structured: boolean,
       dispatch: (
         model: ReturnType<OpenRouterProvider["chat"]>,
-        end: (result: AttemptEnd) => Promise<void>,
+        end: (result: AttemptEnd, finishReason?: string) => Promise<void>,
         exhausted: () => void
       ) => Promise<T>
     ) => {
@@ -270,10 +278,36 @@ export class ManagedModels {
           const lastRepairFailure = config.spendRepairAttempt?.(model);
           const prepared = this.provider.chat(model, { usage: { include: true } });
           const id = await this.start(scope, executionId, model, feature ?? scope.feature);
+          // A stream outlives acquisition. Close the span when its journal entry settles.
+          const span = getTracer().startSpan("ai.attempt", {
+            attributes: {
+              "ai.operation.id": scope.id,
+              "ai.execution.id": executionId,
+              "ai.attempt.id": id,
+              "ai.request.model": model,
+              "ai.task": selection.task,
+              "ai.feature": feature ?? scope.feature,
+              "ai.retry": retry,
+              "ai.model.index": index,
+            },
+          });
           let finalized = false;
-          const end = async (result: AttemptEnd) => {
+          const end = async (result: AttemptEnd, finishReason?: string) => {
             if (finalized) return;
             finalized = true;
+            span.setAttributes({
+              "ai.status": result.status,
+              "ai.response.model": result.reportedModel,
+              "ai.response.provider": result.reportedProvider,
+              "ai.finish_reason": finishReason,
+              "ai.input_tokens": result.inputTokens,
+              "ai.output_tokens": result.outputTokens,
+              "ai.cost.usd": result.cost,
+            });
+            span.setStatus({
+              code: result.status === "succeeded" ? SpanStatusCode.OK : SpanStatusCode.ERROR,
+            });
+            span.end();
             if (result.status === "succeeded" && selection.adjustForHealth !== false)
               health.delete(model);
             await this.finish(id, result);
@@ -323,10 +357,10 @@ export class ManagedModels {
                     .join("")
                 );
             } catch (error) {
-              await end({ status: "failed", ...usage });
+              await end({ status: "failed", ...usage }, result.finishReason.unified);
               throw error;
             }
-            await end({ status: "succeeded", ...usage });
+            await end({ status: "succeeded", ...usage }, result.finishReason.unified);
             return result;
           }
         ),
