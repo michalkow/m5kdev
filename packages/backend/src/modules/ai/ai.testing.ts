@@ -129,7 +129,7 @@ export function liveAI({
         throw Error("Only OpenRouter chat is supported");
       const request = requestSchema.parse(JSON.parse(String(init?.body)));
       // Exclusive across processes. A lost response or crash leaves the task blocked
-      // until the operator reconciles the charge. Never remove this marker on error.
+      // permanently. A new task must never stand in for the failed one.
       try {
         writeFileSync(pending, String(reservation), { flag: "wx", mode: 0o600 });
       } catch (cause) {

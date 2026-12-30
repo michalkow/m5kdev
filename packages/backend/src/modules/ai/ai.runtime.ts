@@ -5,8 +5,12 @@ import type { OpenRouterProvider } from "@openrouter/ai-sdk-provider";
 import { SpanStatusCode } from "@opentelemetry/api";
 import type { EmbeddingModel, ImageModel, LanguageModel } from "ai";
 import type { ZodType } from "zod";
+import { isServerResult } from "../../utils/result";
 import { getTracer, withSpan } from "../../utils/telemetry";
+import { classifyAIFailure, IncompleteOutputError, SafeOutputError } from "./ai.failure";
 import { type ModelSelection, resolveTaskModels, type TaskModelLists } from "./ai.models";
+
+export { SafeOutputError } from "./ai.failure";
 
 type Language = Extract<LanguageModel, { specificationVersion: "v4" }>;
 type Embedding = Extract<EmbeddingModel, { specificationVersion: "v4" }>;
@@ -60,21 +64,13 @@ export type RuntimeOptions = {
   modelFailureInitialSkipRuns?: number;
   modelFailureMaxSkipRuns?: number;
 };
+type EndAttempt = (result: AttemptEnd, finishReason?: string, error?: unknown) => Promise<void>;
 type ModelOptions = {
   safeSchema?: ZodType;
   /** Returns the strict validation error if this dispatch consumes the last repair attempt. */
   spendRepairAttempt?: (model: string) => Error | undefined;
 };
 type ModelState = { failures: number; nextProbe: number };
-export class SafeOutputError extends Error {
-  constructor(
-    cause: unknown,
-    readonly finishReason?: string
-  ) {
-    super("AI output failed the safe schema", { cause });
-  }
-}
-
 function record(value: unknown): Record<string, unknown> {
   return typeof value === "object" && value !== null
     ? Object.fromEntries(Object.entries(value))
@@ -125,6 +121,15 @@ function retryable(error: unknown, signal?: AbortSignal) {
     current = "cause" in current ? current.cause : undefined;
   }
   return transient;
+}
+function requireComplete(finishReason: string, structured: boolean) {
+  if (finishReason === "length" || finishReason === "content-filter") {
+    const error = new IncompleteOutputError(finishReason);
+    // Preserve ordered safe-output fallback on truncated structured attempts.
+    // A content filter is terminal and must never be routed around.
+    if (structured && finishReason === "length") throw new SafeOutputError(error, finishReason);
+    throw error;
+  }
 }
 function safeText(schema: ZodType | undefined, text: string, finishReason?: string) {
   if (!schema) return;
@@ -200,10 +205,17 @@ export class ManagedModels {
     const scope = parent ?? createOperation(attribution, feature);
     return withSpan(
       { name: `ai.${feature}`, captureContent: false, attributes: { "ai.operation.id": scope.id } },
-      async () => {
-        if (parent) return run();
-        await this.admit?.(scope.attribution);
-        return this.scope.run(scope, run);
+      async (span) => {
+        try {
+          if (!parent) await this.admit?.(scope.attribution);
+          const result = await this.scope.run(scope, run);
+          if (isServerResult(result) && result.isErr())
+            span.setAttribute("ai.failure.kind", classifyAIFailure(result.error));
+          return result;
+        } catch (error) {
+          span.setAttribute("ai.failure.kind", classifyAIFailure(error));
+          throw error;
+        }
       }
     );
   }
@@ -261,7 +273,7 @@ export class ManagedModels {
       structured: boolean,
       dispatch: (
         model: ReturnType<OpenRouterProvider["chat"]>,
-        end: (result: AttemptEnd, finishReason?: string) => Promise<void>,
+        end: EndAttempt,
         exhausted: () => void
       ) => Promise<T>
     ) => {
@@ -311,10 +323,15 @@ export class ManagedModels {
           });
           const attempts = this.attempts.getStore();
           let finalized = false;
-          const end = async (result: AttemptEnd, finishReason?: string) => {
+          const end: EndAttempt = async (result, finishReason, error) => {
             if (finalized) return;
             finalized = true;
             attempts?.push({ id, model, executionId, finishReason, ...result });
+            if (result.status !== "succeeded")
+              span.setAttribute(
+                "ai.failure.kind",
+                result.status === "cancelled" ? "cancelled" : classifyAIFailure(error)
+              );
             span.setAttributes({
               "ai.status": result.status,
               "ai.response.model": result.reportedModel,
@@ -335,7 +352,7 @@ export class ManagedModels {
           try {
             return await dispatch(prepared, end, exhausted);
           } catch (error) {
-            await end({ status: signal?.aborted ? "cancelled" : "failed" });
+            await end({ status: signal?.aborted ? "cancelled" : "failed" }, undefined, error);
             const transient = retryable(error, signal);
             if (
               signal?.aborted ||
@@ -369,6 +386,7 @@ export class ManagedModels {
               ...measurements(result.usage.raw, result.providerMetadata),
             };
             try {
+              requireComplete(result.finishReason.unified, !!config.safeSchema);
               if (!result.content.some((part) => part.type === "tool-call"))
                 safeText(
                   config.safeSchema,
@@ -378,7 +396,7 @@ export class ManagedModels {
                   result.finishReason.unified
                 );
             } catch (error) {
-              await end({ status: "failed", ...usage }, result.finishReason.unified);
+              await end({ status: "failed", ...usage }, result.finishReason.unified, error);
               throw error;
             }
             await end({ status: "succeeded", ...usage }, result.finishReason.unified);
@@ -484,7 +502,7 @@ function protectedCall<
 /** Read the preamble before returning so an acquisition error can still select a fallback. */
 async function observeStream(
   result: StreamResult,
-  end: (row: AttemptEnd) => Promise<void>,
+  end: EndAttempt,
   exhausted: () => void,
   signal?: AbortSignal,
   schema?: ZodType
@@ -494,6 +512,7 @@ async function observeStream(
   let generationId: string | undefined;
   let reportedModel: string | undefined;
   let terminal: AttemptEnd | undefined;
+  let finishReason: string | undefined;
   let released = false;
   async function next() {
     const { value, done } = await reader.read();
@@ -510,26 +529,32 @@ async function observeStream(
       reportedModel = value.modelId ?? reportedModel;
     }
     if (value.type === "finish") {
+      finishReason = value.finishReason.unified;
       terminal = {
         status: value.finishReason.unified === "error" ? "failed" : "succeeded",
         generationId,
         reportedModel,
         ...measurements(value.usage.raw, value.providerMetadata),
       };
+      requireComplete(finishReason, !!schema);
       if (terminal.status === "failed")
         throw Object.assign(new Error("Provider stream failed"), { isRetryable: true });
-      if (released) await end(terminal);
+      if (released) await end(terminal, finishReason);
     }
     return value;
   }
   const fail = async (error: unknown) => {
     await reader.cancel(error).catch(() => {});
-    await end({
-      ...terminal,
-      status: signal?.aborted ? "cancelled" : "failed",
-      generationId,
-      reportedModel,
-    });
+    await end(
+      {
+        ...terminal,
+        status: signal?.aborted ? "cancelled" : "failed",
+        generationId,
+        reportedModel,
+      },
+      finishReason,
+      error
+    );
   };
   try {
     let text = "";
@@ -545,9 +570,9 @@ async function observeStream(
       }
       if (!["stream-start", "response-metadata", "raw"].includes(part.type)) break;
     }
-    if (schema && !tool) safeText(schema, text);
+    if (schema && !tool) safeText(schema, text, finishReason);
     released = true;
-    if (terminal) await end(terminal);
+    if (terminal) await end(terminal, finishReason);
   } catch (error) {
     await fail(error);
     throw error;

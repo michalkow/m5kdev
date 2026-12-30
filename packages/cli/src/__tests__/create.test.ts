@@ -126,6 +126,12 @@ describe("scaffoldProject", () => {
     expect(run().status).toBe(1);
     await fs.writeFile(
       file,
+      'const agent=mastra.getAgent("editor"); agent.generate("input");\nconst m = router.chat("test"); m.doGenerate({});\nm.doStream({});'
+    );
+    const bypass = run();
+    for (const line of [1, 2, 3]) expect(bypass.stderr).toContain(`bypass.ts:${line}`);
+    await fs.writeFile(
+      file,
       'import type { LanguageModel } from "ai"; const service = { generateText() {} }; service.generateText();'
     );
     expect(run().status).toBe(0);

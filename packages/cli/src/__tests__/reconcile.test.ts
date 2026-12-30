@@ -118,6 +118,40 @@ describe("three-way template reconciliation", () => {
     expect(restore.changes.changes.get(file)?.content?.toString()).toBe("new");
   });
 
+  it("reports excluded removals and follows template renames on repeat upgrades", async () => {
+    const folder = "apps/server/src/modules/demo/";
+    const old = `${folder}old.ts`;
+    const gone = `${folder}gone.ts`;
+    const destination = `${folder}new.ts`;
+    const fixture = await baselineRepo(tempRoot, { [old]: "old", [gone]: "gone" });
+    const reconcile = (state: ManagedState, targetTemplateRoot: string) =>
+      reconcileTemplates({
+        repoRoot: fixture.repoRoot,
+        state,
+        targetTemplateRoot,
+        targetVersion: "0.33.0",
+      });
+    const prev = await reconcile(
+      { ...fixture.state, excludedPaths: [old, gone] },
+      fixture.baseRoot
+    );
+    const root = path.join(tempRoot, "target");
+    await makeTemplate(
+      root,
+      { [destination]: "updated" },
+      { renames: [{ from: old, to: destination }] }
+    );
+    const result = await reconcile(prev.targetState, root);
+    expect(result.changes.conflicts).toEqual([]);
+    expect(result.changes.changes.size).toBe(0);
+    expect(result.excludedChanges.sort()).toEqual([gone, old, destination].sort());
+    expect(result.targetState.excludedPaths).toContain(destination);
+    const next = await reconcile(result.targetState, root);
+    expect(next.changes.conflicts).toEqual([]);
+    expect(next.excludedChanges).toEqual([]);
+    const restored = await reconcile({ ...next.targetState, excludedPaths: [] }, root);
+    expect(restored.changes.changes.get(destination)?.content?.toString()).toBe("updated");
+  });
   it("handles unchanged, local-only, and target-only files", async () => {
     const fixture = await baselineRepo(tempRoot, {
       "unchanged.txt": "same\n",

@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync } from "node:fs";
+import { readdirSync } from "node:fs";
 import path from "node:path";
 import ts from "typescript";
 
@@ -8,13 +8,24 @@ const generation =
 const provider =
   /^(?:openai|@anthropic-ai\/sdk|@google\/(?:genai|generative-ai)|@openrouter\/sdk|@ai-sdk\/[^/]+)$/;
 
-function check(file) {
-  const source = ts.createSourceFile(
-    file,
-    readFileSync(file, "utf8"),
-    ts.ScriptTarget.Latest,
-    true
-  );
+function check(source, checker) {
+  const file = source.fileName;
+  function acquiredAgent(expression) {
+    if (ts.isIdentifier(expression)) {
+      const declaration = checker.getSymbolAtLocation(expression)?.valueDeclaration;
+      if (!declaration || !ts.isVariableDeclaration(declaration) || !declaration.initializer)
+        return false;
+      return isGetAgent(declaration.initializer);
+    }
+    return isGetAgent(expression);
+  }
+  function isGetAgent(expression) {
+    return (
+      ts.isCallExpression(expression) &&
+      ts.isPropertyAccessExpression(expression.expression) &&
+      expression.expression.name.text === "getAgent"
+    );
+  }
   function report(node) {
     const { line } = source.getLineAndCharacterOfPosition(node.getStart(source));
     console.error(
@@ -54,10 +65,8 @@ function check(file) {
       }
       if (
         ts.isPropertyAccessExpression(target) &&
-        ["generate", "stream"].includes(target.name.text) &&
-        ts.isCallExpression(target.expression) &&
-        ts.isPropertyAccessExpression(target.expression.expression) &&
-        target.expression.expression.name.text === "getAgent"
+        (["doGenerate", "doStream"].includes(target.name.text) ||
+          (["generate", "stream"].includes(target.name.text) && acquiredAgent(target.expression)))
       )
         report(node);
     }
@@ -66,7 +75,18 @@ function check(file) {
   visit(source);
 }
 
+const files = [];
 for (const entry of readdirSync(root, { recursive: true, withFileTypes: true })) {
   if (entry.isFile() && /\.[cm]?[jt]sx?$/.test(entry.name) && !entry.name.endsWith(".d.ts"))
-    check(path.join(entry.parentPath, entry.name));
+    files.push(path.join(entry.parentPath, entry.name));
 }
+
+// Bind local variable declarations without loading third-party declarations.
+const program = ts.createProgram(files, {
+  allowJs: true,
+  noResolve: true,
+  noLib: true,
+  target: ts.ScriptTarget.Latest,
+});
+const checker = program.getTypeChecker();
+for (const source of program.getSourceFiles()) check(source, checker);

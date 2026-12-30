@@ -11,7 +11,7 @@ import { AIService } from "../ai.service";
 jest.mock("@mastra/rag", () => ({ MDocument: class {} }));
 jest.mock("@mastra/ai-sdk", () => ({ toAISdkStream: jest.fn() }));
 
-function generationFixture(responses: string[]) {
+function generationFixture(responses: string[], finishReason = "stop") {
   const starts: AttemptStart[] = [];
   const requests: { model: string; messages: unknown[] }[] = [];
   const journal = Object.assign(Object.create(AiUsageRepository.prototype), {
@@ -40,7 +40,7 @@ function generationFixture(responses: string[]) {
           return Response.json({
             id: "g",
             model: body.model,
-            choices: [{ message: { role: "assistant", content }, finish_reason: "stop" }],
+            choices: [{ message: { role: "assistant", content }, finish_reason: finishReason }],
           });
         },
       }),
@@ -106,6 +106,22 @@ it.each([
     expect(requests).toEqual([]);
   }
 );
+
+it.each([
+  ["length", "output_truncated"],
+  ["content_filter", "content_filtered"],
+])("rejects %s before recording or extracting research", async (finish, kind) => {
+  const { ai, requests } = generationFixture(["incomplete"], finish);
+  const save = jest.fn();
+  const result = await ai.generateExtractedObject(
+    createSourcesPrompt("input"),
+    { kind: "platform" },
+    { onTextGenerated: save, onObjectGenerated: save }
+  );
+  expect(requests.map((r) => r.model)).toEqual(["researcher"]);
+  expect(save).not.toHaveBeenCalled();
+  expect(classifyAIFailure(result._unsafeUnwrapErr())).toBe(kind);
+});
 
 it("honors caller cancellation between the main answer and extraction", async () => {
   const { ai, requests } = generationFixture(["report", '{"link":"https://example.test"}']);

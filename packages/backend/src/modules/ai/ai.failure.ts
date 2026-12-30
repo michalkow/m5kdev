@@ -1,17 +1,49 @@
 import { MastraError } from "@mastra/core/error";
 import { APICallError, NoObjectGeneratedError, RetryError } from "ai";
+import type { z } from "zod";
 import { AIAllowanceExceededError } from "./ai.allowances";
-import { SafeOutputError } from "./ai.runtime";
-import { StrictOutputError } from "./ai.structured";
+
+export class SafeOutputError extends Error {
+  constructor(
+    cause: unknown,
+    readonly finishReason?: string
+  ) {
+    super("AI output failed the safe schema", { cause });
+  }
+}
+
+export class StrictOutputError extends Error {
+  constructor(public readonly issues: z.core.$ZodIssue[]) {
+    super("AI output passed the safe schema and failed strict validation");
+  }
+}
+
+export class IncompleteOutputError extends Error {
+  constructor(readonly finishReason: "length" | "content-filter") {
+    super("AI output was incomplete");
+  }
+}
 
 /** Classify a failed call without exposing SDK request bodies or treating unknown errors as retryable. */
 export function classifyAIFailure(failure: unknown) {
+  // Diagnostics must not replace the original failure, even for throwing SDK getters.
+  try {
+    return failureKind(failure);
+  } catch {
+    return "unknown" as const;
+  }
+}
+function failureKind(failure: unknown) {
   let error = failure;
   const seen = new Set<unknown>();
   let fallback: "unknown" | "provider" | "transport" = "unknown";
   while (error instanceof Error && !seen.has(error)) {
     seen.add(error);
     if (error instanceof AIAllowanceExceededError) return "allowance_exceeded" as const;
+    if (error instanceof IncompleteOutputError)
+      return error.finishReason === "length"
+        ? ("output_truncated" as const)
+        : ("content_filtered" as const);
     if (error instanceof StrictOutputError) return "strict_validation" as const;
     if (error instanceof SafeOutputError)
       return error.finishReason === "length"

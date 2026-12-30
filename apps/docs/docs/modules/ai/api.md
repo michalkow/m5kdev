@@ -73,7 +73,12 @@ if (result.isErr()) {
 The helper walks the cause chain of an AI error and preserves the original
 ServerError. Possible kinds are `timeout`, `cancelled`, `transport`, `provider`,
 `authentication`, `rate_limit`, `model_unavailable`, `allowance_exceeded`,
-`output_truncated`, `safe_validation`, `strict_validation` and `unknown`.
+`output_truncated`, `content_filtered`, `safe_validation`, `strict_validation` and `unknown`.
+A provider finish reason of length or content filtering fails the attempt,
+even if partial text parses. Neither the checkpoint callback for that stage
+nor subsequent extraction runs on incomplete output. A truncated structured
+response can still use the next configured model. Content filtering is terminal. Inspect
+`ai.failure.kind` on failed AI spans without recording the answer.
 Only classify failed operations. A valid negative finding belongs in the
 application's result. The kind does not grant another retry budget.
 

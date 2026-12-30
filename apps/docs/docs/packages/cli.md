@@ -144,7 +144,9 @@ Use paths relative to the app root under server, shared, webapp or Expo
 `.github/workflows/check.yml` path if you replaced that workflow. Leave
 `excludedHashes` to the CLI. Exclusions skip merge-managed paths. They do
 not remove files or update references, suppress migrations, or override
-required and ensured files. Review renames separately.
+required and ensured files. When an excluded file moves to another optional
+path, the CLI carries that exclusion to the new path. Review the old and new
+paths in the preview. Upstream removals are reported once.
 
 For apps using GitHub Actions, `doctor` warns when it cannot identify PR
 steps running pnpm lint, type checks, tests and applicable module and AI

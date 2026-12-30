@@ -59,9 +59,9 @@ USD 0.40 per million input tokens plus USD 1 per million output tokens.
 One request at a time may reserve funds under `~/.m5kdev/ai-tests`.
 A competing worker fails before dispatch. The report lists each settled
 attempt, model, token counts, spent and remaining USD. A pending reservation
-blocks further work even if reported spending is low. Reconcile a lost or
-unpriced response against provider records before clearing the pending marker.
-Stop if usage cannot be established. The task stops at 100 calls or when the
+blocks further work even if reported spending is low. After a lost or unpriced
+response, stop this task's live tests permanently and check provider records
+for accounting. Never remove the marker or switch task IDs to resume spending. The task stops at 100 calls or when the
 next reservation exceeds the remaining budget. Ask the user before passing
 a higher `approvedBudgetUsd` than the default USD 0.10. This local guard
 depends on one trusted configuration and shared filesystem. It cannot
@@ -71,6 +71,8 @@ enforce account spending across machines or other clients.
 
 Run `pnpm check:ai` from the generated app root. An AI-enabled app checks
 server source imports for unmanaged Vercel AI SDK or provider generation.
+It also checks low-level model calls and Agent calls made directly through
+`getAgent` or a local variable holding its result.
 Replace a flagged call with the injected AIService. Type imports and provider
 setup remain available. This static check cannot establish what dynamic
 dispatch or an arbitrary HTTP call does.
