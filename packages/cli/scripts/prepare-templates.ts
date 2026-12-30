@@ -146,6 +146,7 @@ const FEATURE_MANIFEST = {
         "apps/docs/docs/ai-usage-api.md",
         "apps/server/mastra.ts",
         "apps/server/src/extract-links.ts",
+        "apps/server/check-ai.mjs",
         "apps/shared/src/modules/conversation/",
         "apps/e2e/tests/conversation.spec.ts",
       ],

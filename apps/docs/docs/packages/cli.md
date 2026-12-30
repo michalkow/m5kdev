@@ -150,3 +150,8 @@ For apps using GitHub Actions, `doctor` warns when it cannot identify PR
 steps running pnpm lint, type checks, tests and applicable module and AI
 checks. It examines run commands in any PR workflow. Wrappers and reusable
 workflows may need manual review. This check cannot prove the jobs ran.
+
+Generated GitHub Actions checks run on pull requests and pushes to main.
+AI apps also run [the managed generation check](../modules/ai/testing.md).
+Keep provider replays in the ordinary test suite. Live evaluations require
+a separate, explicitly enabled test environment.

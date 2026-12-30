@@ -66,3 +66,11 @@ next reservation exceeds the remaining budget. Ask the user before passing
 a higher `approvedBudgetUsd` than the default USD 0.10. This local guard
 depends on one trusted configuration and shared filesystem. It cannot
 enforce account spending across machines or other clients.
+
+## Check application calls
+
+Run `pnpm check:ai` from the generated app root. An AI-enabled app checks
+server source imports for unmanaged Vercel AI SDK or provider generation.
+Replace a flagged call with the injected AIService. Type imports and provider
+setup remain available. This static check cannot establish what dynamic
+dispatch or an arbitrary HTTP call does.
