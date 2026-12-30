@@ -249,3 +249,79 @@ it("keeps the selected model, reviewed prompt and usage request when passing nat
   });
   expect(calls[0]).not.toHaveProperty("models");
 });
+
+it.each([
+  { failures: 1, expected: ["primary", "primary"] },
+  { failures: 2, expected: ["primary", "primary", "fallback"] },
+])(
+  "recovers from $failures reset(s) while reading HTTP 200 responses",
+  async ({ failures, expected }) => {
+    const calls: string[] = [];
+    const statuses: string[] = [];
+    const provider = createOpenRouter({
+      apiKey: "fixture",
+      fetch: async (_url, init) => {
+        const model = JSON.parse(String(init?.body)).model;
+        calls.push(model);
+        if (calls.length <= failures) {
+          const cause = Object.assign(new Error("read ECONNRESET"), { code: "ECONNRESET" });
+          return new Response(
+            new ReadableStream({
+              pull(controller) {
+                controller.error(new TypeError("terminated", { cause }));
+              },
+            })
+          );
+        }
+        return Response.json({
+          id: "g",
+          model,
+          choices: [{ message: { role: "assistant", content: "done" }, finish_reason: "stop" }],
+        });
+      },
+    });
+    const runtime = new ManagedModels(provider, {
+      async start() {},
+      async finish(_id, row) {
+        statuses.push(row.status);
+      },
+    });
+    const result = await runtime.operation({ kind: "platform" }, "summary", () =>
+      generateText({
+        model: runtime.language({ task: "chat", models: ["primary", "fallback"] }),
+        prompt: "Summarize",
+        maxRetries: 0,
+      })
+    );
+    expect(result.text).toBe("done");
+    expect(calls).toEqual(expected);
+    expect(statuses).toEqual([...Array(failures).fill("failed"), "succeeded"]);
+  }
+);
+
+it.each(["authentication", "abort", "cycle"])(
+  "stops on %s when inspecting causes",
+  async (kind) => {
+    const reset = Object.assign(new Error("reset"), { code: "ECONNRESET" });
+    const failure = new Error("request failed", { cause: reset });
+    if (kind === "authentication") Object.assign(failure, { statusCode: 401 });
+    if (kind === "abort") failure.name = "AbortError";
+    if (kind === "cycle") failure.cause = failure;
+    const fetch = jest.fn(async () => {
+      throw failure;
+    });
+    const runtime = new ManagedModels(createOpenRouter({ apiKey: "fixture", fetch }), {
+      async start() {},
+      async finish() {},
+    });
+    const result = runtime.operation({ kind: "platform" }, "summary", () =>
+      generateText({
+        model: runtime.language({ task: "chat", models: ["primary", "fallback"] }),
+        prompt: "Summarize",
+        maxRetries: 0,
+      })
+    );
+    await expect(result).rejects.toThrow("request failed");
+    expect(fetch).toHaveBeenCalledTimes(1);
+  }
+);

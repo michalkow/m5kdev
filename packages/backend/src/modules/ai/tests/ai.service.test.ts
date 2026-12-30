@@ -212,3 +212,63 @@ it.each([true, false])(
     ]);
   }
 );
+
+it.each([
+  { repairModels: undefined, expected: ["primary", "primary", "second", "third"] },
+  { repairModels: ["second", "third"], expected: ["primary", "second", "third", "second"] },
+])("advances strict repairs through $expected", async ({ repairModels, expected }) => {
+  const { ai, requests, starts } = generationFixture([
+    '{"link":"initial"}',
+    '{"link":"first repair"}',
+    '{"link":"second repair"}',
+    '{"link":"https://example.test"}',
+  ]);
+  const result = await ai.generateObject(
+    {
+      task: "structured",
+      models: ["primary", "second", "third"],
+      repairModels,
+      repairBudget: 3,
+      prompt: "Find a link",
+      safeSchema: z.object({ link: z.string() }),
+      strictSchema: z.object({ link: z.url() }),
+    },
+    { kind: "platform" }
+  );
+  expect(result._unsafeUnwrap()).toEqual({ link: "https://example.test" });
+  expect(requests.map((request) => request.model)).toEqual(expected);
+  expect(JSON.stringify(requests[3].messages)).toContain("second repair");
+  expect(new Set(starts.map((row) => row.operationId)).size).toBe(1);
+});
+
+it("continues after the model that returned a repair and charges its fallback to the budget", async () => {
+  const { ai, requests } = generationFixture([
+    "report",
+    '{"link":"initial"}',
+    "malformed",
+    '{"link":"still invalid"}',
+    '{"link":"last invalid"}',
+    '{"link":"https://over-budget.test"}',
+  ]);
+  const { main, extractor } = createSourcesPrompt("notes");
+  const result = await ai.generateExtractedObject(
+    {
+      main,
+      extractor: {
+        ...extractor,
+        repairModels: ["first", "second", "third"],
+        adjustForHealth: false,
+        repairBudget: 3,
+      },
+    },
+    { kind: "platform" }
+  );
+  expect(result._unsafeUnwrapErr()).toMatchObject({ context: { stage: "strict" } });
+  expect(requests.map((request) => request.model)).toEqual([
+    "researcher",
+    "parser",
+    "first",
+    "second",
+    "third",
+  ]);
+});
