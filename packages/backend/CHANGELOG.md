@@ -1,5 +1,13 @@
 # @m5kdev/backend
 
+## 0.51.8
+
+### Patch Changes
+
+- 0e98aab: Retry transient connection failures wrapped by the AI provider while reading a response. Advance through the configured repair models when structured output repeatedly fails strict validation, within the existing repair budget.
+  - @m5kdev/commons@0.51.8
+  - @m5kdev/config@0.51.8
+
 ## 0.51.7
 
 ### Patch Changes
