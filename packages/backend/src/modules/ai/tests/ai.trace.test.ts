@@ -3,6 +3,7 @@ import { SpanStatusCode } from "@opentelemetry/api";
 import { InMemorySpanExporter } from "@opentelemetry/sdk-trace-base";
 import { generateText } from "ai";
 import { registerTestTracerProvider, shutdownTestTracerProvider } from "../../../test/stubs/otel";
+import { annotateSpanWithError } from "../../../utils/errors";
 import { withSpan } from "../../../utils/telemetry";
 import { ManagedModels } from "../ai.runtime";
 
@@ -33,7 +34,8 @@ it("connects paid attempts to a metadata-only stage and omits output and excepti
       )
     );
     await expect(
-      withSpan(options, () => {
+      withSpan(options, (span) => {
+        annotateSpanWithError(span, Error("private message"));
         throw Error("private failure");
       })
     ).rejects.toThrow("private failure");

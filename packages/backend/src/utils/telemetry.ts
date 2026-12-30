@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { IncomingMessage } from "node:http";
 import { type Span, SpanStatusCode, type Tracer, trace } from "@opentelemetry/api";
-import { annotateSpanWithError } from "./errors";
+import { annotateSpanWithError, metadataOnlySpans } from "./errors";
 import { getPosthog } from "./posthog";
 import { isServerResult } from "./result";
 
@@ -195,6 +195,7 @@ export async function withSpan<T>(
     ...options.attributes,
   };
   return tracer.startActiveSpan(options.name, { attributes }, async (span) => {
+    if (options.captureContent === false) metadataOnlySpans.add(span);
     try {
       const result = await fn(span);
       if (options.captureContent !== false) return finalizeSpanResult(span, result);

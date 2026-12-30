@@ -43,6 +43,13 @@ export type AttemptEnd = {
   totalTokens?: number;
   cost?: number;
 };
+export type StageAttempt = AttemptEnd & {
+  id: string;
+  model: string;
+  executionId: string;
+  finishReason?: string;
+};
+export type StageMetadata = { operationId: string; attempts: readonly StageAttempt[] };
 export type AttemptJournal = {
   start(row: AttemptStart): Promise<void>;
   finish(id: string, value: AttemptEnd): Promise<void>;
@@ -60,7 +67,10 @@ type ModelOptions = {
 };
 type ModelState = { failures: number; nextProbe: number };
 export class SafeOutputError extends Error {
-  constructor(cause: unknown) {
+  constructor(
+    cause: unknown,
+    readonly finishReason?: string
+  ) {
     super("AI output failed the safe schema", { cause });
   }
 }
@@ -116,12 +126,12 @@ function retryable(error: unknown, signal?: AbortSignal) {
   }
   return transient;
 }
-function safeText(schema: ZodType | undefined, text: string) {
+function safeText(schema: ZodType | undefined, text: string, finishReason?: string) {
   if (!schema) return;
   try {
     schema.parse(JSON.parse(text));
   } catch (error) {
-    throw new SafeOutputError(error);
+    throw new SafeOutputError(error, finishReason);
   }
 }
 
@@ -134,6 +144,14 @@ function createOperation(attribution: AIAttribution, feature: string): AIOperati
 }
 
 export class ManagedModels {
+  private readonly attempts = new AsyncLocalStorage<StageAttempt[]>();
+
+  async stage<T>(run: () => Promise<T>): Promise<{ result: T; metadata: StageMetadata }> {
+    const attempts: StageAttempt[] = [];
+    const result = await this.attempts.run(attempts, run);
+    return { result, metadata: { operationId: this.current().id, attempts } };
+  }
+
   private readonly scope = new AsyncLocalStorage<AIOperation>();
   private readonly health = {
     text: new Map<string, ModelState>(),
@@ -291,10 +309,12 @@ export class ManagedModels {
               "ai.model.index": index,
             },
           });
+          const attempts = this.attempts.getStore();
           let finalized = false;
           const end = async (result: AttemptEnd, finishReason?: string) => {
             if (finalized) return;
             finalized = true;
+            attempts?.push({ id, model, executionId, finishReason, ...result });
             span.setAttributes({
               "ai.status": result.status,
               "ai.response.model": result.reportedModel,
@@ -354,7 +374,8 @@ export class ManagedModels {
                   config.safeSchema,
                   result.content
                     .flatMap((part) => (part.type === "text" ? [part.text] : []))
-                    .join("")
+                    .join(""),
+                  result.finishReason.unified
                 );
             } catch (error) {
               await end({ status: "failed", ...usage }, result.finishReason.unified);

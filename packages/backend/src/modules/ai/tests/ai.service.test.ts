@@ -2,6 +2,7 @@ import { createOpenRouter } from "@openrouter/ai-sdk-provider";
 import { ok } from "neverthrow";
 import { z } from "zod";
 import { AIAllowanceService } from "../ai.allowances";
+import { classifyAIFailure } from "../ai.failure";
 import { createExtractedObjectPromptParams } from "../ai.prompt";
 import { AiUsageRepository } from "../ai.repository";
 import type { AttemptStart } from "../ai.runtime";
@@ -157,6 +158,7 @@ it("finishes extraction and repair after crossing the allowance, then blocks new
   const result = await ai.generateExtractedObject(prompt, { kind: "platform" });
   expect(result._unsafeUnwrap()).toBe("example.test");
   const blocked = await ai.generateExtractedObject(prompt, { kind: "platform" });
+  expect(classifyAIFailure(blocked._unsafeUnwrapErr())).toBe("allowance_exceeded");
   expect(blocked._unsafeUnwrapErr().code).toBe("TOO_MANY_REQUESTS");
   expect(starts.map((row) => row.model)).toEqual(["analyst", "small", "repair"]);
   expect(new Set(starts.map((row) => row.operationId)).size).toBe(1);
@@ -271,4 +273,63 @@ it("continues after the model that returned a repair and charges its fallback to
     "second",
     "third",
   ]);
+});
+
+it("commits notes before dispatch and checkpoints the final validated object once", async () => {
+  const { ai, requests } = generationFixture([
+    "notes",
+    '{"link":"bad"}',
+    '{"link":"https://ok.test"}',
+  ]);
+  const { main, extractor } = createSourcesPrompt("input");
+  const saves: string[] = [];
+  const result = await ai.generateExtractedObject(
+    { main, extractor: { ...extractor, repairBudget: 1 } },
+    { kind: "platform" },
+    {
+      async onTextGenerated({ text, metadata }) {
+        await Promise.resolve();
+        expect(requests).toHaveLength(1);
+        expect(metadata.attempts[0]?.model).toBe("researcher");
+        saves.push(text);
+      },
+      async onObjectGenerated({ object, metadata }) {
+        expect(metadata.attempts.map((a) => a.model)).toEqual(["parser", "parser"]);
+        saves.push(object.toUpperCase());
+      },
+    }
+  );
+  expect(result._unsafeUnwrap()).toBe("ok.test");
+  expect(saves).toEqual(["notes", "OK.TEST"]);
+});
+
+it("halts on a failed checkpoint and resumes after strict failure using saved text", async () => {
+  const actor = { kind: "platform" } as const;
+  const prompt = createSourcesPrompt("input");
+  const failed = generationFixture(["notes"]);
+  const failure = await failed.ai.generateExtractedObject(prompt, actor, {
+    onTextGenerated() {
+      throw new Error("storage");
+    },
+  });
+  expect(failure.isErr()).toBe(true);
+  expect(failed.requests).toHaveLength(1);
+  const first = generationFixture(["saved", '{"link":"bad"}']);
+  let saved = "";
+  const result = await first.ai.generateExtractedObject(prompt, actor, {
+    onTextGenerated({ text }) {
+      saved = text;
+    },
+  });
+  expect(classifyAIFailure(result._unsafeUnwrapErr())).toBe("strict_validation");
+  const resume = generationFixture(['{"link":"https://ok.test"}']);
+  expect(
+    (await resume.ai.generateObject({ ...prompt.extractor, prompt: saved }, actor))._unsafeUnwrap()
+  ).toBe("ok.test");
+  expect([...first.requests, ...resume.requests].map((r) => r.model)).toEqual([
+    "researcher",
+    "parser",
+    "parser",
+  ]);
+  expect(resume.requests[0].messages).toContainEqual({ role: "user", content: "saved" });
 });
